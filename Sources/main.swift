@@ -2,6 +2,7 @@ import Cocoa
 import Carbon
 import IOKit.hid
 import IOKit.hidsystem
+import ServiceManagement
 
 // 전환 원리는 gksdud(docs/tricks.md)를 참고: Caps Lock을 F19로 매핑하고, "이전 입력 소스 선택" 단축키를 F19로 맞춘 뒤,
 // 키를 누르는 순간 F19 누름·뗌을 HID 단계에 바로 보내 키를 뗄 때까지 기다리지 않고 전환한다.
@@ -14,6 +15,9 @@ enum Opt: String, CaseIterable {
     case capsSwitch = "Caps Lock 한영 전환 (길게 누르면 대문자)"
     case escEnglish = "ESC 누르면 영어로"
     case convert = "⌃⌥K: 선택한 글자 한↔영 변환"
+    case wonBackquote = "한글에서 ₩ 대신 ` (⌥₩는 ₩)"
+    case appEnglish = "앱별 자동 영어 (터미널 등)"
+    case hideInputMenu = "macOS 입력 메뉴 아이콘 숨기기"
     case folderNFC = "다운로드·데스크탑 파일 이름 NFC로"
     var on: Bool {
         get { defaults.object(forKey: rawValue) as? Bool ?? true }
@@ -131,6 +135,17 @@ func tapCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, refc
         && event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) {
         event.flags.insert(.maskShift)
     }
+    // 한글 두벌식은 ⌥₩가 `라서 ₩ 키의 ⌥를 뒤집어 ₩와 `를 맞바꿈 (gksdud 방식). 뗄 때도 누를 때 판단을 따름
+    if code == 50 && Opt.wonBackquote.on {
+        if type == .keyDown && !repeated {
+            app.swapGrave = app.korean && event.flags.isDisjoint(with: [.maskShift, .maskCommand, .maskControl, .maskSecondaryFn])
+        }
+        if app.swapGrave {
+            if event.flags.contains(.maskAlternate) { event.flags.remove(CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x60)) }
+            else { event.flags.insert(CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40)) }   // 0x40: 오른쪽 ⌥
+            if type == .keyUp { app.swapGrave = false }
+        }
+    }
     guard type == .keyDown, !repeated else { return pass }
     let mods = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift])
     if code == 53 && mods.isEmpty && Opt.escEnglish.on && isKorean() { switchInput() }   // ESC는 그대로 앱에 보냄
@@ -148,6 +163,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: 24)   // 고정 폭: "한"/"A" 바뀔 때 메뉴바가 밀리지 않게
     var longPress: DispatchWorkItem?
     var korean = false   // 입력 소스 변경 알림 때 갱신. 키마다 TIS를 부르지 않으려고
+    var swapGrave = false   // 지금 누른 ₩ 키를 `로 바꾸는 중
     var capsTarget: (korean: Bool, caps: Bool)?   // 길게 누르기: 이 입력 소스로 돌아오면 Caps Lock을 이 값으로
     var watchers: [DispatchSourceFileSystemObject] = []
     var pendingScan: [String: DispatchWorkItem] = [:]
@@ -173,11 +189,51 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if self?.startTap() == true { t.invalidate(); self?.applyCapsSwitch() }
         }
         applyFolderWatch()
+        applyInputMenu()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
     }
 
     func applicationWillTerminate(_ n: Notification) {
         mapCapsToF19(false)
         setSwitchHotkey(false)
+        setInputMenuHidden(false)
+    }
+
+    // MARK: 앱별 자동 영어
+
+    var englishApps: Set<String> {
+        get { Set(defaults.stringArray(forKey: "englishApps") ?? [
+            "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "io.alacritty"]) }
+        set { defaults.set(Array(newValue).sorted(), forKey: "englishApps") }
+    }
+
+    @objc func appActivated(_ n: Notification) {
+        guard Opt.appEnglish.on, tap != nil, korean,
+              let id = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier,
+              englishApps.contains(id) else { return }
+        switchInput()
+    }
+
+    @objc func toggleEnglishApp(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        if englishApps.contains(id) { englishApps.remove(id) } else { englishApps.insert(id) }
+    }
+
+    // MARK: macOS 입력 메뉴 아이콘
+
+    func applyInputMenu() { setInputMenuHidden(Opt.hideInputMenu.on) }
+
+    /// 원래 보이던 경우에만 숨기고, 우리가 숨긴 것만 되살림
+    func setInputMenuHidden(_ hide: Bool) {
+        let domain = "com.apple.TextInputMenu" as CFString, key = "visible" as CFString
+        let visible = CFPreferencesCopyAppValue(key, domain) as? Bool ?? true
+        if hide { guard visible else { return } }   // 이미 숨겨져 있으면 손대지 않음
+        else { guard !visible, defaults.bool(forKey: "hidInputMenu") else { return } }
+        CFPreferencesSetAppValue(key, (!hide) as CFBoolean, domain)
+        CFPreferencesAppSynchronize(domain)
+        defaults.set(hide, forKey: "hidInputMenu")
+        run("/usr/bin/killall", ["TextInputMenuAgent"])   // 다시 뜨면서 설정을 읽음
     }
 
     func startTap() -> Bool {
@@ -289,6 +345,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             mi.tag = i
             mi.state = opt.on ? .on : .off
         }
+        if let front = NSWorkspace.shared.frontmostApplication, let id = front.bundleIdentifier, id != Bundle.main.bundleIdentifier {
+            let mi = menu.addItem(withTitle: "‘\(front.localizedName ?? id)’도 자동 영어로 (지금 앱)", action: #selector(toggleEnglishApp(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.representedObject = id
+            mi.state = englishApps.contains(id) ? .on : .off
+        }
+        let login = menu.addItem(withTitle: "로그인 시 실행", action: #selector(toggleLogin), keyEquivalent: "")
+        login.target = self
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: "폴더 골라서 파일 이름 NFC로…", action: #selector(pickFolder), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -300,6 +365,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         opt.on.toggle()
         if opt == .capsSwitch { applyCapsSwitch() }
         if opt == .folderNFC { applyFolderWatch() }
+        if opt == .hideInputMenu { applyInputMenu() }
+    }
+
+    @objc func toggleLogin() {
+        let svc = SMAppService.mainApp
+        do { if svc.status == .enabled { try svc.unregister() } else { try svc.register() } }
+        catch { let a = NSAlert(error: error); NSApp.activate(ignoringOtherApps: true); a.runModal() }
     }
 
     @objc func openAccessibility() {
