@@ -36,15 +36,34 @@ final class StatusBarController: NSObject {
                 btn.image = self.renderFilledBadge(label)
             default:
                 btn.image = nil
+                let font = self.resolveMenuBarFont(size: 15.5, korean: korean)
                 btn.attributedTitle = NSAttributedString(
                     string: label,
                     attributes: [
-                        .font: NSFont.systemFont(ofSize: 15.5, weight: korean ? .regular : .medium),
+                        .font: font,
                         .baselineOffset: korean ? -0.5 : -0.2,
                     ]
                 )
             }
             self.rebuildMenu()
+        }
+    }
+
+    private func resolveMenuBarFont(size: CGFloat, korean: Bool) -> NSFont {
+        let fallback = NSFont.systemFont(ofSize: size, weight: korean ? .regular : .medium)
+        switch store.menuBarFont {
+        case "pretendard":
+            return NSFont(name: "Pretendard-Regular", size: size) ?? fallback
+        case "nanumMyeongjo":
+            return NSFont(name: "NanumMyeongjoBold", size: size)
+                ?? NSFont(name: "NanumMyeongjo", size: size)
+                ?? fallback
+        case "appleMyungjo":
+            return NSFont(name: "AppleMyungjo", size: size) ?? fallback
+        case "kopub":
+            return NSFont(name: "KoPubDotumMedium", size: size) ?? fallback
+        default:
+            return fallback
         }
     }
 
@@ -259,6 +278,19 @@ struct OrotSettingsView: View {
                     Text("글자만 (한 / A)").tag("plain")
                     Text("얇은 테두리").tag("outline")
                     Text("작은 배지").tag("badge")
+                }
+                Picker("메뉴바 글꼴", selection: Binding(
+                    get: { store.menuBarFont },
+                    set: {
+                        store.menuBarFont = $0
+                        StatusBarController.shared.updateIcon(korean: store.isKorean)
+                    }
+                )) {
+                    Text("Pretendard").tag("pretendard")
+                    Text("나눔명조").tag("nanumMyeongjo")
+                    Text("애플명조").tag("appleMyungjo")
+                    Text("KoPub돋움").tag("kopub")
+                    Text("시스템 기본").tag("system")
                 }
             } header: {
                 Text("상태")

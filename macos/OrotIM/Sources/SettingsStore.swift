@@ -64,6 +64,14 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    /// 메뉴바 글꼴: "pretendard", "nanumMyeongjo", "appleMyungjo", "kopub", "system"
+    var menuBarFont: String {
+        didSet {
+            defaults.set(menuBarFont, forKey: "opt.menuBarFont")
+            objectWillChange.send()
+        }
+    }
+
     var onboarded: Bool {
         didSet {
             defaults.set(onboarded, forKey: "onboarded")
@@ -80,6 +88,7 @@ final class SettingsStore: ObservableObject {
         self.escToEnglish = defaults.object(forKey: "opt.escToEnglish") as? Bool ?? true
         self.capsLockLongPress = defaults.object(forKey: "opt.capsLockLongPress") as? Bool ?? true
         self.menuBarStyle = defaults.string(forKey: "opt.menuBarStyle") ?? "plain"
+        self.menuBarFont = defaults.string(forKey: "opt.menuBarFont") ?? "pretendard"
         self.onboarded = defaults.bool(forKey: "onboarded")
     }
 
