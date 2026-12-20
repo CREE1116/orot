@@ -36,28 +36,28 @@ Pt = Tuple[float, float]
 # ---------------------------------------------------------------------------
 
 def add_capsule(path: pathops.Path, p0: Pt, p1: Pt, radius: float, steps: int = 10):
-    """Add a rounded-cap segment between p0 and p1."""
+    """Add a crisp square-capped stroke segment between p0 and p1 (projecting square ends for flush 90-deg corners)."""
     x0, y0 = p0
     x1, y1 = p1
     dx, dy = x1 - x0, y1 - y0
     dist = math.hypot(dx, dy)
     if dist < 1e-3:
-        add_disc(path, p0, radius, steps * 2)
+        sub = pathops.Path()
+        sub.moveTo(x0 - radius, y0 - radius)
+        sub.lineTo(x0 + radius, y0 - radius)
+        sub.lineTo(x0 + radius, y0 + radius)
+        sub.lineTo(x0 - radius, y0 + radius)
+        sub.close()
+        path.addPath(sub)
         return
-    ang = math.atan2(dy, dx)
-    pts: List[Pt] = []
-    # Semicircle around p1
-    for i in range(steps + 1):
-        a = ang - math.pi / 2 + math.pi * i / steps
-        pts.append((x1 + radius * math.cos(a), y1 + radius * math.sin(a)))
-    # Semicircle around p0
-    for i in range(steps + 1):
-        a = ang + math.pi / 2 + math.pi * i / steps
-        pts.append((x0 + radius * math.cos(a), y0 + radius * math.sin(a)))
+    ux, uy = dx / dist, dy / dist
+    nx, ny = -uy * radius, ux * radius
+    ex, ey = ux * radius, uy * radius
     sub = pathops.Path()
-    sub.moveTo(*pts[0])
-    for pt in pts[1:]:
-        sub.lineTo(*pt)
+    sub.moveTo(x0 - ex + nx, y0 - ey + ny)
+    sub.lineTo(x1 + ex + nx, y1 + ey + ny)
+    sub.lineTo(x1 + ex - nx, y1 + ey - ny)
+    sub.lineTo(x0 - ex - nx, y0 - ey - ny)
     sub.close()
     path.addPath(sub)
 
@@ -65,13 +65,10 @@ def add_capsule(path: pathops.Path, p0: Pt, p1: Pt, radius: float, steps: int = 
 def add_disc(path: pathops.Path, center: Pt, radius: float, steps: int = 20):
     cx, cy = center
     sub = pathops.Path()
-    for i in range(steps):
-        a = 2 * math.pi * i / steps
-        x, y = cx + radius * math.cos(a), cy + radius * math.sin(a)
-        if i == 0:
-            sub.moveTo(x, y)
-        else:
-            sub.lineTo(x, y)
+    sub.moveTo(cx - radius, cy - radius)
+    sub.lineTo(cx + radius, cy - radius)
+    sub.lineTo(cx + radius, cy + radius)
+    sub.lineTo(cx - radius, cy + radius)
     sub.close()
     path.addPath(sub)
 
@@ -81,20 +78,48 @@ def add_polyline(path: pathops.Path, points: List[Pt], radius: float):
         add_capsule(path, points[i], points[i + 1], radius)
 
 
-def add_oval_ring(path: pathops.Path, cx: float, cy: float, rx: float, ry: float, radius: float, steps: int = 28):
-    pts = [
-        (cx + rx * math.cos(2 * math.pi * i / steps), cy + ry * math.sin(2 * math.pi * i / steps))
-        for i in range(steps + 1)
-    ]
-    add_polyline(path, pts, radius)
+def add_oval_ring(path: pathops.Path, cx: float, cy: float, rx: float, ry: float, radius: float, steps: int = 36):
+    outer = pathops.Path()
+    inner = pathops.Path()
+    for i in range(steps):
+        a = 2 * math.pi * i / steps
+        ox, oy = cx + (rx + radius) * math.cos(a), cy + (ry + radius) * math.sin(a)
+        if i == 0:
+            outer.moveTo(ox, oy)
+        else:
+            outer.lineTo(ox, oy)
+    outer.close()
+    irx, iry = max(1.0, rx - radius), max(1.0, ry - radius)
+    for i in range(steps):
+        a = -2 * math.pi * i / steps  # opposite winding for clean hole
+        ix, iy = cx + irx * math.cos(a), cy + iry * math.sin(a)
+        if i == 0:
+            inner.moveTo(ix, iy)
+        else:
+            inner.lineTo(ix, iy)
+    inner.close()
+    ring = pathops.op(outer, inner, pathops.PathOp.DIFFERENCE)
+    path.addPath(ring)
 
 
-def add_arc(path: pathops.Path, cx: float, cy: float, rx: float, ry: float, a0_deg: float, a1_deg: float, radius: float, steps: int = 16):
-    pts = []
+def add_arc(path: pathops.Path, cx: float, cy: float, rx: float, ry: float, a0_deg: float, a1_deg: float, radius: float, steps: int = 20):
+    outer_pts = []
+    inner_pts = []
+    irx, iry = max(1.0, rx - radius), max(1.0, ry - radius)
     for i in range(steps + 1):
         a = math.radians(a0_deg + (a1_deg - a0_deg) * i / steps)
-        pts.append((cx + rx * math.cos(a), cy + ry * math.sin(a)))
-    add_polyline(path, pts, radius)
+        outer_pts.append((cx + (rx + radius) * math.cos(a), cy + (ry + radius) * math.sin(a)))
+        inner_pts.append((cx + irx * math.cos(a), cy + iry * math.sin(a)))
+    sub = pathops.Path()
+    sub.moveTo(*outer_pts[0])
+    for pt in outer_pts[1:]:
+        sub.lineTo(*pt)
+    for pt in reversed(inner_pts):
+        sub.lineTo(*pt)
+    sub.close()
+    # Normalize winding so union with straight capsules never leaves hairline seams
+    fixed = pathops.simplify(sub, clockwise=True)
+    path.addPath(fixed)
 
 
 def path_to_ttglyph(raw_path: pathops.Path) -> Glyph:
