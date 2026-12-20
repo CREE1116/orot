@@ -39,8 +39,8 @@ final class StatusBarController: NSObject {
                 btn.attributedTitle = NSAttributedString(
                     string: label,
                     attributes: [
-                        .font: NSFont.systemFont(ofSize: 13.5, weight: .semibold),
-                        .baselineOffset: korean ? -0.5 : 0.0,
+                        .font: NSFont.systemFont(ofSize: 13.0, weight: korean ? .regular : .medium),
+                        .baselineOffset: korean ? -0.3 : 0.0,
                     ]
                 )
             }
