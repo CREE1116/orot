@@ -1,28 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
     <linearGradient id="chassis" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#1E222B"/>
-      <stop offset="100%" stop-color="#0E1117"/>
+      <stop offset="0%" stop-color="#202530"/>
+      <stop offset="100%" stop-color="#0D1016"/>
     </linearGradient>
     <linearGradient id="capTop" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#262B36"/>
-      <stop offset="100%" stop-color="#171B23"/>
+      <stop offset="0%" stop-color="#2A303D"/>
+      <stop offset="100%" stop-color="#161A22"/>
     </linearGradient>
   </defs>
-  <!-- Sculpted obsidian keycap base -->
+  <!-- Full-bleed obsidian keycap base -->
   <rect width="1024" height="1024" rx="224" fill="url(#chassis)"/>
-  <rect x="20" y="20" width="984" height="984" rx="206" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="8"/>
-  <!-- Inner keycap dish -->
-  <rect x="132" y="112" width="760" height="728" rx="148" fill="url(#capTop)" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="6"/>
-  <!-- Subtle bottom bevel shadow -->
-  <path d="M196 860 H828" stroke="#000000" stroke-opacity="0.45" stroke-width="18" stroke-linecap="round"/>
-  <!-- Crisp minimalist "한" legend -->
+  <rect x="14" y="14" width="996" height="996" rx="212" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="8"/>
+  <!-- Tight inner keycap top face -->
+  <rect x="64" y="56" width="896" height="868" rx="176" fill="url(#capTop)" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="6"/>
+  <!-- Full-scale bold geometric "한" -->
   <g fill="#F8FAFC">
-    <rect x="444" y="264" width="136" height="34" rx="17"/>
-    <rect x="366" y="330" width="292" height="36" rx="18"/>
-    <circle cx="512" cy="466" r="74" fill="none" stroke="#F8FAFC" stroke-width="36"/>
-    <path d="M396 574 v82 c0 20 16 36 36 36 h204" fill="none" stroke="#F8FAFC" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- ㅎ top -->
+    <rect x="424" y="176" width="176" height="48" rx="24"/>
+    <rect x="308" y="264" width="408" height="50" rx="25"/>
+    <!-- ㅇ circle -->
+    <circle cx="512" cy="462" r="108" fill="none" stroke="#F8FAFC" stroke-width="52"/>
+    <!-- ㄴ bottom -->
+    <path d="M324 624 v124 c0 26 20 46 46 46 h314" fill="none" stroke="#F8FAFC" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <!-- Custom ESC vermilion status dot -->
-  <circle cx="722" cy="242" r="34" fill="#E04F2E"/>
+  <!-- Vermilion ESC status LED dot -->
+  <circle cx="808" cy="204" r="46" fill="#E04F2E"/>
 </svg>
