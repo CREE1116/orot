@@ -17,7 +17,7 @@ final class StatusBarController: NSObject {
         guard statusItem == nil else { return }
 
         // 고정 폭 상태 아이콘 (한/A 바뀔 때 옆 아이콘이 흔들리지 않음)
-        let item = NSStatusBar.system.statusItem(withLength: 20)
+        let item = NSStatusBar.system.statusItem(withLength: 21)
         statusItem = item
         updateIcon(korean: store.isKorean)
         rebuildMenu()
@@ -39,8 +39,8 @@ final class StatusBarController: NSObject {
                 btn.attributedTitle = NSAttributedString(
                     string: label,
                     attributes: [
-                        .font: NSFont.systemFont(ofSize: 13.0, weight: korean ? .regular : .medium),
-                        .baselineOffset: korean ? -0.3 : 0.0,
+                        .font: NSFont.systemFont(ofSize: 15.5, weight: korean ? .regular : .medium),
+                        .baselineOffset: korean ? -0.5 : -0.2,
                     ]
                 )
             }
