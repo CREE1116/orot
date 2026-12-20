@@ -1,0 +1,4 @@
+"CFBundleName" = "gksrmf";
+"local.inputmethod.gksrmf" = "gksrmf";
+"local.inputmethod.gksrmf.hangul" = "gksrmf 한글";
+"local.inputmethod.gksrmf.roman" = "gksrmf 영문";
