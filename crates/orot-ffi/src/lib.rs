@@ -25,7 +25,7 @@ impl MlAdvisorBridge {
             inner,
             auto_switch: true,
             typo_fix: true,
-            electron_one_syllable_safe: true,
+            electron_one_syllable_safe: false,
         }
     }
 

@@ -120,7 +120,7 @@ final class SettingsStore: ObservableObject {
         self.capsLockLongPress = defaults.object(forKey: "opt.capsLockLongPress") as? Bool ?? true
         self.autoLangSwitch = defaults.object(forKey: "opt.autoLangSwitch") as? Bool ?? true
         self.typoCorrection = defaults.object(forKey: "opt.typoCorrection") as? Bool ?? true
-        self.electronOneSyllableSafe = defaults.object(forKey: "opt.electronOneSyllableSafe") as? Bool ?? true
+        self.electronOneSyllableSafe = defaults.object(forKey: "opt.electronOneSyllableSafe") as? Bool ?? false
         self.menuBarStyle = defaults.string(forKey: "opt.menuBarStyle") ?? "plain"
         if self.menuBarStyle == "jikgyeol" {
             self.menuBarStyle = "plain"
