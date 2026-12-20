@@ -777,6 +777,16 @@ def build_font(ttf_path: str, woff2_path: str):
     fb.setupGlyphOrder(glyph_order)
     fb.setupCharacterMap(cmap)
     fb.setupGlyf(glyf_map)
+
+    # CoreText / MS Word 호환: 모든 글리프의 xMin을 계산해 hmtx LSB와 정확히 일치시킨다
+    glyf_table = fb.font["glyf"]
+    for name in glyph_order:
+        g = glyf_table[name]
+        g.recalcBounds(glyf_table)
+        adv, _ = metrics[name]
+        lsb = g.xMin if hasattr(g, "xMin") and g.numberOfContours != 0 else 0
+        metrics[name] = (adv, lsb)
+
     fb.setupHorizontalMetrics(metrics)
     fb.setupHorizontalHeader(ascent=ASCENT, descent=DESCENT)
     fb.setupNameTable({
@@ -796,6 +806,10 @@ def build_font(ttf_path: str, woff2_path: str):
         usWinDescent=abs(DESCENT),
         sxHeight=460,
         sCapHeight=720,
+        achVendID="OROT",
+        ulUnicodeRange1=(1 << 0) | (1 << 28),          # Basic Latin + Hangul Jamo
+        ulUnicodeRange2=(1 << (52 - 32)) | (1 << (56 - 32)),  # Hangul Compat Jamo + Hangul Syllables
+        ulCodePageRange1=(1 << 0) | (1 << 19),         # Latin 1 + Korean Wansung (for MS Word!)
     )
     fb.setupPost(isFixedPitch=0)
     fb.setupMaxp()
