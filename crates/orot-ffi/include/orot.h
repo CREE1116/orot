@@ -1,0 +1,62 @@
+#ifndef OROT_H
+#define OROT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct OrotEngineHandle OrotEngineHandle;
+
+typedef struct {
+    char *commit;
+    char *preedit;
+    uint8_t mode;
+    bool consume_key;
+    bool sync_mode_icon;
+} OrotResult;
+
+enum {
+    OROT_MODE_KOREAN = 0,
+    OROT_MODE_ENGLISH = 1
+};
+
+enum {
+    OROT_APP_NORMAL = 0,
+    OROT_APP_ELECTRON = 1,
+    OROT_APP_TERMINAL = 2
+};
+
+enum {
+    OROT_KEY_LETTER = 0,
+    OROT_KEY_SPACE = 1,
+    OROT_KEY_ENTER = 2,
+    OROT_KEY_TAB = 3,
+    OROT_KEY_BACKSPACE = 4,
+    OROT_KEY_ESCAPE = 5,
+    OROT_KEY_LANG_SWITCH = 6,
+    OROT_KEY_PUNCT = 7,
+    OROT_KEY_NAV_BOUNDARY = 8,
+    OROT_KEY_FORCED_PUNCT = 9
+};
+
+OrotEngineHandle *orot_engine_new(void);
+void orot_engine_free(OrotEngineHandle *handle);
+void orot_engine_set_app_profile(OrotEngineHandle *handle, uint8_t profile);
+void orot_engine_set_esc_to_english(OrotEngineHandle *handle, bool enabled);
+uint8_t orot_engine_get_mode(const OrotEngineHandle *handle);
+OrotResult orot_engine_set_mode(OrotEngineHandle *handle, uint8_t mode);
+OrotResult orot_engine_force_commit(OrotEngineHandle *handle);
+OrotResult orot_engine_handle_key(OrotEngineHandle *handle, uint8_t kind, uint32_t codepoint, bool shift);
+OrotResult orot_engine_revert_lang_switch(OrotEngineHandle *handle);
+void orot_result_free(OrotResult result);
+char *orot_engine_dump_diag(const OrotEngineHandle *handle);
+void orot_string_free(char *s);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // OROT_H

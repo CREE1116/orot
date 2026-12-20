@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/orot-core",
+    "crates/orot-ffi",
+]

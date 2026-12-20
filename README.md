@@ -1,16 +1,19 @@
 # 오롯 (Orot)
 
-한/영을 신경 쓰지 않고 치면 알아서 맞게 나오는 맥 입력기. 생각을 오롯이 한 흐름으로.
+두벌식 오타 완화 · 일렉트론 한글 깨짐 완화 · 자연스러운 한/영 전환을 함께 푸는 입력기. 생각을 오롯이 한 흐름으로.
 
-지금은 코드 없이 기획과 자원만 있다. 다시 만드는 중.
+- **코어**: Rust (`crates/orot-core`, `crates/orot-ffi`)
+- **macOS 입력기**: Swift `InputMethodKit` (`macos/OrotIM`)
+- **트랙 분리**: 트랙 1(강건한 입력기)과 트랙 2(비신경망 통합 ML 모델)가 `Advisor` 인터페이스로 연결됩니다.
 
 | 문서 | 내용 |
 |---|---|
-| [docs/DESIGN.md](docs/DESIGN.md) | 목표, 원칙, 앞으로 갈 구조, 단계, 정한 것 |
-| [docs/MODEL.md](docs/MODEL.md) | 지금까지의 모델 구조, 학습 절차, 판단·학습 규칙, 한글 처리 규칙 |
-| [ark/README.md](ark/README.md) | 겪어서 알게 된 것, 보존한 데이터·모델·평가 사례·개인 기록, 기준 수치 |
+| [docs/DESIGN.md](docs/DESIGN.md) | 3대 목표, 2트랙 구조, 일렉트론 방어 전략, 정한 것 |
+| [docs/ML_HANDOFF.md](docs/ML_HANDOFF.md) | 트랙 2(한/영 + 오타 비신경망 ML) 독립 세션용 핸드오프 |
+| [docs/MODEL.md](docs/MODEL.md) | 이전(`pre-ark`) 모델 구조, 판단·학습 규칙, 한글 처리 규칙 |
+| [ark/README.md](ark/README.md) | 겪어서 알게 된 것, 보존한 데이터·모델·평가 사례·개인 기록 |
 
-이전 구현(메뉴바 앱 + InputMethodKit 입력기 시제품)은 git 태그 `pre-ark`.
+이전 구현(메뉴바 앱 + Swift IMK 시제품)은 git 태그 `pre-ark`.
 
 ## 데이터
 

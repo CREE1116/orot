@@ -1,0 +1,254 @@
+import Cocoa
+import InputMethodKit
+
+enum OrotModeID {
+    static let hangul = "local.inputmethod.orot.hangul"
+    static let roman = "local.inputmethod.orot.roman"
+}
+
+final class EngineBridge {
+    static let shared = EngineBridge()
+
+    private let handle: OpaquePointer
+    private let settings = SettingsStore.shared
+    private var lastMarkedText: String = ""
+
+    // Caps Lock 길게 누르기 판정용 (입력기엔 F19 keyUp이 안 올 수 있으므로 실제 키 상태 확인)
+    private var capsHoldWork: DispatchWorkItem?
+
+    private init() {
+        guard let h = orot_engine_new() else {
+            fatalError("Failed to initialize Rust OrotEngine")
+        }
+        self.handle = h
+        if !settings.isKorean {
+            let res = orot_engine_set_mode(h, UInt8(OROT_MODE_ENGLISH))
+            orot_result_free(res)
+        }
+        orot_engine_set_esc_to_english(h, settings.escToEnglish)
+        settings.onEscToEnglishChanged = { [weak self] enabled in
+            guard let self else { return }
+            orot_engine_set_esc_to_english(self.handle, enabled)
+        }
+    }
+
+    deinit {
+        orot_engine_free(handle)
+    }
+
+    func activate(client: IMKTextInput?) {
+        updateActiveApp(for: client)
+        syncModeUI(mode: orot_engine_get_mode(handle))
+    }
+
+    func deactivate(client: IMKTextInput?) {
+        commit(client: client)
+    }
+
+    func toggleModeFromMenu() {
+        let cur = orot_engine_get_mode(handle)
+        let next: UInt8 = (cur == UInt8(OROT_MODE_KOREAN)) ? UInt8(OROT_MODE_ENGLISH) : UInt8(OROT_MODE_KOREAN)
+        let res = orot_engine_set_mode(handle, next)
+        _ = apply(res, to: nil)
+    }
+
+    func setMode(_ modeID: String, client: IMKTextInput?) {
+        let mode: UInt8 = (modeID == OrotModeID.roman) ? UInt8(OROT_MODE_ENGLISH) : UInt8(OROT_MODE_KOREAN)
+        let res = orot_engine_set_mode(handle, mode)
+        _ = apply(res, to: client)
+    }
+
+    func commit(client: IMKTextInput?) {
+        let res = orot_engine_force_commit(handle)
+        _ = apply(res, to: client)
+    }
+
+    func handle(_ event: NSEvent, client: IMKTextInput) -> Bool {
+        // keyUp은 절대 삼키지 않는다 (메모 악센트 창·앱 단축키 꼬임 방지)
+        // 단, F19(Caps Lock 매핑) keyUp이 오면 길게 누르기 타이머만 취소
+        if event.type == .keyUp {
+            if event.keyCode == KeyCode.f19 {
+                capsHoldWork?.cancel()
+                capsHoldWork = nil
+                return true
+            }
+            return false
+        }
+
+        guard event.type == .keyDown else { return false }
+
+        // 활성 앱 프로파일 갱신
+        updateActiveApp(for: client)
+
+        // F19 (Caps Lock 매핑): 짧게 = 한/영, 0.5초 길게 = Caps Lock
+        if event.keyCode == KeyCode.f19 {
+            return handleCapsLockF19(event, client: client)
+        }
+
+        // Command / Control / Option 단축키는 조합을 먼저 확정하고 앱으로 통과
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        if !mods.isEmpty {
+            if !lastMarkedText.isEmpty {
+                commit(client: client)
+            }
+            return false
+        }
+
+        let shift = event.modifierFlags.contains(.shift)
+        // Caps Lock 켜짐 시: 영어는 대문자, 한글은 옵션에 따라 쌍자음·쌍모음
+        let capsOn = event.modifierFlags.contains(.capsLock)
+        let isKorean = orot_engine_get_mode(handle) == UInt8(OROT_MODE_KOREAN)
+        let upperOrDouble = shift || (capsOn && (!isKorean || settings.capsLockDoubleJamo))
+        let kc = event.keyCode
+
+        // 1. QWERTY 알파벳 키
+        if let ascii = qwertyLetterKeys[kc] {
+            let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_LETTER), ascii, upperOrDouble)
+            return apply(res, to: client)
+        }
+
+        // 2. 한글 모드에서도 ₩ 대신 백틱(`) 입력 (Shift+`는 ~)
+        if kc == KeyCode.grave && settings.backtickInKorean {
+            if shift {
+                let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_FORCED_PUNCT), 0x7E, true) // ~
+                return apply(res, to: client)
+            } else {
+                let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_FORCED_PUNCT), 0x60, false) // `
+                return apply(res, to: client)
+            }
+        }
+
+        // 2. 특수 경계 키
+        switch kc {
+        case KeyCode.space:
+            let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_SPACE), 0, shift)
+            return apply(res, to: client)
+        case KeyCode.returnKey, KeyCode.enterPad:
+            let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_ENTER), 0, shift)
+            return apply(res, to: client)
+        case KeyCode.tab:
+            let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_TAB), 0, shift)
+            return apply(res, to: client)
+        case KeyCode.backspace:
+            let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_BACKSPACE), 0, shift)
+            return apply(res, to: client)
+        case KeyCode.escape:
+            let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_ESCAPE), 0, shift)
+            return apply(res, to: client)
+        case KeyCode.leftArrow, KeyCode.rightArrow, KeyCode.upArrow, KeyCode.downArrow,
+             KeyCode.home, KeyCode.end, KeyCode.pageUp, KeyCode.pageDown, KeyCode.forwardDelete:
+            let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_NAV_BOUNDARY), 0, shift)
+            return apply(res, to: client)
+        default:
+            break
+        }
+
+        // 3. 숫자·문장부호 등 출력 가능한 단일 문자
+        if let chars = event.characters, chars.unicodeScalars.count == 1,
+           let scalar = chars.unicodeScalars.first, scalar.value >= 0x21 && scalar.value != 0x7F {
+            let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_PUNCT), scalar.value, shift)
+            return apply(res, to: client)
+        }
+
+        // 그 외 기능키: 조합 중이면 확정 후 통과
+        if !lastMarkedText.isEmpty {
+            commit(client: client)
+        }
+        return false
+    }
+
+    private func handleCapsLockF19(_ event: NSEvent, client: IMKTextInput) -> Bool {
+        if event.isARepeat {
+            return true
+        }
+        capsHoldWork?.cancel()
+        let capsWas = HIDMapper.shared.capsLock()
+
+        // 짧은 누름은 즉시 한/영 전환 (체감 지연 0)
+        let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_LANG_SWITCH), 0, false)
+        let consumed = apply(res, to: client)
+
+        // 0.5초 뒤에도 실제로 F19(Caps Lock)가 눌려 있으면 방금 한 한/영 전환을 되돌리고 Caps Lock만 토글
+        if settings.capsLockLongPress {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                guard CGEventSource.keyState(.hidSystemState, key: CGKeyCode(KeyCode.f19)) else { return }
+                let reverted = orot_engine_revert_lang_switch(self.handle)
+                _ = self.apply(reverted, to: client)
+                HIDMapper.shared.capsLock(set: !capsWas)
+            }
+            capsHoldWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+        }
+
+        return consumed
+    }
+
+    private func apply(_ result: OrotResult, to client: IMKTextInput?) -> Bool {
+        defer { orot_result_free(result) }
+
+        let commitStr = result.commit.map { String(cString: $0) }
+        let preeditStr = result.preedit.map { String(cString: $0) } ?? ""
+        let notFoundRange = NSRange(location: NSNotFound, length: 0)
+
+        if let client {
+            if let commitStr, !commitStr.isEmpty {
+                // insertText는 현재 markedText를 대체하며 compositionend를 동기적으로 완료한다.
+                client.insertText(commitStr, replacementRange: notFoundRange)
+                lastMarkedText = ""
+                if !preeditStr.isEmpty {
+                    let sel = NSRange(location: preeditStr.utf16.count, length: 0)
+                    client.setMarkedText(preeditStr, selectionRange: sel, replacementRange: notFoundRange)
+                    lastMarkedText = preeditStr
+                }
+            } else if preeditStr != lastMarkedText {
+                // 직전과 다른 경우에만 setMarkedText 호출 (Slate/ProseMirror 불필요 갱신 차단)
+                let sel = NSRange(location: preeditStr.utf16.count, length: 0)
+                client.setMarkedText(preeditStr, selectionRange: sel, replacementRange: notFoundRange)
+                lastMarkedText = preeditStr
+            }
+
+            // 시스템 selectMode 대신 오롯 자체 메뉴바 아이콘을 즉시 갱신한다 (조합 중 강제 확정 방지)
+            syncModeUI(mode: result.mode)
+        } else {
+            lastMarkedText = preeditStr
+            syncModeUI(mode: result.mode)
+        }
+
+        return result.consume_key
+    }
+
+    private func updateActiveApp(for client: IMKTextInput?) {
+        let profile = AppDetector.shared.detectProfile(for: client)
+        orot_engine_set_app_profile(handle, profile)
+        settings.activeAppProfile = profile
+        if let app = NSWorkspace.shared.frontmostApplication, let name = app.localizedName {
+            settings.activeAppName = name
+        }
+    }
+
+    private func syncModeUI(mode: UInt8) {
+        let korean = (mode == UInt8(OROT_MODE_KOREAN))
+        if settings.isKorean != korean {
+            settings.isKorean = korean
+        }
+        StatusBarController.shared.updateIcon(korean: korean)
+    }
+
+    func dumpDiagnostics() -> URL? {
+        guard let raw = orot_engine_dump_diag(handle) else { return nil }
+        defer { orot_string_free(raw) }
+        let text = String(cString: raw)
+
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/orot", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fileURL = dir.appendingPathComponent("diag.tsv")
+        do {
+            try text.write(to: fileURL, atomically: true, encoding: .utf8)
+            return fileURL
+        } catch {
+            return nil
+        }
+    }
+}

@@ -1,0 +1,93 @@
+import Cocoa
+import Combine
+
+/// 설정 저장소 (`local.orot` UserDefaults) 및 SwiftUI 갱신 모델.
+/// 단독 `swiftc` 빌드 호환을 위해 `@State` 대신 `ObservableObject`를 사용한다.
+final class SettingsStore: ObservableObject {
+    static let shared = SettingsStore()
+
+    private let defaults = UserDefaults(suiteName: "local.orot") ?? .standard
+
+    var isKorean: Bool {
+        didSet {
+            defaults.set(isKorean, forKey: "imeKorean")
+            objectWillChange.send()
+        }
+    }
+
+    var activeAppName: String = "" {
+        didSet {
+            if oldValue != activeAppName { objectWillChange.send() }
+        }
+    }
+
+    var activeAppProfile: UInt8 = UInt8(OROT_APP_NORMAL) {
+        didSet {
+            if oldValue != activeAppProfile { objectWillChange.send() }
+        }
+    }
+
+    var backtickInKorean: Bool {
+        didSet {
+            defaults.set(backtickInKorean, forKey: "opt.backtickInKorean")
+            objectWillChange.send()
+        }
+    }
+
+    var capsLockDoubleJamo: Bool {
+        didSet {
+            defaults.set(capsLockDoubleJamo, forKey: "opt.capsLockDoubleJamo")
+            objectWillChange.send()
+        }
+    }
+
+    var escToEnglish: Bool {
+        didSet {
+            defaults.set(escToEnglish, forKey: "opt.escToEnglish")
+            onEscToEnglishChanged?(escToEnglish)
+            objectWillChange.send()
+        }
+    }
+
+    var capsLockLongPress: Bool {
+        didSet {
+            defaults.set(capsLockLongPress, forKey: "opt.capsLockLongPress")
+            objectWillChange.send()
+        }
+    }
+
+    /// 메뉴바 아이콘 스타일: "plain" (글자만), "outline" (얇은 테두리), "badge" (작은 배지)
+    var menuBarStyle: String {
+        didSet {
+            defaults.set(menuBarStyle, forKey: "opt.menuBarStyle")
+            objectWillChange.send()
+        }
+    }
+
+    var onboarded: Bool {
+        didSet {
+            defaults.set(onboarded, forKey: "onboarded")
+            objectWillChange.send()
+        }
+    }
+
+    var onEscToEnglishChanged: ((Bool) -> Void)?
+
+    private init() {
+        self.isKorean = defaults.object(forKey: "imeKorean") as? Bool ?? true
+        self.backtickInKorean = defaults.object(forKey: "opt.backtickInKorean") as? Bool ?? true
+        self.capsLockDoubleJamo = defaults.object(forKey: "opt.capsLockDoubleJamo") as? Bool ?? true
+        self.escToEnglish = defaults.object(forKey: "opt.escToEnglish") as? Bool ?? true
+        self.capsLockLongPress = defaults.object(forKey: "opt.capsLockLongPress") as? Bool ?? true
+        self.menuBarStyle = defaults.string(forKey: "opt.menuBarStyle") ?? "plain"
+        self.onboarded = defaults.bool(forKey: "onboarded")
+    }
+
+    var profileLabel: String {
+        switch activeAppProfile {
+        case UInt8(OROT_APP_ELECTRON): return "일렉트론"
+        case UInt8(OROT_APP_TERMINAL): return "터미널"
+        default: return "일반"
+        }
+    }
+}

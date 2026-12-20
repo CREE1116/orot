@@ -1,0 +1,38 @@
+#!/bin/sh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP="$ROOT/build/OrotIM.app"
+
+echo "[1/3] Building Rust FFI (orot-ffi, release)..."
+cargo build --release -p orot-ffi --manifest-path "$ROOT/Cargo.toml"
+
+echo "[2/3] Assembling OrotIM.app bundle..."
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$ROOT/macos/OrotIM/Resources/Info.plist" "$APP/Contents/Info.plist"
+cp "$ROOT/macos/OrotIM/Resources/badge_hangul.tiff" "$APP/Contents/Resources/"
+cp "$ROOT/macos/OrotIM/Resources/badge_roman.tiff" "$APP/Contents/Resources/"
+cp -R "$ROOT/macos/OrotIM/Resources/en.lproj" "$APP/Contents/Resources/"
+cp -R "$ROOT/macos/OrotIM/Resources/ko.lproj" "$APP/Contents/Resources/"
+
+echo "[3/3] Compiling Swift IMK shell and linking liborot_ffi.a..."
+swiftc -O \
+    -import-objc-header "$ROOT/crates/orot-ffi/include/orot.h" \
+    "$ROOT/macos/OrotIM/Sources/HID.swift" \
+    "$ROOT/macos/OrotIM/Sources/AppDetector.swift" \
+    "$ROOT/macos/OrotIM/Sources/SettingsStore.swift" \
+    "$ROOT/macos/OrotIM/Sources/Onboarding.swift" \
+    "$ROOT/macos/OrotIM/Sources/StatusBar.swift" \
+    "$ROOT/macos/OrotIM/Sources/EngineBridge.swift" \
+    "$ROOT/macos/OrotIM/Sources/main.swift" \
+    "$ROOT/target/release/liborot_ffi.a" \
+    -framework Cocoa \
+    -framework SwiftUI \
+    -framework InputMethodKit \
+    -framework Carbon \
+    -framework IOKit \
+    -o "$APP/Contents/MacOS/OrotIM"
+
+codesign --force --sign - "$APP"
+echo "Built $APP"

@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "orot-ml"
+version = "0.1.0"
+edition = "2021"
+description = "Non-neural probabilistic Korean/English switching and Dubeolsik typo correction engine for Orot IME"
+
+[dependencies]
+# Pure std: zero external dependencies for fast builds and conflict-free integration with orot-core

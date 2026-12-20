@@ -1,0 +1,146 @@
+import Carbon
+import Cocoa
+import IOKit.hid
+import IOKit.hidsystem
+
+enum KeyCode {
+    static let f19: UInt16 = 80
+    static let space: UInt16 = 49
+    static let grave: UInt16 = 50
+    static let returnKey: UInt16 = 36
+    static let enterPad: UInt16 = 76
+    static let tab: UInt16 = 48
+    static let backspace: UInt16 = 51
+    static let escape: UInt16 = 53
+    static let forwardDelete: UInt16 = 117
+    static let leftArrow: UInt16 = 123
+    static let rightArrow: UInt16 = 124
+    static let downArrow: UInt16 = 125
+    static let upArrow: UInt16 = 126
+    static let home: UInt16 = 115
+    static let end: UInt16 = 119
+    static let pageUp: UInt16 = 116
+    static let pageDown: UInt16 = 121
+}
+
+/// 영문 QWERTY 물리 키코드 → 소문자 알파벳
+let qwertyLetterKeys: [UInt16: UInt32] = [
+    0: 0x61,  // a
+    11: 0x62, // b
+    8: 0x63,  // c
+    2: 0x64,  // d
+    14: 0x65, // e
+    3: 0x66,  // f
+    5: 0x67,  // g
+    4: 0x68,  // h
+    34: 0x69, // i
+    38: 0x6A, // j
+    40: 0x6B, // k
+    37: 0x6C, // l
+    46: 0x6D, // m
+    45: 0x6E, // n
+    31: 0x6F, // o
+    35: 0x70, // p
+    12: 0x71, // q
+    15: 0x72, // r
+    1: 0x73,  // s
+    17: 0x74, // t
+    32: 0x75, // u
+    9: 0x76,  // v
+    13: 0x77, // w
+    7: 0x78,  // x
+    16: 0x79, // y
+    6: 0x7A,  // z
+]
+
+final class HIDMapper {
+    static let shared = HIDMapper()
+
+    private let hid = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+    private let f19Usage = 0x7_0000_006E
+    private let capsLockUsage = 0x7_0000_0039
+    private let srcKey = "HIDKeyboardModifierMappingSrc"
+    private let dstKey = "HIDKeyboardModifierMappingDst"
+
+    private var clearWorkItem: DispatchWorkItem?
+
+    /// 오롯이 활성화될 때 Caps Lock → F19 매핑을 켠다.
+    func enableCapsLockMapping() {
+        clearWorkItem?.cancel()
+        clearWorkItem = nil
+        applySwitchKeys([capsLockUsage])
+    }
+
+    /// 오롯이 비활성화될 때 짧은 디바운스 후 실제로 다른 입력 소스로 넘어간 경우에만 매핑을 해제한다.
+    /// (같은 오롯 입력기 안에서 포커스만 잃었거나 메뉴바를 클릭한 경우에는 매핑을 유지한다.)
+    func scheduleDisableCapsLockMapping() {
+        clearWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if !self.isOrotCurrentInputSource() {
+                self.applySwitchKeys([])
+            }
+        }
+        clearWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
+    }
+
+    func disableCapsLockMappingNow() {
+        clearWorkItem?.cancel()
+        clearWorkItem = nil
+        applySwitchKeys([])
+    }
+
+    private func isOrotCurrentInputSource() -> Bool {
+        guard let src = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(src, kTISPropertyInputSourceID) else {
+            return false
+        }
+        let id = Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+        return id.hasPrefix("local.inputmethod.orot")
+    }
+
+    private func applySwitchKeys(_ want: Set<Int>) {
+        let keyboards = (IOHIDEventSystemClientCopyServices(hid) as? [IOHIDServiceClient] ?? [])
+            .filter {
+                IOHIDServiceClientConformsTo(
+                    $0,
+                    UInt32(kHIDPage_GenericDesktop),
+                    UInt32(kHIDUsage_GD_Keyboard)
+                ) != 0
+            }
+        for kb in keyboards {
+            let current = IOHIDServiceClientCopyProperty(kb, "UserKeyMapping" as CFString) as? [[String: Any]] ?? []
+            let ours = Set(
+                current
+                    .filter { $0[dstKey] as? Int == f19Usage }
+                    .compactMap { $0[srcKey] as? Int }
+            )
+            guard ours != want else { continue }
+            var next = current.filter {
+                $0[dstKey] as? Int != f19Usage && !want.contains($0[srcKey] as? Int ?? 0)
+            }
+            next += want.map { [srcKey: $0, dstKey: f19Usage] }
+            IOHIDServiceClientSetProperty(kb, "UserKeyMapping" as CFString, next as CFArray)
+        }
+    }
+
+    @discardableResult
+    func capsLock(set on: Bool? = nil) -> Bool {
+        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass))
+        guard svc != 0 else { return false }
+        defer { IOObjectRelease(svc) }
+        var conn: io_connect_t = 0
+        guard IOServiceOpen(svc, mach_task_self_, UInt32(kIOHIDParamConnectType), &conn) == KERN_SUCCESS else {
+            return false
+        }
+        defer { IOServiceClose(conn) }
+        if let on {
+            IOHIDSetModifierLockState(conn, Int32(kIOHIDCapsLockState), on)
+            return on
+        }
+        var state = false
+        IOHIDGetModifierLockState(conn, Int32(kIOHIDCapsLockState), &state)
+        return state
+    }
+}

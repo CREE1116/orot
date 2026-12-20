@@ -1,0 +1,723 @@
+use crate::advisor::{
+    Advisor, AdvisorContext, Feedback, NoopAdvisor, PrevWord, Suggestion, SuggestionReason,
+};
+use crate::composer::{compose_hangul_keys, HangulComposer};
+use crate::diag::DiagRing;
+use crate::key::{AppProfile, KeyEvent, KeyStroke, Mode};
+use std::collections::VecDeque;
+
+const MAX_PREV_WORDS: usize = 4;
+
+/// 키 이벤트 하나를 처리한 결과. 플랫폼 입력기(Swift IMK 등)가 이 결과를 그대로 적용한다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineOutput {
+    /// 앱에 확정(`insertText`)할 문자열. Some이면 먼저 확정하고 markedText를 갱신/해제한다.
+    pub commit: Option<String>,
+    /// 현재 조합 중(`setMarkedText`)으로 표시할 문자열. 비어 있으면 조합 해제.
+    pub preedit: String,
+    /// 처리 후 현재 입력 모드
+    pub mode: Mode,
+    /// 입력기가 이 키 이벤트를 소비했는지 여부 (false면 앱으로 통과)
+    pub consume_key: bool,
+    /// 입력 메뉴 아이콘 갱신이 필요한지 여부 (조합 중이 아닐 때만 true)
+    pub sync_mode_icon: bool,
+}
+
+/// 플랫폼 무관 오롯 입력기 코어 엔진
+pub struct OrotEngine<A: Advisor = NoopAdvisor> {
+    mode: Mode,
+    app_profile: AppProfile,
+    composer: HangulComposer,
+    /// 현재 조합 단어의 원시 키 시퀀스 (한영 뒤집기 + Advisor 판단용)
+    raw_keys: Vec<KeyStroke>,
+    /// Advisor가 중간에 텍스트를 덮어쓴 경우 표시용 오버라이드
+    override_preedit: Option<String>,
+    /// 사용자가 직접 한영 키를 누른 직후인지
+    manual_switch: bool,
+    /// 현재 단어가 Advisor에 의해 자동 변환된 상태인지
+    auto_changed: Option<(SuggestionReason, Mode)>,
+    /// 문맥용 최근 확정 단어
+    prev_words: VecDeque<PrevWord>,
+    /// Caps Lock 길게 누르기(0.5초) 시 직전 한/영 전환을 되돌리기 위한 스냅샷
+    lang_switch_undo: Option<(Mode, bool, Option<String>, Option<(SuggestionReason, Mode)>)>,
+    /// ESC 누르면 영문 전환 여부
+    esc_to_english: bool,
+    advisor: A,
+    diag: DiagRing,
+}
+
+impl OrotEngine<NoopAdvisor> {
+    pub fn new() -> Self {
+        Self::with_advisor(NoopAdvisor)
+    }
+}
+
+impl Default for OrotEngine<NoopAdvisor> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<A: Advisor> OrotEngine<A> {
+    pub fn with_advisor(advisor: A) -> Self {
+        Self {
+            mode: Mode::Korean,
+            app_profile: AppProfile::Normal,
+            composer: HangulComposer::new(),
+            raw_keys: Vec::new(),
+            override_preedit: None,
+            manual_switch: false,
+            auto_changed: None,
+            prev_words: VecDeque::with_capacity(MAX_PREV_WORDS),
+            lang_switch_undo: None,
+            esc_to_english: true,
+            advisor,
+            diag: DiagRing::new(),
+        }
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    pub fn app_profile(&self) -> AppProfile {
+        self.app_profile
+    }
+
+    pub fn set_app_profile(&mut self, profile: AppProfile) {
+        self.app_profile = profile;
+    }
+
+    pub fn set_esc_to_english(&mut self, enabled: bool) {
+        self.esc_to_english = enabled;
+    }
+
+    pub fn is_composing(&self) -> bool {
+        !self.raw_keys.is_empty() || !self.composer.is_empty() || self.override_preedit.is_some()
+    }
+
+    pub fn dump_diag(&self) -> String {
+        self.diag.dump()
+    }
+
+    pub fn current_preedit(&self) -> String {
+        if let Some(ref text) = self.override_preedit {
+            return text.clone();
+        }
+        match self.mode {
+            Mode::Korean => self.composer.text(),
+            Mode::English => self.raw_keys.iter().map(|k| k.as_english_char()).collect(),
+        }
+    }
+
+    /// 입력 메뉴 등에서 모드를 외부에서 직접 설정할 때 호출
+    pub fn set_mode(&mut self, mode: Mode) -> EngineOutput {
+        let committed = self.commit_internal(false);
+        self.mode = mode;
+        self.manual_switch = true;
+        let out = EngineOutput {
+            commit: committed,
+            preedit: String::new(),
+            mode: self.mode,
+            consume_key: true,
+            sync_mode_icon: true,
+        };
+        self.record_diag("set_mode", &out);
+        out
+    }
+
+    /// 포커스 이동·마우스 클릭·앱 전환 시 강제 확정 (`commitComposition`)
+    pub fn force_commit(&mut self) -> EngineOutput {
+        let committed = self.commit_internal(true);
+        self.prev_words.clear();
+        self.manual_switch = false;
+        let out = EngineOutput {
+            commit: committed,
+            preedit: String::new(),
+            mode: self.mode,
+            consume_key: false,
+            sync_mode_icon: true,
+        };
+        self.record_diag("force_commit", &out);
+        out
+    }
+
+    pub fn handle_key(&mut self, event: KeyEvent) -> EngineOutput {
+        let (label, out) = match event {
+            KeyEvent::Letter(ks) => ("letter", self.handle_letter(ks)),
+            KeyEvent::Space => ("space", self.handle_space()),
+            KeyEvent::Punct(ch) => ("punct", self.handle_punct(ch, false)),
+            KeyEvent::ForcedPunct(ch) => ("forced_punct", self.handle_punct(ch, true)),
+            KeyEvent::Enter => ("enter", self.handle_boundary_passthrough(true)),
+            KeyEvent::Tab => ("tab", self.handle_boundary_passthrough(false)),
+            KeyEvent::Escape => ("esc", self.handle_escape()),
+            KeyEvent::NavOrBoundary => ("nav", self.handle_boundary_passthrough(true)),
+            KeyEvent::Backspace => ("bs", self.handle_backspace()),
+            KeyEvent::LangSwitch => ("lang", self.handle_lang_switch()),
+        };
+        self.record_diag(label, &out);
+        out
+    }
+
+    /// Caps Lock 0.5초 길게 누르기로 판정됐을 때, 방금 수행한 LangSwitch를 원래대로 되돌린다.
+    pub fn revert_lang_switch(&mut self) -> EngineOutput {
+        if let Some((prev_mode, prev_manual, prev_override, prev_auto)) =
+            self.lang_switch_undo.take()
+        {
+            self.mode = prev_mode;
+            self.manual_switch = prev_manual;
+            self.override_preedit = prev_override;
+            self.auto_changed = prev_auto;
+            self.composer.clear();
+            if self.mode == Mode::Korean {
+                for &ks in &self.raw_keys {
+                    self.composer.push(ks);
+                }
+            }
+        }
+        let preedit = self.current_preedit();
+        let sync = preedit.is_empty();
+        let out = EngineOutput {
+            commit: None,
+            preedit,
+            mode: self.mode,
+            consume_key: true,
+            sync_mode_icon: sync,
+        };
+        self.record_diag("revert_lang", &out);
+        out
+    }
+
+    fn handle_letter(&mut self, ks: KeyStroke) -> EngineOutput {
+        // 영문 모드에서 Advisor가 영문 preedit를 원하지 않으면 즉시 확정 (일렉트론 조합 오버헤드 0)
+        if self.mode == Mode::English && !self.is_composing() && !self.advisor.wants_english_preedit() {
+            return EngineOutput {
+                commit: None,
+                preedit: String::new(),
+                mode: self.mode,
+                consume_key: false,
+                sync_mode_icon: false,
+            };
+        }
+
+        self.lang_switch_undo = None;
+        self.override_preedit = None;
+        self.raw_keys.push(ks);
+        if self.mode == Mode::Korean {
+            self.composer.push(ks);
+        }
+
+        // 중간 판단(on_key) 조회
+        if let Some(suggestion) = self.query_advisor(false) {
+            self.apply_suggestion(suggestion);
+        }
+
+        EngineOutput {
+            commit: None,
+            preedit: self.current_preedit(),
+            mode: self.mode,
+            consume_key: true,
+            sync_mode_icon: false,
+        }
+    }
+
+    /// 스페이스: 일렉트론/디스코드에서 compositionend + keydown(Space) 경합을 막기 위해
+    /// 조합 중이면 `insertText(확정단어 + " ")`로 원자적 커밋하고 Space 키를 소비한다.
+    fn handle_space(&mut self) -> EngineOutput {
+        if !self.is_composing() {
+            return EngineOutput {
+                commit: None,
+                preedit: String::new(),
+                mode: self.mode,
+                consume_key: false,
+                sync_mode_icon: false,
+            };
+        }
+
+        let mut text = self.commit_internal(true).unwrap_or_default();
+        text.push(' ');
+        EngineOutput {
+            commit: Some(text),
+            preedit: String::new(),
+            mode: self.mode,
+            consume_key: true,
+            sync_mode_icon: true,
+        }
+    }
+
+    /// 문장부호/숫자:
+    /// - 단어 연결 부호(`-`, `'`, `_`)는 조합 중이면 토큰을 끊지 않고 이어 붙인다 (`n-gram`, `don't`, `foo_bar`).
+    /// - 그 외 문장부호는 조합 중이면 `insertText(확정단어 + ch)`로 원자적 커밋하고 소비한다.
+    /// - `force == true`이면 조합 중이 아니어도 `ch`를 직접 확정·소비한다 (예: 한글 모드에서 ₩ 대신 `).
+    fn handle_punct(&mut self, ch: char, force: bool) -> EngineOutput {
+        if !force && self.is_composing() && matches!(ch, '-' | '\'' | '_') {
+            let ks = KeyStroke::new(ch, false);
+            self.lang_switch_undo = None;
+            self.override_preedit = None;
+            self.raw_keys.push(ks);
+            if self.mode == Mode::Korean {
+                self.composer.push(ks);
+            }
+            return EngineOutput {
+                commit: None,
+                preedit: self.current_preedit(),
+                mode: self.mode,
+                consume_key: true,
+                sync_mode_icon: false,
+            };
+        }
+
+        if !self.is_composing() {
+            if !force {
+                return EngineOutput {
+                    commit: None,
+                    preedit: String::new(),
+                    mode: self.mode,
+                    consume_key: false,
+                    sync_mode_icon: false,
+                };
+            }
+            self.prev_words.clear();
+            return EngineOutput {
+                commit: Some(ch.to_string()),
+                preedit: String::new(),
+                mode: self.mode,
+                consume_key: true,
+                sync_mode_icon: false,
+            };
+        }
+
+        let mut text = self.commit_internal(true).unwrap_or_default();
+        text.push(ch);
+        self.prev_words.clear();
+        EngineOutput {
+            commit: Some(text),
+            preedit: String::new(),
+            mode: self.mode,
+            consume_key: true,
+            sync_mode_icon: true,
+        }
+    }
+
+    /// ESC: 조합 중이면 확정하고, 설정이 켜져 있으면 한글 모드에서 영어 모드로 전환한다 (ESC 키 자체는 앱으로 통과).
+    fn handle_escape(&mut self) -> EngineOutput {
+        let committed = self.commit_internal(true);
+        self.prev_words.clear();
+        let mut switched = false;
+        if self.esc_to_english && self.mode == Mode::Korean {
+            self.mode = Mode::English;
+            switched = true;
+        }
+        EngineOutput {
+            commit: committed,
+            preedit: String::new(),
+            mode: self.mode,
+            consume_key: false,
+            sync_mode_icon: switched,
+        }
+    }
+
+    /// Enter / Tab / Esc / 방향키:
+    /// 조합 중이면 동기적으로 먼저 확정(commit)한 뒤 키 이벤트는 앱으로 통과(`consume_key: false`).
+    /// 이렇게 해야 일렉트론에서 앱이 Enter 등을 받을 때 isComposing == false 상태가 보장된다.
+    fn handle_boundary_passthrough(&mut self, reset_context: bool) -> EngineOutput {
+        if !self.is_composing() {
+            if reset_context {
+                self.prev_words.clear();
+            }
+            return EngineOutput {
+                commit: None,
+                preedit: String::new(),
+                mode: self.mode,
+                consume_key: false,
+                sync_mode_icon: false,
+            };
+        }
+
+        let committed = self.commit_internal(true);
+        if reset_context {
+            self.prev_words.clear();
+        }
+        EngineOutput {
+            commit: committed,
+            preedit: String::new(),
+            mode: self.mode,
+            consume_key: false,
+            sync_mode_icon: true,
+        }
+    }
+
+    fn handle_backspace(&mut self) -> EngineOutput {
+        if !self.is_composing() {
+            return EngineOutput {
+                commit: None,
+                preedit: String::new(),
+                mode: self.mode,
+                consume_key: false,
+                sync_mode_icon: false,
+            };
+        }
+
+        self.lang_switch_undo = None;
+        self.override_preedit = None;
+        match self.mode {
+            Mode::Korean => {
+                self.composer.backspace();
+                // raw_keys도 대략 길이를 맞추되, 비었으면 완전히 정리
+                if self.composer.is_empty() {
+                    if let Some((reason, orig_mode)) = self.auto_changed.take() {
+                        self.advisor.feedback(Feedback::DeletedAfterAutoChange {
+                            keys: std::mem::take(&mut self.raw_keys),
+                            original_mode: orig_mode,
+                            reason,
+                        });
+                    } else {
+                        self.raw_keys.clear();
+                    }
+                } else {
+                    self.raw_keys.pop();
+                }
+            }
+            Mode::English => {
+                self.raw_keys.pop();
+                if self.raw_keys.is_empty() {
+                    if let Some((reason, orig_mode)) = self.auto_changed.take() {
+                        self.advisor.feedback(Feedback::DeletedAfterAutoChange {
+                            keys: Vec::new(),
+                            original_mode: orig_mode,
+                            reason,
+                        });
+                    }
+                }
+            }
+        }
+
+        let preedit = self.current_preedit();
+        let now_empty = preedit.is_empty();
+        EngineOutput {
+            commit: None,
+            preedit,
+            mode: self.mode,
+            consume_key: true,
+            sync_mode_icon: now_empty,
+        }
+    }
+
+    /// 한/영 전환 키 (짧은 Caps Lock):
+    /// - 입력기가 자동으로 전환한 단어라면: 방금 자동 전환을 취소하고 원래/반대 언어로 뒤집는다 (+ 부정 피드백).
+    /// - 일반 입력 중에 누른 거라면: 지금까지 친 글자는 그대로 확정하고, 여기부터 반대 언어로 전환한다 (`shift` + 한영 + `가`).
+    /// - 단어 사이면 모드만 전환한다.
+    fn handle_lang_switch(&mut self) -> EngineOutput {
+        // 0.5초 길게 누르기 시 되돌릴 수 있게 직전 상태 저장
+        self.lang_switch_undo = Some((
+            self.mode,
+            self.manual_switch,
+            self.override_preedit.clone(),
+            self.auto_changed,
+        ));
+        let new_mode = self.mode.toggle();
+
+        if !self.is_composing() {
+            self.mode = new_mode;
+            self.manual_switch = true;
+            return EngineOutput {
+                commit: None,
+                preedit: String::new(),
+                mode: self.mode,
+                consume_key: true,
+                sync_mode_icon: true,
+            };
+        }
+
+        // 자동 변환된 단어인 경우에만 단어 전체를 반대로 뒤집는다
+        if let Some((reason, _orig)) = self.auto_changed.take() {
+            self.mode = new_mode;
+            self.manual_switch = true;
+            self.override_preedit = None;
+            self.advisor.feedback(Feedback::RevertedByLangKey {
+                keys: self.raw_keys.clone(),
+                expected_mode: new_mode,
+                reason,
+            });
+            self.composer.clear();
+            if new_mode == Mode::Korean {
+                for &ks in &self.raw_keys {
+                    self.composer.push(ks);
+                }
+            }
+            return EngineOutput {
+                commit: None,
+                preedit: self.current_preedit(),
+                mode: self.mode,
+                consume_key: true,
+                // 조합 중에는 시스템 selectMode를 호출하지 않는다 (호출 시 macOS가 조합을 강제 확정함)
+                sync_mode_icon: false,
+            };
+        }
+
+        // 일반 입력 중 한영 키: 앞부분을 그대로 확정하고 여기부터 반대 언어로 전환
+        let committed = self.commit_internal(false);
+        self.mode = new_mode;
+        self.manual_switch = true;
+        EngineOutput {
+            commit: committed,
+            preedit: String::new(),
+            mode: self.mode,
+            consume_key: true,
+            sync_mode_icon: true,
+        }
+    }
+
+    fn query_advisor(&mut self, word_end: bool) -> Option<Suggestion> {
+        if self.raw_keys.is_empty() {
+            return None;
+        }
+        let prev_vec: Vec<PrevWord> = self.prev_words.iter().cloned().collect();
+        let ctx = AdvisorContext {
+            keys: &self.raw_keys,
+            mode: self.mode,
+            manual_switch: self.manual_switch,
+            prev_words: &prev_vec,
+            app_profile: self.app_profile,
+        };
+        if word_end {
+            self.advisor.on_word_end(&ctx)
+        } else {
+            self.advisor.on_key(&ctx)
+        }
+    }
+
+    fn apply_suggestion(&mut self, suggestion: Suggestion) {
+        let orig_mode = self.mode;
+        self.mode = suggestion.mode;
+        self.override_preedit = Some(suggestion.text);
+        self.auto_changed = Some((suggestion.reason, orig_mode));
+        self.composer.clear();
+        if self.mode == Mode::Korean {
+            for &ks in &self.raw_keys {
+                self.composer.push(ks);
+            }
+        }
+    }
+
+    fn commit_internal(&mut self, run_word_end_advisor: bool) -> Option<String> {
+        if !self.is_composing() {
+            return None;
+        }
+
+        if run_word_end_advisor {
+            if let Some(suggestion) = self.query_advisor(true) {
+                self.apply_suggestion(suggestion);
+            }
+        }
+
+        let final_text = self.current_preedit();
+        let keys = std::mem::take(&mut self.raw_keys);
+        let was_auto = self.auto_changed.take().is_some();
+        self.composer.clear();
+        self.lang_switch_undo = None;
+        self.override_preedit = None;
+        self.manual_switch = false;
+
+        if final_text.is_empty() {
+            return None;
+        }
+
+        if !keys.is_empty() {
+            self.advisor.feedback(Feedback::Accepted {
+                keys,
+                text: final_text.clone(),
+                mode: self.mode,
+                was_auto_changed: was_auto,
+            });
+        }
+
+        if self.prev_words.len() == MAX_PREV_WORDS {
+            self.prev_words.pop_front();
+        }
+        self.prev_words.push_back(PrevWord {
+            text: final_text.clone(),
+            mode: self.mode,
+        });
+
+        Some(final_text)
+    }
+
+    fn record_diag(&mut self, event: &'static str, out: &EngineOutput) {
+        self.diag.push(
+            event,
+            out.mode,
+            self.app_profile,
+            out.preedit.chars().count(),
+            out.commit.as_ref().map_or(0, |s| s.chars().count()),
+            out.consume_key,
+        );
+    }
+}
+
+/// 디버그/테스트용: 키 시퀀스를 한글과 영문으로 변환하는 편의 함수
+pub fn preview_both(keys: &[KeyStroke]) -> (String, String) {
+    let ko = compose_hangul_keys(keys);
+    let en: String = keys.iter().map(|k| k.as_english_char()).collect();
+    (ko, en)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn type_letters<A: Advisor>(engine: &mut OrotEngine<A>, s: &str) -> EngineOutput {
+        let mut last = EngineOutput {
+            commit: None,
+            preedit: String::new(),
+            mode: engine.mode(),
+            consume_key: false,
+            sync_mode_icon: false,
+        };
+        for c in s.chars() {
+            last = engine.handle_key(KeyEvent::Letter(KeyStroke::new(c, c.is_ascii_uppercase())));
+        }
+        last
+    }
+
+    #[test]
+    fn electron_atomic_space_commit() {
+        let mut eng = OrotEngine::new();
+        eng.set_app_profile(AppProfile::Electron);
+
+        let out = type_letters(&mut eng, "dkssud");
+        assert_eq!(out.preedit, "안녕");
+        assert_eq!(out.commit, None);
+
+        // Space는 조합 중일 때 "안녕 "을 한 번에 커밋하고 키를 소비한다
+        let space = eng.handle_key(KeyEvent::Space);
+        assert_eq!(space.commit.as_deref(), Some("안녕 "));
+        assert_eq!(space.preedit, "");
+        assert!(space.consume_key);
+        assert!(space.sync_mode_icon);
+
+        // 비어 있을 때 Space는 앱으로 통과
+        let space2 = eng.handle_key(KeyEvent::Space);
+        assert_eq!(space2.commit, None);
+        assert!(!space2.consume_key);
+    }
+
+    #[test]
+    fn enter_commits_synchronously_then_passes_through() {
+        let mut eng = OrotEngine::new();
+        eng.set_app_profile(AppProfile::Electron);
+
+        type_letters(&mut eng, "gksrmf");
+        let enter = eng.handle_key(KeyEvent::Enter);
+        assert_eq!(enter.commit.as_deref(), Some("한글"));
+        assert_eq!(enter.preedit, "");
+        assert!(!enter.consume_key);
+        assert!(!eng.is_composing());
+    }
+
+    #[test]
+    fn mid_word_lang_switch_commits_prefix_when_not_auto_changed() {
+        // 일반 입력 중 한영 키: 앞부분("shift")을 망가뜨리지 않고 확정 후 여기부터 한글("가")
+        let mut eng = OrotEngine::new();
+        eng.set_mode(Mode::English);
+        type_letters(&mut eng, "shift");
+
+        let sw = eng.handle_key(KeyEvent::LangSwitch);
+        assert_eq!(sw.commit.as_deref(), Some("shift"));
+        assert_eq!(sw.preedit, "");
+        assert_eq!(sw.mode, Mode::Korean);
+        assert!(sw.sync_mode_icon);
+
+        let ko = type_letters(&mut eng, "rk");
+        assert_eq!(ko.preedit, "가");
+    }
+
+    #[test]
+    fn lang_switch_flips_only_when_auto_changed() {
+        struct MockAutoSwitchAdvisor;
+        impl Advisor for MockAutoSwitchAdvisor {
+            fn on_key(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
+                if ctx.mode == Mode::Korean && ctx.keys.len() == 5 {
+                    let en: String = ctx.keys.iter().map(|k| k.as_english_char()).collect();
+                    if en == "hello" {
+                        return Some(Suggestion {
+                            text: en,
+                            mode: Mode::English,
+                            reason: SuggestionReason::AutoLangSwitch,
+                            score: 10.0,
+                        });
+                    }
+                }
+                None
+            }
+        }
+
+        let mut eng = OrotEngine::with_advisor(MockAutoSwitchAdvisor);
+        let out = type_letters(&mut eng, "hello");
+        assert_eq!(out.mode, Mode::English);
+        assert_eq!(out.preedit, "hello");
+
+        // 자동 전환된 상태이므로 한영 키를 누르면 되돌려 한글로 뒤집힘
+        let reverted = eng.handle_key(KeyEvent::LangSwitch);
+        assert_eq!(reverted.commit, None);
+        assert_eq!(reverted.mode, Mode::Korean);
+        assert_eq!(reverted.preedit, "ㅗ디ㅣㅐ");
+    }
+
+    #[test]
+    fn connector_punctuation_keeps_token_together() {
+        // n-gram 입력 시 '-'에서 'n'만 잘라 확정하지 않고 하나의 토큰으로 유지
+        let mut eng = OrotEngine::new();
+        eng.set_mode(Mode::English);
+        type_letters(&mut eng, "n");
+        let dash = eng.handle_key(KeyEvent::Punct('-'));
+        assert_eq!(dash.commit, None);
+        assert_eq!(dash.preedit, "n-");
+        assert!(dash.consume_key);
+
+        let full = type_letters(&mut eng, "gram");
+        assert_eq!(full.preedit, "n-gram");
+
+        let sp = eng.handle_key(KeyEvent::Space);
+        assert_eq!(sp.commit.as_deref(), Some("n-gram "));
+    }
+
+    #[test]
+    fn revert_lang_switch_for_long_caps_lock() {
+        let mut eng = OrotEngine::new();
+        assert_eq!(eng.mode(), Mode::Korean);
+
+        let switched = eng.handle_key(KeyEvent::LangSwitch);
+        assert_eq!(switched.mode, Mode::English);
+
+        let reverted = eng.revert_lang_switch();
+        assert_eq!(reverted.mode, Mode::Korean);
+    }
+
+    #[test]
+    fn escape_commits_and_switches_to_english() {
+        let mut eng = OrotEngine::new();
+        type_letters(&mut eng, "gksrmf");
+
+        let esc = eng.handle_key(KeyEvent::Escape);
+        assert_eq!(esc.commit.as_deref(), Some("한글"));
+        assert_eq!(esc.mode, Mode::English);
+        assert!(!esc.consume_key);
+        assert!(esc.sync_mode_icon);
+    }
+
+    #[test]
+    fn forced_punct_backtick_works_composing_and_idle() {
+        let mut eng = OrotEngine::new();
+        // 비어 있을 때도 `를 강제 확정·소비 (₩ 방지)
+        let idle = eng.handle_key(KeyEvent::ForcedPunct('`'));
+        assert_eq!(idle.commit.as_deref(), Some("`"));
+        assert!(idle.consume_key);
+
+        // 조합 중일 때도 원자적 커밋
+        type_letters(&mut eng, "rk");
+        let comp = eng.handle_key(KeyEvent::ForcedPunct('`'));
+        assert_eq!(comp.commit.as_deref(), Some("가`"));
+        assert!(comp.consume_key);
+    }
+}
