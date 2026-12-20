@@ -32,7 +32,7 @@ echo "built $APP"
 IM=build/gksrmfIM.app
 rm -rf "$IM"
 mkdir -p "$IM/Contents/MacOS" "$IM/Contents/Resources"
-swiftc -swift-version 5 -O Sources/Hangul.swift Sources/KeyModel.swift Sources/HID.swift IME/*.swift -o "$IM/Contents/MacOS/gksrmfIM"
+swiftc -swift-version 5 -O Sources/Hangul.swift Sources/KeyModel.swift Sources/Typer.swift Sources/HID.swift IME/*.swift -o "$IM/Contents/MacOS/gksrmfIM"
 cp IME/Info.plist "$IM/Contents/"
 cp -R Resources/keymodel.tsv IME/*.tiff IME/*.lproj "$IM/Contents/Resources/"
 codesign --force -s - "$IM"

@@ -25,16 +25,16 @@ final class GksrmfController: IMKInputController {
 
     override func deactivateServer(_ sender: Any!) {
         engine.commit(sender as? IMKTextInput)
-        engine.prevKorean = nil
-        engine.save()
+        engine.typer.newline()
+        engine.save(force: true)
     }
 
     /// 입력 메뉴에서 한/A를 직접 고름
     override func setValue(_ value: Any!, forTag tag: Int, client sender: Any!) {
         guard let mode = value as? String else { return }
         engine.commit(sender as? IMKTextInput)
-        engine.korean = mode == Mode.hangul
-        engine.modeShown = engine.korean
+        engine.typer.korean = mode == Mode.hangul
+        engine.modeShown = engine.typer.korean
     }
 }
 
