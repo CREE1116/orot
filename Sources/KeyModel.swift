@@ -68,7 +68,7 @@ struct KeyModel {
 /// 잘못 친 한/영을 바꿀지. 점수는 KeyModel.score, 기준은 Tools/train의 정확도 측정으로 정함
 enum AutoKorean {
     static let endMargin = 1.0      // 단어 끝. 한 글자 한글(dk 아 2.6, sp 네 1.7)은 넘고, 한 글자로 읽히는 영어(to do go so an: -0.7~0.4)는 못 넘음
-    static let midMargin = 8.0      // 단어 중간(영어→한글만): 영어 오변환 0.02%
+    static let midMargin = 8.0      // 단어 중간: 영어 오변환 0.02% (메뉴바 앱은 영어→한글만 씀, 입력기는 양쪽)
     static let contextBias = 3.0    // 앞 단어 언어 쪽으로 기울임
     static let sureMargin = 15.0    // 직접 한영 키를 누른 뒤 친 단어는 이만큼 확실할 때만 바꿈
 
@@ -89,7 +89,7 @@ enum AutoKorean {
             return to != korean && (!to || candidate(keys) != nil) ? to : nil
         }
         let s = score + (prevKorean.map { $0 ? contextBias : -contextBias } ?? 0)
-        if korean { return end && keys.count >= 2 && s < -endMargin ? false : nil }
+        if korean { return end ? (keys.count >= 2 && s < -endMargin ? false : nil) : (keys.count >= 3 && s < -midMargin ? false : nil) }
         if end { return s > endMargin && candidate(keys) != nil ? true : nil }
         return keys.count >= 3 && s > midMargin ? true : nil
     }

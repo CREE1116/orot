@@ -27,3 +27,13 @@ EOF
 # 개인 서명(ad-hoc): 다시 빌드하면 손쉬운 사용 권한을 다시 줘야 할 수 있음
 codesign --force -s - "$APP"
 echo "built $APP"
+
+# 입력기 (시제품). 설치: IME/install.sh
+IM=build/gksrmfIM.app
+rm -rf "$IM"
+mkdir -p "$IM/Contents/MacOS" "$IM/Contents/Resources"
+swiftc -swift-version 5 -O Sources/Hangul.swift Sources/KeyModel.swift Sources/HID.swift IME/*.swift -o "$IM/Contents/MacOS/gksrmfIM"
+cp IME/Info.plist "$IM/Contents/"
+cp Resources/keymodel.tsv IME/*.tiff "$IM/Contents/Resources/"
+codesign --force -s - "$IM"
+echo "built $IM"
