@@ -1,4 +1,4 @@
-"CFBundleName" = "gksrmf";
-"local.inputmethod.gksrmf" = "gksrmf";
-"local.inputmethod.gksrmf.hangul" = "gksrmf Korean";
-"local.inputmethod.gksrmf.roman" = "gksrmf English";
+"CFBundleName" = "Orot";
+"local.inputmethod.orot" = "Orot";
+"local.inputmethod.orot.hangul" = "Orot Korean";
+"local.inputmethod.orot.roman" = "Orot English";

@@ -2,8 +2,8 @@ import Cocoa
 import InputMethodKit
 
 /// 시스템이 앱(입력창)마다 하나씩 만드는 연결. 상태는 Engine 하나에 모음 (한/영은 앱을 오가도 이어짐)
-@objc(GksrmfController)
-final class GksrmfController: IMKInputController {
+@objc(OrotController)
+final class OrotController: IMKInputController {
     let engine = Engine.shared
 
     override func recognizedEvents(_ sender: Any!) -> Int {

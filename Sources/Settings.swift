@@ -241,7 +241,7 @@ struct OnboardingView: View {
 
     private var intro: some View {
         VStack(alignment: .leading, spacing: 18) {
-            header("한글, 안 씹히게", "gksrmf는 맥 한글 입력의 작은 불편들을 메뉴바에서 조용히 고쳐요.")
+            header("한글, 안 씹히게", "오롯은 맥 한글 입력의 작은 불편들을 메뉴바에서 조용히 고쳐요.")
             card("bolt") {
                 Text("누르는 순간 한영 전환").bold()
                 Text("키를 뗄 때까지 기다리지 않아서 빠르게 쳐도 첫 글자가 안 씹혀요.").font(.callout).foregroundStyle(.secondary)
@@ -267,7 +267,7 @@ struct OnboardingView: View {
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(Capsule().fill(app.tap != nil ? Color.green.opacity(0.2) : Color.orange.opacity(0.2)))
                 }
-                Text("시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 gksrmf를 켜세요.").font(.callout).foregroundStyle(.secondary)
+                Text("시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 오롯을 켜세요.").font(.callout).foregroundStyle(.secondary)
                 if app.tap == nil {
                     Button("손쉬운 사용 열기") { app.requestAccessibility(); app.openAccessibility() }.padding(.top, 4)
                 }

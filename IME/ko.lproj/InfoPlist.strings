@@ -1,4 +1,4 @@
-"CFBundleName" = "gksrmf";
-"local.inputmethod.gksrmf" = "gksrmf";
-"local.inputmethod.gksrmf.hangul" = "gksrmf 한글";
-"local.inputmethod.gksrmf.roman" = "gksrmf 영문";
+"CFBundleName" = "오롯";
+"local.inputmethod.orot" = "오롯";
+"local.inputmethod.orot.hangul" = "오롯 한글";
+"local.inputmethod.orot.roman" = "오롯 영문";

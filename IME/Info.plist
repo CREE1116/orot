@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>local.inputmethod.gksrmf</string>
-  <key>CFBundleName</key><string>gksrmf</string>
-  <key>CFBundleDisplayName</key><string>gksrmf</string>
-  <key>CFBundleExecutable</key><string>gksrmfIM</string>
+  <key>CFBundleIdentifier</key><string>local.inputmethod.orot</string>
+  <key>CFBundleName</key><string>Orot</string>
+  <key>CFBundleDisplayName</key><string>오롯</string>
+  <key>CFBundleExecutable</key><string>OrotIM</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.5</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSBackgroundOnly</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>InputMethodConnectionName</key><string>local.inputmethod.gksrmf_Connection</string>
-  <key>InputMethodServerControllerClass</key><string>GksrmfController</string>
-  <key>TISInputSourceID</key><string>local.inputmethod.gksrmf</string>
+  <key>InputMethodConnectionName</key><string>local.inputmethod.orot_Connection</string>
+  <key>InputMethodServerControllerClass</key><string>OrotController</string>
+  <key>TISInputSourceID</key><string>local.inputmethod.orot</string>
   <key>TISIntendedLanguage</key><string>ko</string>
   <key>TISIconIsTemplate</key><true/>
   <key>tsInputMethodIconFileKey</key><string>badge_hangul.tiff</string>
@@ -21,9 +21,9 @@
   <dict>
     <key>tsInputModeListKey</key>
     <dict>
-      <key>local.inputmethod.gksrmf.hangul</key>
+      <key>local.inputmethod.orot.hangul</key>
       <dict>
-        <key>TISInputSourceID</key><string>local.inputmethod.gksrmf.hangul</string>
+        <key>TISInputSourceID</key><string>local.inputmethod.orot.hangul</string>
         <key>TISIntendedLanguage</key><string>ko</string>
         <key>TISIconIsTemplate</key><true/>
         <key>tsInputModeScriptKey</key><string>smKorean</string>
@@ -35,9 +35,9 @@
         <key>tsInputModePrimaryInScriptKey</key><true/>
         <key>tsInputModeCharacterRepertoireKey</key><array><string>Hang</string><string>Latn</string></array>
       </dict>
-      <key>local.inputmethod.gksrmf.roman</key>
+      <key>local.inputmethod.orot.roman</key>
       <dict>
-        <key>TISInputSourceID</key><string>local.inputmethod.gksrmf.roman</string>
+        <key>TISInputSourceID</key><string>local.inputmethod.orot.roman</string>
         <key>TISIntendedLanguage</key><string>en</string>
         <key>TISIconIsTemplate</key><true/>
         <key>tsInputModeScriptKey</key><string>smRoman</string>
@@ -51,6 +51,6 @@
       </dict>
     </dict>
     <key>tsVisibleInputModeOrderedArrayKey</key>
-    <array><string>local.inputmethod.gksrmf.hangul</string><string>local.inputmethod.gksrmf.roman</string></array>
+    <array><string>local.inputmethod.orot.hangul</string><string>local.inputmethod.orot.roman</string></array>
   </dict>
 </dict></plist>

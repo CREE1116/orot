@@ -261,7 +261,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var queued: [(CGKeyCode, CGEventFlags)]?
 
     static let personalURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("gksrmf/personal.tsv")
+        .appendingPathComponent("orot/personal.tsv")
     // 기본 모델에서 흔한 단어 하나가 약 10. KeyModel.beta(30)보다 적게 쌓인 조각은 거의 안 믿음
     static let passiveWeight = 3.0, fixWeight = 30.0
 
@@ -301,7 +301,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         learned[keys] = c
     }
 
-    static let letterKeys = gksrmf.letterKeys
+    static let letterKeys = Orot.letterKeys
     static let keyCodes = Dictionary(uniqueKeysWithValues: letterKeys.map { ($1, $0) })
     func postKeys(_ keys: String, mark: Bool) {
         for ch in keys {
@@ -521,7 +521,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "설정…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "gksrmf 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "오롯 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
     func requestAccessibility() {
@@ -535,7 +535,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.onboardingWindow?.close()
             self?.onboardingWindow = nil
         }))
-        w.title = "gksrmf 시작하기"
+        w.title = "오롯 시작하기"
         w.styleMask.remove(.resizable)
         w.center()
         onboardingWindow = w
@@ -546,7 +546,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func openSettings() {
         if settingsWindow == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(m: settings)))
-            w.title = "gksrmf 설정"
+            w.title = "오롯 설정"
             w.isReleasedWhenClosed = false
             w.center()
             settingsWindow = w

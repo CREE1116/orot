@@ -1,4 +1,4 @@
-# gksrmf
+# 오롯 (Orot)
 
 안 씹히는 맥 한영 전환 메뉴바 앱. 이름은 "한글"을 영문 자판으로 친 것.
 
@@ -17,17 +17,17 @@
 ## 빌드와 실행
 
 ```bash
-./build.sh                 # 테스트 → build/gksrmf.app
-open build/gksrmf.app
+./build.sh                 # 테스트 → build/Orot.app
+open build/Orot.app
 ```
 
-- 손쉬운 사용 권한이 필요하다. ad-hoc 서명이라 다시 빌드할 때마다 권한을 다시 줘야 하고, 켜도 안 먹으면 `tccutil reset Accessibility local.gksrmf` 후 다시 실행.
+- 손쉬운 사용 권한이 필요하다. ad-hoc 서명이라 다시 빌드할 때마다 권한을 다시 줘야 하고, 켜도 안 먹으면 `tccutil reset Accessibility local.orot` 후 다시 실행.
 - Caps Lock 초록불을 쓰려면 키보드 → 입력 소스 편집…에서 **"Caps Lock 키로 ABC 입력 소스 전환"을 끈다.** 켜져 있으면 키보드 드라이버가 불을 직접 관리한다.
 
 ## 바꾸는 것과 복원
 
 - 단독 한영 키(Caps Lock, 오른쪽 ⌘ 등)는 키보드마다 F19로 매핑(`UserKeyMapping`)한다. 다른 매핑은 건드리지 않는다. 조합 키는 매핑 없이 이벤트 탭에서 잡는다.
-- "이전 입력 소스 선택" 단축키(`com.apple.symbolichotkeys` 60번)를 F19로 바꾼다. 원래 값은 `defaults read local.gksrmf originalHotkey60`에 저장된다.
+- "이전 입력 소스 선택" 단축키(`com.apple.symbolichotkeys` 60번)를 F19로 바꾼다. 원래 값은 `defaults read local.orot originalHotkey60`에 저장된다.
 - 앱을 종료하면(SIGTERM 포함) 둘 다 원래대로 돌린다. 매핑은 재부팅해도 사라진다.
 
 ## 원리

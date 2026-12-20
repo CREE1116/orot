@@ -5,13 +5,13 @@ import InputMethodKit
 final class Engine {
     static let shared = Engine()
 
-    let store = UserDefaults(suiteName: "local.gksrmf")!   // 설정 앱과 같은 설정·배운 말
+    let store = UserDefaults(suiteName: "local.orot")!   // 설정 앱과 같은 설정·배운 말
     var typer: Typer
     var longPress: DispatchWorkItem?
     var saved = Date()
 
     static let personalURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("gksrmf/personal.tsv")
+        .appendingPathComponent("orot/personal.tsv")
 
     init() {
         var model = KeyModel()
@@ -112,6 +112,6 @@ final class Engine {
 }
 
 enum Mode {
-    static let hangul = "local.inputmethod.gksrmf.hangul"
-    static let roman = "local.inputmethod.gksrmf.roman"
+    static let hangul = "local.inputmethod.orot.hangul"
+    static let roman = "local.inputmethod.orot.roman"
 }
