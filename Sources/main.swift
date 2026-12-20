@@ -3,8 +3,9 @@ import Carbon
 import IOKit.hid
 import IOKit.hidsystem
 import ServiceManagement
+import SwiftUI
 
-// 전환 원리는 gksdud(docs/tricks.md)를 참고: Caps Lock을 F19로 매핑하고, "이전 입력 소스 선택" 단축키를 F19로 맞춘 뒤,
+// 전환 원리는 gksdud(docs/tricks.md)를 참고: 한영 키를 F19로 매핑하고, "이전 입력 소스 선택" 단축키를 F19로 맞춘 뒤,
 // 키를 누르는 순간 F19 누름·뗌을 HID 단계에 바로 보내 키를 뗄 때까지 기다리지 않고 전환한다.
 
 let marker: Int64 = 0x676B_726D   // 우리가 만든 이벤트 표시 ("gkrm")
@@ -12,16 +13,33 @@ let f19: CGKeyCode = 80
 let defaults = UserDefaults.standard
 
 enum Opt: String, CaseIterable {
-    case capsSwitch = "Caps Lock 한영 전환 (길게 누르면 대문자)"
     case escEnglish = "ESC 누르면 영어로"
-    case convert = "⌃⌥K: 선택한 글자 한↔영 변환"
     case wonBackquote = "한글에서 ₩ 대신 ` (⌥₩는 ₩)"
-    case appEnglish = "앱별 자동 영어 (터미널 등)"
-    case hideInputMenu = "macOS 입력 메뉴 아이콘 숨기기"
-    case folderNFC = "다운로드·데스크탑 파일 이름 NFC로"
+    case capsDouble = "한글 + Caps Lock은 쌍자음·쌍모음 (ㅃㅉㄸㄲㅆㅒㅖ)"
+    case appMemory = "앱마다 마지막 한/영 기억"
     var on: Bool {
         get { defaults.object(forKey: rawValue) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: rawValue) }
+    }
+}
+
+/// 사용자가 기록한 한영 키. mods가 0이면 단독 키(Caps Lock, 오른쪽 ⌘ 등), 아니면 조합(⇧Space 등).
+struct SwitchHotkey: Codable, Hashable {
+    var keyCode: UInt16
+    var mods: UInt64   // CGEventFlags의 ⌘⌃⌥⇧ 부분
+    var label: String
+
+    static let capsLock = SwitchHotkey(keyCode: 57, mods: 0, label: "Caps Lock")
+    static let modMask: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
+
+    /// 단독으로 눌렀을 때 HID 단계에서 F19로 바꿀 수 있는 키 (가상 키코드 → HID usage). 수식키는 keyDown이 없어서 이렇게만 받을 수 있음
+    static let hidUsage: [UInt16: Int] = [57: 0x39, 54: 0xE7, 55: 0xE3, 61: 0xE6, 58: 0xE2, 62: 0xE4, 59: 0xE0, 60: 0xE5, 56: 0xE1,
+                                          105: 0x68, 107: 0x69, 113: 0x6A, 106: 0x6B, 64: 0x6C, 79: 0x6D, 90: 0x6F]
+    var usage: Int? { mods == 0 ? Self.hidUsage[keyCode].map { 0x7_0000_0000 | $0 } : nil }
+
+    static var all: [SwitchHotkey] {
+        get { (defaults.data(forKey: "switchHotkeys")).flatMap { try? JSONDecoder().decode([SwitchHotkey].self, from: $0) } ?? [.capsLock] }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: "switchHotkeys") }
     }
 }
 
@@ -38,21 +56,21 @@ func run(_ path: String, _ args: [String]) -> Int32 {
 // MARK: - 시스템 설정 (켤 때 적용, 끌 때 원래대로)
 
 let hid = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
-let capsUsage = 0x7_0000_0039, f19Usage = 0x7_0000_006E   // HID 페이지 7 (키보드)
+let f19Usage = 0x7_0000_006E
+let srcKey = "HIDKeyboardModifierMappingSrc", dstKey = "HIDKeyboardModifierMappingDst"
 
-/// 키보드마다 Caps Lock→F19 매핑을 넣거나 뺀다. 다른 매핑은 그대로 두고, 이미 원하는 상태면 쓰지 않음
+/// 키보드마다 주어진 키(HID usage)들→F19 매핑만 남긴다. 다른 매핑은 그대로 두고, 이미 그 상태면 쓰지 않음
 /// (쓸 때마다 macOS가 메뉴바에 설정 변경 알림을 띄움).
-func mapCapsToF19(_ on: Bool) {
+func mapSwitchKeys(_ want: Set<Int>) {
     let keyboards = (IOHIDEventSystemClientCopyServices(hid) as? [IOHIDServiceClient] ?? [])
         .filter { IOHIDServiceClientConformsTo($0, UInt32(kHIDPage_GenericDesktop), UInt32(kHIDUsage_GD_Keyboard)) != 0 }
     for kb in keyboards {
         let current = IOHIDServiceClientCopyProperty(kb, "UserKeyMapping" as CFString) as? [[String: Any]] ?? []
-        let isOurs = { (m: [String: Any]) in
-            m["HIDKeyboardModifierMappingSrc"] as? Int == capsUsage && m["HIDKeyboardModifierMappingDst"] as? Int == f19Usage }
-        guard current.contains(where: isOurs) != on else { continue }
-        // shortcut: 켤 때 사용자가 시스템 설정에서 Caps Lock에 건 다른 매핑은 덮어쓰고, 끌 때 되살리지 않음. 그런 사용자가 생기면 저장해 뒀다 복원할 것
-        var next = current.filter { $0["HIDKeyboardModifierMappingSrc"] as? Int != capsUsage }
-        if on { next.append(["HIDKeyboardModifierMappingSrc": capsUsage, "HIDKeyboardModifierMappingDst": f19Usage]) }
+        let ours = Set(current.filter { $0[dstKey] as? Int == f19Usage }.compactMap { $0[srcKey] as? Int })
+        guard ours != want else { continue }
+        // shortcut: 고른 키에 사용자가 시스템 설정에서 건 다른 매핑은 덮어쓰고, 끌 때 되살리지 않음. 그런 사용자가 생기면 저장해 뒀다 복원할 것
+        var next = current.filter { $0[dstKey] as? Int != f19Usage && !want.contains($0[srcKey] as? Int ?? 0) }
+        next += want.map { [srcKey: $0, dstKey: f19Usage] }
         IOHIDServiceClientSetProperty(kb, "UserKeyMapping" as CFString, next as CFArray)
     }
 }
@@ -125,13 +143,22 @@ func tapCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, refc
     let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
     let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
-    if code == f19 && Opt.capsSwitch.on {
-        if type == .keyDown && !repeated { app.capsDown() }
-        if type == .keyUp { app.capsUp() }
+    if app.recording { return pass }   // 설정 창에서 한영 키를 기록하는 중: 원래 키를 그대로 보냄
+    // 단독 한영 키는 HID 단계에서 F19로 바뀌어 옴
+    if code == f19 && app.tap != nil && !SwitchHotkey.all.isEmpty {
+        if type == .keyDown && !repeated { app.switchDown() }
+        if type == .keyUp { app.switchUp() }
         return nil
     }
+    // 조합 한영 키(⇧Space 등)는 여기서 잡음. 뗄 때는 누를 때 잡은 키만 따짐
+    if type == .keyDown, SwitchHotkey.all.contains(where: { $0.usage == nil && $0.keyCode == code
+        && $0.mods == event.flags.intersection(SwitchHotkey.modMask).rawValue }) {
+        if !repeated { app.comboDown = code; app.switchDown() }
+        return nil
+    }
+    if type == .keyUp && app.comboDown == code { app.comboDown = nil; app.switchUp(); return nil }
     // 한글 + Caps Lock: Shift를 더해 ㅃㅉㄸㄲㅆㅒㅖ로 고정 (맥 한글 입력기는 Caps Lock을 무시함). q w e r t o p만 Shift로 글자가 바뀜
-    if [12, 13, 14, 15, 17, 31, 35].contains(code) && app.korean && event.flags.contains(.maskAlphaShift)
+    if Opt.capsDouble.on && [12, 13, 14, 15, 17, 31, 35].contains(code) && app.korean && event.flags.contains(.maskAlphaShift)
         && event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) {
         event.flags.insert(.maskShift)
     }
@@ -146,13 +173,9 @@ func tapCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, refc
             if type == .keyUp { app.swapGrave = false }
         }
     }
-    guard type == .keyDown, !repeated else { return pass }
-    let mods = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift])
-    if code == 53 && mods.isEmpty && Opt.escEnglish.on && isKorean() { switchInput() }   // ESC는 그대로 앱에 보냄
-    if code == 40 && mods == [.maskControl, .maskAlternate] && Opt.convert.on {           // ⌃⌥K
-        DispatchQueue.main.async { app.convertSelection() }
-        return nil
-    }
+    // ESC는 그대로 앱에 보냄 (vim 등)
+    if type == .keyDown && !repeated && code == 53 && Opt.escEnglish.on && app.korean
+        && event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift]) { switchInput() }
     return pass
 }
 
@@ -165,8 +188,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var korean = false   // 입력 소스 변경 알림 때 갱신. 키마다 TIS를 부르지 않으려고
     var swapGrave = false   // 지금 누른 ₩ 키를 `로 바꾸는 중
     var capsTarget: (korean: Bool, caps: Bool)?   // 길게 누르기: 이 입력 소스로 돌아오면 Caps Lock을 이 값으로
-    var watchers: [DispatchSourceFileSystemObject] = []
-    var pendingScan: [String: DispatchWorkItem] = [:]
+    var recording = false { didSet { applySwitchKeys() } }   // 한영 키 기록 중이면 매핑을 풀어 원래 키를 받음
+    var comboDown: UInt16?
+    let settings = SettingsModel()
+    var settingsWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let menu = NSMenu()
@@ -175,65 +200,26 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(updateIcon),
             name: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
 
-        applyCapsSwitch()
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(applyCapsSwitch),
+        applySwitchKeys()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(applySwitchKeys),
             name: NSWorkspace.didWakeNotification, object: nil)
         // shortcut: 새로 꽂은 키보드에도 매핑이 걸리도록 10초마다 확인(빠졌을 때만 씀). 장치 연결 알림으로 바꿀 수 있음
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            if Opt.capsSwitch.on, self?.tap != nil { mapCapsToF19(true) }
+            if self?.tap != nil, self?.recording == false { mapSwitchKeys(Set(SwitchHotkey.all.compactMap(\.usage))) }
         }
 
-        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+        if defaults.bool(forKey: "onboarded") { requestAccessibility() } else { openOnboarding() }
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
-            if self?.startTap() == true { t.invalidate(); self?.applyCapsSwitch() }
+            if self?.startTap() == true { t.invalidate(); self?.applySwitchKeys(); self?.settings.refresh() }
         }
-        applyFolderWatch()
-        applyInputMenu()
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
-            name: NSWorkspace.didActivateApplicationNotification, object: nil)
     }
 
     func applicationWillTerminate(_ n: Notification) {
-        mapCapsToF19(false)
+        mapSwitchKeys([])
         setSwitchHotkey(false)
-        setInputMenuHidden(false)
-    }
-
-    // MARK: 앱별 자동 영어
-
-    var englishApps: Set<String> {
-        get { Set(defaults.stringArray(forKey: "englishApps") ?? [
-            "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "io.alacritty"]) }
-        set { defaults.set(Array(newValue).sorted(), forKey: "englishApps") }
-    }
-
-    @objc func appActivated(_ n: Notification) {
-        guard Opt.appEnglish.on, tap != nil, korean,
-              let id = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier,
-              englishApps.contains(id) else { return }
-        switchInput()
-    }
-
-    @objc func toggleEnglishApp(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        if englishApps.contains(id) { englishApps.remove(id) } else { englishApps.insert(id) }
-    }
-
-    // MARK: macOS 입력 메뉴 아이콘
-
-    func applyInputMenu() { setInputMenuHidden(Opt.hideInputMenu.on) }
-
-    /// 원래 보이던 경우에만 숨기고, 우리가 숨긴 것만 되살림
-    func setInputMenuHidden(_ hide: Bool) {
-        let domain = "com.apple.TextInputMenu" as CFString, key = "visible" as CFString
-        let visible = CFPreferencesCopyAppValue(key, domain) as? Bool ?? true
-        if hide { guard visible else { return } }   // 이미 숨겨져 있으면 손대지 않음
-        else { guard !visible, defaults.bool(forKey: "hidInputMenu") else { return } }
-        CFPreferencesSetAppValue(key, (!hide) as CFBoolean, domain)
-        CFPreferencesAppSynchronize(domain)
-        defaults.set(hide, forKey: "hidInputMenu")
-        run("/usr/bin/killall", ["TextInputMenuAgent"])   // 다시 뜨면서 설정을 읽음
     }
 
     func startTap() -> Bool {
@@ -246,15 +232,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
-    @objc func applyCapsSwitch() {
-        // 권한이 없으면 F19를 받아 줄 탭이 없으니 Caps Lock을 빼앗지 않음
-        let on = Opt.capsSwitch.on && tap != nil
-        mapCapsToF19(on)
-        setSwitchHotkey(on)
+    @objc func applySwitchKeys() {
+        // 권한이 없으면 F19를 받아 줄 탭이 없으니 키를 빼앗지 않음
+        let keys = tap != nil && !recording ? SwitchHotkey.all : []
+        mapSwitchKeys(Set(keys.compactMap(\.usage)))
+        setSwitchHotkey(!keys.isEmpty)
     }
 
     // 누르면 바로 전환, 0.5초 넘게 누르고 있으면 원래 입력 소스로 돌아와 Caps Lock만 토글
-    func capsDown() {
+    func switchDown() {
         let wasKorean = isKorean()
         let capsWas = capsLock()
         switchInput()
@@ -270,65 +256,32 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         longPress = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
-    func capsUp() { longPress?.cancel(); longPress = nil }
+    func switchUp() { longPress?.cancel(); longPress = nil }
 
-    func convertSelection() {
-        let pb = NSPasteboard.general
-        let saved = pb.string(forType: .string)
-        let before = pb.changeCount
-        post(8, flags: .maskCommand)   // ⌘C
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            guard pb.changeCount != before, let text = pb.string(forType: .string), !text.isEmpty else { NSSound.beep(); return }
-            let out = Hangul.toggle(text)
-            pb.clearContents()
-            pb.setString(out, forType: .string)
-            post(9, flags: .maskCommand)   // ⌘V
-            if Hangul.isHangul(out) != isKorean() { switchInput() }   // 바꾼 언어로 이어서 칠 수 있게
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                // shortcut: 원래 클립보드는 글자만 되살림(이미지 등은 사라짐)
-                pb.clearContents()
-                if let saved { pb.setString(saved, forType: .string) }
-            }
-        }
+    // MARK: 앱마다 마지막 한/영
+
+    var appKorean: [String: Bool] {
+        get { defaults.dictionary(forKey: "appKorean") as? [String: Bool] ?? [:] }
+        set { defaults.set(newValue, forKey: "appKorean") }
     }
 
-    func applyFolderWatch() {
-        watchers.forEach { $0.cancel() }
-        watchers = []
-        guard Opt.folderNFC.on else { return }
-        for dir in [FileManager.SearchPathDirectory.downloadsDirectory, .desktopDirectory] {
-            guard let url = FileManager.default.urls(for: dir, in: .userDomainMask).first else { continue }
-            let fd = open(url.path, O_EVTONLY)
-            guard fd >= 0 else { continue }
-            let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
-            src.setEventHandler { [weak self] in self?.scheduleScan(url, after: 2) }
-            src.setCancelHandler { close(fd) }
-            src.resume()
-            watchers.append(src)
-            scheduleScan(url, after: 0)
-        }
-    }
-
-    func scheduleScan(_ dir: URL, after delay: TimeInterval) {
-        pendingScan[dir.path]?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard Opt.folderNFC.on else { return }
-            var busy = false
-            let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-            for u in items where !u.lastPathComponent.hasPrefix(".") {
-                // shortcut: 최상위 항목마다 하위를 모두 훑음. 다운로드 폴더가 아주 크면 최근 바뀐 항목만 보도록 바꿀 것
-                if NFC.renameTree(u, skipNewerThan: 3).busy { busy = true }
-            }
-            if busy { self?.scheduleScan(dir, after: 3) }   // 압축 해제·다운로드 중인 항목은 끝난 뒤 다시
-        }
-        pendingScan[dir.path] = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    @objc func appActivated(_ n: Notification) {
+        guard Opt.appMemory.on, tap != nil,
+              let id = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier,
+              id != Bundle.main.bundleIdentifier else { return }
+        if let want = appKorean[id] { if want != korean { switchInput() } }
+        else { appKorean[id] = korean; settings.refresh() }   // 처음 본 앱은 지금 상태로 시작
     }
 
     @objc func updateIcon() {
         korean = isKorean()
         item.button?.title = korean ? "한" : "A"
         if let t = capsTarget, t.korean == korean { capsTarget = nil; capsLock(set: t.caps) }
+        // shortcut: 전환 알림이 앱 전환 직후에 오면 직전 앱에 기록될 수 있음. 잘못 기억하는 일이 잦으면 앱별로 전환 시각을 비교할 것
+        if Opt.appMemory.on, let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, id != Bundle.main.bundleIdentifier {
+            appKorean[id] = korean
+            settings.refresh()
+        }
     }
 
     // MARK: 메뉴
@@ -345,50 +298,58 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             mi.tag = i
             mi.state = opt.on ? .on : .off
         }
-        if let front = NSWorkspace.shared.frontmostApplication, let id = front.bundleIdentifier, id != Bundle.main.bundleIdentifier {
-            let mi = menu.addItem(withTitle: "‘\(front.localizedName ?? id)’도 자동 영어로 (지금 앱)", action: #selector(toggleEnglishApp(_:)), keyEquivalent: "")
-            mi.target = self
-            mi.representedObject = id
-            mi.state = englishApps.contains(id) ? .on : .off
-        }
         let login = menu.addItem(withTitle: "로그인 시 실행", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
-        menu.addItem(withTitle: "폴더 골라서 파일 이름 NFC로…", action: #selector(pickFolder), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "설정…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "gksrmf 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
-    @objc func toggle(_ sender: NSMenuItem) {
-        let opt = Opt.allCases[sender.tag]
-        opt.on.toggle()
-        if opt == .capsSwitch { applyCapsSwitch() }
-        if opt == .folderNFC { applyFolderWatch() }
-        if opt == .hideInputMenu { applyInputMenu() }
+    func requestAccessibility() {
+        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
     }
+
+    var onboardingWindow: NSWindow?
+    func openOnboarding() {
+        let w = NSWindow(contentViewController: NSHostingController(rootView: OnboardingView(m: settings) { [weak self] in
+            defaults.set(true, forKey: "onboarded")
+            self?.onboardingWindow?.close()
+            self?.onboardingWindow = nil
+        }))
+        w.title = "gksrmf 시작하기"
+        w.styleMask.remove(.resizable)
+        w.center()
+        onboardingWindow = w
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func openSettings() {
+        if settingsWindow == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(m: settings)))
+            w.title = "gksrmf 설정"
+            w.isReleasedWhenClosed = false
+            w.center()
+            settingsWindow = w
+        }
+        settings.refresh()
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func toggle(_ sender: NSMenuItem) { Opt.allCases[sender.tag].on.toggle(); settings.refresh() }
 
     @objc func toggleLogin() {
         let svc = SMAppService.mainApp
         do { if svc.status == .enabled { try svc.unregister() } else { try svc.register() } }
         catch { let a = NSAlert(error: error); NSApp.activate(ignoringOtherApps: true); a.runModal() }
+        settings.refresh()
     }
 
     @objc func openAccessibility() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-    }
-
-    @objc func pickFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.allowsMultipleSelection = true
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK else { return }
-        let count = panel.urls.reduce(0) { $0 + NFC.renameTree($1).renamed }
-        let alert = NSAlert()
-        alert.messageText = count == 0 ? "바꿀 이름이 없어요" : "\(count)개 이름을 NFC로 바꿨어요"
-        alert.runModal()
     }
 }
 

@@ -10,7 +10,7 @@ swiftc -swift-version 5 -O Sources/Hangul.swift Tests/main.swift -o build/tests
 APP=build/gksrmf.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-swiftc -swift-version 5 -O Sources/Hangul.swift Sources/main.swift -o "$APP/Contents/MacOS/gksrmf"
+swiftc -swift-version 5 -O Sources/*.swift -o "$APP/Contents/MacOS/gksrmf"
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -19,7 +19,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleName</key><string>gksrmf</string>
   <key>CFBundleExecutable</key><string>gksrmf</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleShortVersionString</key><string>0.4</string>
   <key>LSUIElement</key><true/>
 </dict></plist>
 EOF
