@@ -29,8 +29,10 @@ final class OrotController: IMKInputController {
     }
 
     override func setValue(_ value: Any!, forTag tag: Int, client sender: Any!) {
-        guard let mode = value as? String else { return }
-        bridge.setMode(mode, client: sender as? IMKTextInput)
+        // 오롯은 단일 입력 소스(local.inputmethod.orot.hangul)로 고정하고
+        // 한/영 모드는 오롯 내부(Caps Lock·메뉴바·ESC)에서 직접 관리한다.
+        // Spotlight 등이 포커스/검색창 갱신 시 시스템이 자동으로 보내는 setValue로
+        // 영문 모드가 한글로 초기화되는 문제를 막기 위해 여기서 모드를 덮어쓰지 않는다.
     }
 
     override func menu() -> NSMenu! {
