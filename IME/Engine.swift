@@ -18,6 +18,8 @@ final class Engine {
     var toTeach: (keys: String, korean: Bool)?   // 앞 단어. 다음 단어까지 안 지우고 넘어가면 그때 배움
     var switchDown: Date?, longPress: DispatchWorkItem?
     var erasing = Hangul.Erase()        // ⌫ 상태 (맥 한글 입력기처럼 지우려고). 단어가 확정되면 처음으로
+    var startKorean = true              // 단어를 치기 시작할 때의 모드 (자동으로 바뀌었나 보려고)
+    var erasedFrom: String?             // 지우기 시작할 때의 단어
 
     init() {
         korean = store.object(forKey: "imeKorean") as? Bool ?? true
@@ -36,6 +38,11 @@ final class Engine {
     var learned: [String: [Int]] {
         get { store.dictionary(forKey: "learnedWords") as? [String: [Int]] ?? [:] }
         set { store.set(newValue, forKey: "learnedWords") }
+    }
+    /// 직접 고친 것: 배운 말(이 단어는 이쪽)에 +2, 모델에도 강하게
+    func fix(_ k: String, korean ko: Bool) {
+        var c = learned[k] ?? [0, 0]; c[ko ? 0 : 1] += 2; learned[k] = c
+        teach(k, korean: ko, weight: Self.fixWeight)
     }
     func teach(_ k: String, korean ko: Bool, weight: Double) {
         model.add(k, korean: ko, weight: weight)
@@ -65,8 +72,7 @@ final class Engine {
         guard !keys.isEmpty else { return }
         if let f = forced {
             showKorean = f
-            var c = learned[keys] ?? [0, 0]; c[f ? 0 : 1] += 2; learned[keys] = c
-            teach(keys, korean: f, weight: Self.fixWeight)
+            fix(keys, korean: f)
         } else {
             if let to = AutoKorean.decide(keys, korean: showKorean, score: model.score(keys, end: true), learned: learned[keys],
                                           prevKorean: prevKorean, manual: manual, end: true) { showKorean = to }
@@ -98,7 +104,8 @@ final class Engine {
         let mods = e.modifierFlags
         if !mods.isDisjoint(with: [.command, .control, .option]) { commit(client); return false }
         if let ch = letterKeys[e.keyCode] {
-            if keys.isEmpty { showKorean = korean }
+            if keys.isEmpty { showKorean = korean; startKorean = korean }
+            erasedFrom = nil
             // Caps Lock: 영어는 대문자, 한글은 쌍자음·쌍모음 (Shift처럼)
             keys.append(mods.contains(.shift) || mods.contains(.capsLock) ? Character(ch.uppercased()) : ch)
             // 글자째 지운 뒤 다시 치면 앞 글자들은 확정된 걸로 (안녕하 + ㄴ → 안녕하ㄴ, 맥 입력기와 같게). 자모만 지웠으면 이어서 조합
@@ -110,8 +117,13 @@ final class Engine {
         }
         if e.keyCode == 51 {   // ⌫
             guard !keys.isEmpty else { toTeach = nil; return false }   // 확정된 글자를 지움: 앞 단어는 배우지 않음
+            if erasedFrom == nil { erasedFrom = keys }
             keys = Hangul.backspace(keys, korean: showKorean, state: &erasing)
-            if keys.isEmpty { forced = nil }
+            if keys.isEmpty {
+                // 자동으로 바꾼 단어를 다 지움 = 바꾼 게 틀림. 다시 치면 원래 모드대로 나오게 기억
+                if forced == nil, showKorean != startKorean, let w = erasedFrom, w.count >= 2 { fix(w, korean: startKorean) }
+                forced = nil; erasedFrom = nil; showKorean = startKorean; korean = startKorean
+            }
             show(client)
             return true
         }
