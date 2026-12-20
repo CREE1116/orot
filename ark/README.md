@@ -1,7 +1,7 @@
 # 방주 (ark)
 
 오롯을 처음부터 다시 만들어도 잃으면 안 되는 것만 모았다. 목표, 정한 것, 겪어서 알게 된 것, 모델을 학습하고 실험할 자원.
-코드 전체는 git 태그 `pre-ark`에 그대로 있다.
+코드는 지웠다 (2026-12-21, 처음부터 다시 만들기로). 이전 코드 전체는 git 태그 `pre-ark`, 모델·규칙은 `docs/MODEL.md`.
 
 ## 1. 하려는 것
 
@@ -46,9 +46,7 @@
 | 경로 | 무엇 | 재현 |
 |---|---|---|
 | `data/ko_50k.txt`, `data/en_50k.txt` | 단어 빈도 목록. hermitdave/FrequencyWords 2018 (OpenSubtitles), **CC-BY-SA 4.0**. `SHA256SUMS`로 확인 | `https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/{ko,en}/{ko,en}_50k.txt` |
-| `src/` | 학습에 필요한 코드만: 한글 조합(`Hangul.swift`), 키 n-gram 모델(`KeyModel.swift`), 학습·측정(`train/main.swift`) | |
-| `train.sh` | 방주 안의 것만으로 모델을 다시 만들고 정확도를 출력 | `ark/train.sh` |
-| `model/keymodel.tsv` | 기본 모델 (4-gram, β=30, 72,369줄). 앱의 `Resources/keymodel.tsv`와 같은 파일로 재현 확인 | |
+| `model/keymodel.tsv` | 기본 모델 (4-gram, β=30, 72,369줄). 방주 데이터만으로 학습해 앱에 쓰던 것과 똑같이 재현됨을 확인 (구조·절차는 `docs/MODEL.md`) | |
 | `model/train-output.txt` | 기준 수치 (아래) | |
 | `eval/cases.tsv` | 평가 사례 41개: 섞임(git에다가, shift가), 잘리면 안 되는 말(github, modeling), 짧은 말, 초성, 애매한 말, 문맥(so help), 실제 친 문장 | |
 | `personal/learnedWords.json` | 사용자가 고친 단어 기록 [한글로, 영어로] (2026-12-21) | 잘못 배운 것도 섞여 있음 (실험 재료) |
