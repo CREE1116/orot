@@ -1,3 +1,4 @@
+pub mod channel;
 pub mod decoder;
 pub mod hangul;
 pub mod personal;
@@ -19,7 +20,7 @@ mod tests {
             .join("..")
             .join("..")
             .join("models")
-            .join("orot_v1.dat")
+            .join("orot_v2.dat")
     }
 
     fn to_ks(s: &str) -> Vec<KeyStroke> {
@@ -35,7 +36,11 @@ mod tests {
             ("gitdpekrk", "git에다가"),
             ("shiftrk", "shift가"),
             ("APIfmf", "API를"),
+            ("prdmf", "pr을"),
+            ("ipfmf", "ip를"),
             ("commitgoTek", "commit했다"),
+            ("commitgotek", "commit했다"), // 오타 낀 혼합어 (Shift 누락 + 영어+어미)
+            ("gitdmhf", "git으로"),        // 오타 낀 혼합어 (조사 도치 + 영어+조사)
             ("dlrjgit", "이거git"),
         ] {
             let ks = to_ks(keys);
@@ -81,8 +86,8 @@ mod tests {
         assert_eq!(sug.text, "사람들");
         assert_eq!(sug.reason, SuggestionReason::TypoCorrection);
 
-        // Tier 2: Shift 누락 (게속 -> 계속)
-        let ks2 = to_ks("rpthr");
+        // Tier 2: Shift 누락 (있엇어 -> 있었어)
+        let ks2 = to_ks("dlTdjtdj");
         let ctx2 = AdvisorContext {
             keys: &ks2,
             mode: Mode::Korean,
@@ -90,9 +95,26 @@ mod tests {
             prev_words: &[],
             app_profile: AppProfile::Normal,
         };
-        let sug2 = adv.on_word_end(&ctx2).expect("should fix 게속");
-        assert_eq!(sug2.text, "계속");
+        let sug2 = adv.on_word_end(&ctx2).expect("should fix 있엇어");
+        assert_eq!(sug2.text, "있었어");
         assert_eq!(sug2.reason, SuggestionReason::TypoCorrection);
+
+        // 2키 한글 전환 문맥 테스트 (오롯이 우리 word fh -> 로)
+        let prev = vec![
+            PrevWord { text: "오롯이".to_string(), mode: Mode::Korean },
+            PrevWord { text: "우리".to_string(), mode: Mode::Korean },
+            PrevWord { text: "word".to_string(), mode: Mode::English },
+        ];
+        let ks3 = to_ks("fh");
+        let ctx3 = AdvisorContext {
+            keys: &ks3,
+            mode: Mode::English,
+            manual_switch: false,
+            prev_words: &prev,
+            app_profile: AppProfile::Normal,
+        };
+        let sug3 = adv.on_word_end(&ctx3).expect("should switch fh -> 로");
+        assert_eq!(sug3.text, "로");
     }
 
     #[test]

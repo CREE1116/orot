@@ -1,7 +1,15 @@
+@font-face {
+  font-family: "Orot Direct";
+  src: url("assets/OrotDirect.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --font: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-  --display: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  --display: "Orot Direct", "Pretendard Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: "Orot Direct", "IBM Plex Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
 
   /* Orot Official Palette: Bond Paper + Two-Color Typewriter Ribbon (Carbon & Red) */
   --bg: #f4f4f1;

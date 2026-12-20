@@ -1,32 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
     <linearGradient id="chassis" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#1E1E1E"/>
-      <stop offset="100%" stop-color="#0E0E0E"/>
+      <stop offset="0%" stop-color="#20201E"/>
+      <stop offset="100%" stop-color="#0E0E0D"/>
     </linearGradient>
     <linearGradient id="capTop" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#262626"/>
-      <stop offset="100%" stop-color="#141414"/>
+      <stop offset="0%" stop-color="#272725"/>
+      <stop offset="100%" stop-color="#141413"/>
+    </linearGradient>
+    <linearGradient id="redRibbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E24D33"/>
+      <stop offset="100%" stop-color="#CC3920"/>
     </linearGradient>
   </defs>
-  <!-- Carbon ribbon keycap base -->
+
+  <!-- Carbon typewriter keycap base -->
   <rect width="1024" height="1024" rx="224" fill="url(#chassis)"/>
   <rect x="14" y="14" width="996" height="996" rx="212" fill="none" stroke="#F4F4F1" stroke-opacity="0.09" stroke-width="8"/>
   <rect x="64" y="56" width="896" height="868" rx="176" fill="url(#capTop)" stroke="#F4F4F1" stroke-opacity="0.11" stroke-width="6"/>
 
-  <!-- Jikgyeolsik (직결식 / 빨랫줄 탈네모틀) "한" with rounded typewriter terminals -->
-  <g stroke="#F4F4F1" stroke-width="52" stroke-linecap="round" stroke-linejoin="round" fill="none">
-    <!-- Top clothesline ㅎ (left-aligned upper weight) -->
-    <line x1="330" y1="210" x2="454" y2="210"/>
-    <line x1="234" y1="296" x2="550" y2="296"/>
-    <circle cx="392" cy="450" r="88"/>
-    <!-- Vowel ㅏ hanging cleanly from top clothesline -->
-    <line x1="654" y1="210" x2="654" y2="574"/>
-    <line x1="654" y1="388" x2="778" y2="388"/>
-    <!-- Jongseong ㄴ stepping gracefully lower-right (탈네모틀 리듬) -->
-    <path d="M402 642 V776 H764"/>
-  </g>
+  <!-- Orot Symbol (Option D: Two-Tone Typewriter Ribbon) -->
+  <!-- Whole circle "O / ㅇ" -->
+  <circle cx="512" cy="396" r="168" fill="none" stroke="#F4F4F1" stroke-width="86"/>
 
-  <!-- Red typewriter ribbon accent dot -->
-  <circle cx="792" cy="212" r="44" fill="#D64026"/>
+  <!-- Two-tone typewriter ribbon bar: Paper/Carbon + Red Ribbon -->
+  <rect x="234" y="666" width="366" height="84" rx="26" fill="#F4F4F1"/>
+  <rect x="644" y="666" width="146" height="84" rx="26" fill="url(#redRibbon)"/>
 </svg>

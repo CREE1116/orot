@@ -1,686 +1,775 @@
 #!/usr/bin/env python3
 """
-OrotDirect (오롯 직결체) — Open-source (SIL OFL 1.1) Modern Korean Typewriter Display Font
-Inspired by the 1985 Jikgyeolsik (직결식 / 빨랫줄 탈네모틀) aesthetic.
+OrotDirect (오롯 직결체) v0.6 — SIL OFL 1.1 Sculpted Korean Typewriter Display Font
+True 1985 Gong Byeong-woo Jikgyeolsik (직결식 / 빨랫줄 탈네모틀) with sculpted metal-punch strokes.
 
-Generates:
-  - site/assets/OrotDirect.woff2 (web font, all 11,172 Hangul + ASCII)
-  - macos/OrotIM/Resources/OrotDirect.ttf (macOS app bundle font)
-  - Optional preview PNG via --preview <path>
+v0.6 Typographic Craft Upgrades (eliminating the "assembled sticks" look):
+  - Sculpted typewriter-punch strokes (subtle optical waist in the middle + ink-pool terminal flare
+    + subtle angled entry shoulder/부리 on stems & bars — zero flat CAD rectangles!)
+  - Higher editorial stroke contrast (horizontal 78% of vertical) + optical ink-traps at T-junctions
+  - Sculpted vertical-tilted crest (세로 꼭지) on ㅎ & ㅊ instead of stacked horizontal sticks
+  - Subtle corner projections on ㅂ / ㅁ / ㅍ and lively calligraphic modulation on ㄱ / ㅋ / ㅅ / ㅈ / ㅊ
+  - Preserves authentic v0.5 Jikgyeolsik proportions (unified compact square Choseong, nimble ~490-width
+    horizontal syllables, deep asymmetric jongseong drop) & zero-glitch Shapely CW/CCW TrueType union
 """
 
 import argparse
 import math
 import os
-import sys
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 
-import pathops
 from fontTools.fontBuilder import FontBuilder
-from fontTools.pens.cu2quPen import Cu2QuPen
+from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphComponent
 
+from shapely.geometry import MultiPolygon, Polygon
+from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
+
 UPM = 1000
-ASCENT = 840
-DESCENT = -160
-HANGUL_ADV = 840
-LATIN_ADV = 560
-SPACE_ADV = 340
+ASCENT = 860
+DESCENT = -180
+SPACE_ADV = 320
+
+# Editorial typewriter contrast: horizontal strokes 78% of vertical stems
+H_RATIO = 0.80
 
 Pt = Tuple[float, float]
+Box = Tuple[float, float, float, float]
 
 
 # ---------------------------------------------------------------------------
-# Geometric Stroke Engine (rounded typewriter terminals + pathops union)
+# Sculpted Typewriter-Punch Stroke Engine (No Flat Sticks!)
 # ---------------------------------------------------------------------------
 
-def add_capsule(path: pathops.Path, p0: Pt, p1: Pt, radius: float, steps: int = 10):
-    """Add a crisp square-capped stroke segment between p0 and p1 (projecting square ends for flush 90-deg corners)."""
-    x0, y0 = p0
-    x1, y1 = p1
-    dx, dy = x1 - x0, y1 - y0
+def eval_cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, t: float) -> Pt:
+    mt = 1.0 - t
+    mt2 = mt * mt
+    t2 = t * t
+    x = mt2 * mt * p0[0] + 3 * mt2 * t * p1[0] + 3 * mt * t2 * p2[0] + t2 * t * p3[0]
+    y = mt2 * mt * p0[1] + 3 * mt2 * t * p1[1] + 3 * mt * t2 * p2[1] + t2 * t * p3[1]
+    return (x, y)
+
+
+def eval_cubic_tangent(p0: Pt, p1: Pt, p2: Pt, p3: Pt, t: float) -> Pt:
+    mt = 1.0 - t
+    dx = 3 * mt * mt * (p1[0] - p0[0]) + 6 * mt * t * (p2[0] - p1[0]) + 3 * t * t * (p3[0] - p2[0])
+    dy = 3 * mt * mt * (p1[1] - p0[1]) + 6 * mt * t * (p2[1] - p1[1]) + 3 * t * t * (p3[1] - p2[1])
+    return (dx, dy)
+
+
+def optical_half_width(dx: float, dy: float, rv: float, rh: float) -> float:
     dist = math.hypot(dx, dy)
-    if dist < 1e-3:
-        sub = pathops.Path()
-        sub.moveTo(x0 - radius, y0 - radius)
-        sub.lineTo(x0 + radius, y0 - radius)
-        sub.lineTo(x0 + radius, y0 + radius)
-        sub.lineTo(x0 - radius, y0 + radius)
-        sub.close()
-        path.addPath(sub)
-        return
+    if dist < 1e-6:
+        return rv
     ux, uy = dx / dist, dy / dist
-    nx, ny = -uy * radius, ux * radius
-    ex, ey = ux * radius, uy * radius
-    sub = pathops.Path()
-    sub.moveTo(x0 - ex + nx, y0 - ey + ny)
-    sub.lineTo(x1 + ex + nx, y1 + ey + ny)
-    sub.lineTo(x1 + ex - nx, y1 + ey - ny)
-    sub.lineTo(x0 - ex - nx, y0 - ey - ny)
-    sub.close()
-    path.addPath(sub)
+    return rv * (uy * uy) + rh * (ux * ux)
 
 
-def add_disc(path: pathops.Path, center: Pt, radius: float, steps: int = 20):
-    cx, cy = center
-    sub = pathops.Path()
-    sub.moveTo(cx - radius, cy - radius)
-    sub.lineTo(cx + radius, cy - radius)
-    sub.lineTo(cx + radius, cy + radius)
-    sub.lineTo(cx - radius, cy + radius)
-    sub.close()
-    path.addPath(sub)
+def add_sculpted_hline(
+    shapes: List[Polygon],
+    x0: float, x1: float, y: float, rh: float,
+    left_flare: float = 0.10,
+    right_flare: float = 0.14,
+    waist: float = 0.08,
+    slope: float = 0.0,
+    steps: int = 12,
+):
+    """
+    Sculpted horizontal stroke with subtle optical waist, typewriter ink-pool terminal flare,
+    and optional gentle calligraphic lift (slope).
+    """
+    xa, xb = min(x0, x1), max(x0, x1)
+    length = xb - xa
+    if length < 4.0:
+        return
 
-
-def add_polyline(path: pathops.Path, points: List[Pt], radius: float):
-    for i in range(len(points) - 1):
-        add_capsule(path, points[i], points[i + 1], radius)
-
-
-def add_oval_ring(path: pathops.Path, cx: float, cy: float, rx: float, ry: float, radius: float, steps: int = 36):
-    outer = pathops.Path()
-    inner = pathops.Path()
-    for i in range(steps):
-        a = 2 * math.pi * i / steps
-        ox, oy = cx + (rx + radius) * math.cos(a), cy + (ry + radius) * math.sin(a)
-        if i == 0:
-            outer.moveTo(ox, oy)
-        else:
-            outer.lineTo(ox, oy)
-    outer.close()
-    irx, iry = max(1.0, rx - radius), max(1.0, ry - radius)
-    for i in range(steps):
-        a = -2 * math.pi * i / steps  # opposite winding for clean hole
-        ix, iy = cx + irx * math.cos(a), cy + iry * math.sin(a)
-        if i == 0:
-            inner.moveTo(ix, iy)
-        else:
-            inner.lineTo(ix, iy)
-    inner.close()
-    ring = pathops.op(outer, inner, pathops.PathOp.DIFFERENCE)
-    path.addPath(ring)
-
-
-def add_arc(path: pathops.Path, cx: float, cy: float, rx: float, ry: float, a0_deg: float, a1_deg: float, radius: float, steps: int = 20):
-    outer_pts = []
-    inner_pts = []
-    irx, iry = max(1.0, rx - radius), max(1.0, ry - radius)
+    top_pts: List[Pt] = []
+    bot_pts: List[Pt] = []
     for i in range(steps + 1):
-        a = math.radians(a0_deg + (a1_deg - a0_deg) * i / steps)
-        outer_pts.append((cx + (rx + radius) * math.cos(a), cy + (ry + radius) * math.sin(a)))
-        inner_pts.append((cx + irx * math.cos(a), cy + iry * math.sin(a)))
-    sub = pathops.Path()
-    sub.moveTo(*outer_pts[0])
-    for pt in outer_pts[1:]:
-        sub.lineTo(*pt)
-    for pt in reversed(inner_pts):
-        sub.lineTo(*pt)
-    sub.close()
-    # Normalize winding so union with straight capsules never leaves hairline seams
-    fixed = pathops.simplify(sub, clockwise=True)
-    path.addPath(fixed)
+        t = i / steps
+        x = xa + length * t
+        yc = y + slope * (t - 0.5)
+        # Smooth waist in center, gentle ink flare near terminals
+        end_w = (1.0 - t) * left_flare + t * right_flare
+        profile = 1.0 - waist * math.sin(math.pi * t) + end_w * (abs(2 * t - 1) ** 2.2)
+        hw = rh * profile
+        # Subtle top-right ink bud on right terminal (부리)
+        bud_top = (rh * 0.18 * (t ** 4)) if right_flare > 0.08 else 0.0
+        top_pts.append((x, yc + hw + bud_top))
+        bot_pts.append((x, yc - hw))
+
+    poly = Polygon(top_pts + list(reversed(bot_pts))).buffer(0)
+    if not poly.is_empty:
+        f = min(rh * 0.28, length * 0.15)
+        poly = poly.buffer(-f, join_style=2).buffer(f, quad_segs=3)
+        if not poly.is_empty:
+            shapes.append(poly)
 
 
-def path_to_ttglyph(raw_path: pathops.Path) -> Glyph:
-    """Union overlapping strokes cleanly and convert to TrueType quadratic glyph."""
-    if len(list(raw_path.segments)) == 0:
+def add_sculpted_vline(
+    shapes: List[Polygon],
+    x: float, y0: float, y1: float, rv: float,
+    top_shoulder: float = 0.14,
+    bot_flare: float = 0.09,
+    waist: float = 0.07,
+    steps: int = 12,
+):
+    """
+    Sculpted vertical stem with subtle top-left entry shoulder (부리),
+    gentle optical waist in the middle, and soft typewriter foot.
+    """
+    ya, yb = min(y0, y1), max(y0, y1)
+    length = yb - ya
+    if length < 4.0:
+        return
+
+    left_pts: List[Pt] = []
+    right_pts: List[Pt] = []
+    for i in range(steps + 1):
+        t = i / steps  # 0 = bottom, 1 = top
+        y = ya + length * t
+        end_w = (1.0 - t) * bot_flare + t * (top_shoulder * 0.65)
+        profile = 1.0 - waist * math.sin(math.pi * t) + end_w * (abs(2 * t - 1) ** 2.2)
+        hw = rv * profile
+        # Classic subtle Korean entry shoulder on top-left (부리)
+        shoulder_l = rv * top_shoulder * (t ** 4.5)
+        left_pts.append((x - hw - shoulder_l, y))
+        right_pts.append((x + hw, y))
+
+    poly = Polygon(left_pts + list(reversed(right_pts))).buffer(0)
+    if not poly.is_empty:
+        f = min(rv * 0.26, length * 0.15)
+        poly = poly.buffer(-f, join_style=2).buffer(f, quad_segs=3)
+        if not poly.is_empty:
+            shapes.append(poly)
+
+
+def add_sculpted_tick(
+    shapes: List[Polygon],
+    x_join: float, x_tip: float, y: float, rh: float,
+):
+    """
+    Short vowel tick (ㅏ, ㅓ, ㅑ, ㅕ) with subtle ink-trap narrowing at the stem junction
+    and firm ink-pressed flare at the outer tip.
+    """
+    steps = 8
+    top_pts: List[Pt] = []
+    bot_pts: List[Pt] = []
+    for i in range(steps + 1):
+        t = i / steps  # 0 = stem junction, 1 = outer tip
+        x = x_join + (x_tip - x_join) * t
+        # Narrower at junction (0.84) -> firm & slightly flared at tip (1.10)
+        hw = rh * (0.84 + 0.26 * (t ** 1.4))
+        top_pts.append((x, y + hw))
+        bot_pts.append((x, y - hw))
+    poly = Polygon(top_pts + list(reversed(bot_pts))).buffer(0)
+    if not poly.is_empty:
+        f = rh * 0.28
+        poly = poly.buffer(-f, join_style=2).buffer(f, quad_segs=3)
+        if not poly.is_empty:
+            shapes.append(poly)
+
+
+def add_sculpted_vtick(
+    shapes: List[Polygon],
+    x: float, y_join: float, y_tip: float, rv: float,
+):
+    """Short vertical vowel tick (ㅗ, ㅛ, ㅜ, ㅠ) with ink-trap at bar junction & firm tip."""
+    steps = 8
+    left_pts: List[Pt] = []
+    right_pts: List[Pt] = []
+    for i in range(steps + 1):
+        t = i / steps  # 0 = bar junction, 1 = tip
+        y = y_join + (y_tip - y_join) * t
+        hw = rv * (0.85 + 0.22 * (t ** 1.4))
+        left_pts.append((x - hw, y))
+        right_pts.append((x + hw, y))
+    poly = Polygon(left_pts + list(reversed(right_pts))).buffer(0)
+    if not poly.is_empty:
+        f = rv * 0.26
+        poly = poly.buffer(-f, join_style=2).buffer(f, quad_segs=3)
+        if not poly.is_empty:
+            shapes.append(poly)
+
+
+def add_cubic_stroke(
+    shapes: List[Polygon],
+    p0: Pt, p1: Pt, p2: Pt, p3: Pt,
+    rv: float, rh: float,
+    w_start: float = 1.0,
+    w_mid: float = 0.92,
+    w_end: float = 1.06,
+    steps: int = 24,
+):
+    """Calligraphic-typewriter Bezier ribbon with waist & terminal ink modulation."""
+    left_pts: List[Pt] = []
+    right_pts: List[Pt] = []
+    for i in range(steps + 1):
+        t = i / steps
+        px, py = eval_cubic(p0, p1, p2, p3, t)
+        dx, dy = eval_cubic_tangent(p0, p1, p2, p3, t)
+        dist = math.hypot(dx, dy)
+        if dist < 1e-6:
+            t_alt = min(1.0, t + 0.01) if t < 0.5 else max(0.0, t - 0.01)
+            dx, dy = eval_cubic_tangent(p0, p1, p2, p3, t_alt)
+            dist = math.hypot(dx, dy) + 1e-6
+        nx, ny = -dy / dist, dx / dist
+        base_w = optical_half_width(dx, dy, rv, rh)
+        # Quadratic interpolation through (0, w_start), (0.5, w_mid), (1, w_end)
+        mod = (1 - t) * (1 - t) * w_start + 2 * (1 - t) * t * w_mid + t * t * w_end
+        w = base_w * mod
+        left_pts.append((px + nx * w, py + ny * w))
+        right_pts.append((px - nx * w, py - ny * w))
+    poly = Polygon(left_pts + list(reversed(right_pts))).buffer(0)
+    if not poly.is_empty:
+        f = rv * 0.22
+        poly = poly.buffer(-f, join_style=2).buffer(f, quad_segs=3)
+        if not poly.is_empty:
+            shapes.append(poly)
+
+
+def add_sculpted_crest(shapes: List[Polygon], cx: float, y_top: float, y_bot: float, rv: float):
+    """Sculpted slightly-tilted vertical crest (세로 꼭지) for ㅎ and ㅊ."""
+    add_cubic_stroke(
+        shapes,
+        (cx - rv * 0.25, y_top),
+        (cx - rv * 0.08, (y_top + y_bot) * 0.55),
+        (cx + rv * 0.08, (y_top + y_bot) * 0.35),
+        (cx + rv * 0.12, y_bot),
+        rv * 0.98, rv * 0.85,
+        w_start=1.10, w_mid=0.92, w_end=0.88, steps=12,
+    )
+
+
+def add_line_stroke(shapes: List[Polygon], p0: Pt, p1: Pt, rv: float, rh: float):
+    add_cubic_stroke(
+        shapes,
+        p0,
+        (p0[0] + (p1[0] - p0[0]) * 0.33, p0[1] + (p1[1] - p0[1]) * 0.33),
+        (p0[0] + (p1[0] - p0[0]) * 0.67, p0[1] + (p1[1] - p0[1]) * 0.67),
+        p1,
+        rv, rh, w_start=1.0, w_mid=0.95, w_end=1.0, steps=10,
+    )
+
+
+def add_optical_oval(
+    shapes: List[Polygon],
+    cx: float, cy: float,
+    rx: float, ry: float,
+    rv: float, rh: float,
+    steps: int = 44,
+    super_n: float = 2.06,
+):
+    """Humanist typewriter ring with pronounced optical vertical-vs-horizontal contrast."""
+    def super_pt(a: float, a_rx: float, a_ry: float) -> Pt:
+        ca, sa = math.cos(a), math.sin(a)
+        p = 2.0 / super_n
+        sx = math.copysign(abs(ca) ** p, ca)
+        sy = math.copysign(abs(sa) ** p, sa)
+        return (cx + a_rx * sx, cy + a_ry * sy)
+
+    outer_pts = [super_pt(2 * math.pi * i / steps, rx + rv, ry + rh) for i in range(steps)]
+    irx = max(4.0, rx - rv * 0.96)
+    iry = max(4.0, ry - rh * 0.90)  # noticeably sleeker top/bottom inner curve
+    inner_pts = [super_pt(2 * math.pi * i / steps, irx, iry) for i in range(steps)]
+    ring = Polygon(outer_pts, [inner_pts]).buffer(0)
+    if not ring.is_empty:
+        shapes.append(ring)
+
+
+def shapes_to_ttglyph(shapes: List[Polygon], simplify_tol: float = 0.65) -> Glyph:
+    if not shapes:
         return Glyph()
-    unified = pathops.simplify(raw_path, clockwise=True)
+
+    merged = unary_union([s.buffer(0) for s in shapes if not s.is_empty])
+    if merged.is_empty:
+        return Glyph()
+
+    polys: List[Polygon] = []
+    if isinstance(merged, Polygon):
+        polys = [merged]
+    elif isinstance(merged, MultiPolygon):
+        polys = list(merged.geoms)
+    else:
+        for g in getattr(merged, "geoms", []):
+            if isinstance(g, Polygon):
+                polys.append(g)
+
     tt_pen = TTGlyphPen(None)
-    cu2qu = Cu2QuPen(tt_pen, max_err=1.5, reverse_direction=False)
-    unified.draw(cu2qu)
+
+    def draw_ring(coords):
+        pts = [(round(x), round(y)) for x, y in coords[:-1]]
+        clean: List[Tuple[int, int]] = []
+        for pt in pts:
+            if not clean or pt != clean[-1]:
+                clean.append(pt)
+        if len(clean) >= 2 and clean[0] == clean[-1]:
+            clean.pop()
+        if len(clean) < 3:
+            return
+        tt_pen.moveTo(clean[0])
+        for pt in clean[1:]:
+            tt_pen.lineTo(pt)
+        tt_pen.closePath()
+
+    for poly in polys:
+        if poly.area < 4.0:
+            continue
+        p = poly.simplify(simplify_tol, preserve_topology=True)
+        if p.is_empty or not isinstance(p, Polygon):
+            p = poly
+        p = orient(p, sign=-1.0)  # TrueType CW outer, CCW hole
+        draw_ring(list(p.exterior.coords))
+        for interior in p.interiors:
+            if Polygon(interior).area >= 4.0:
+                draw_ring(list(interior.coords))
+
     return tt_pen.glyph()
 
 
 # ---------------------------------------------------------------------------
-# Jamo Drawing Primitives (normalized inside box (x0, y0, x1, y1))
+# Sculpted 1985 Jikgyeolsik Consonants (Warm Typewriter Punch Character)
 # ---------------------------------------------------------------------------
 
-def draw_consonant(path: pathops.Path, idx: int, box: Tuple[float, float, float, float], r: float):
-    """Draw Korean consonant (choseong index 0..18) inside box (x0, y0, x1, y1)."""
+def draw_consonant(shapes: List[Polygon], idx: int, box: Box, rv: float, is_jong: bool = False):
     x0, y0, x1, y1 = box
     w, h = x1 - x0, y1 - y0
-    xm, ym = (x0 + x1) / 2, (y0 + y1) / 2
+    xm, ym = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    rh = rv * H_RATIO
 
-    def px(t): return x0 + w * t
-    def py(t): return y0 + h * t
+    def px(t: float) -> float: return x0 + w * t
+    def py(t: float) -> float: return y0 + h * t
 
-    if idx == 0:  # ㄱ
-        add_polyline(path, [(px(0.08), py(0.94)), (px(0.92), py(0.94)), (px(0.88), py(0.10))], r)
+    top_y = y1 - rh
+    bot_y = y0 + rh
+    left_x = x0 + rv
+    right_x = x1 - rv
+
+    if idx == 0:  # ㄱ — gently lifted top bar + sculpted sweeping tail
+        add_sculpted_hline(shapes, x0, x1, top_y, rh, left_flare=0.12, right_flare=0.16, slope=11.0)
+        add_cubic_stroke(
+            shapes,
+            (right_x, top_y + 2.0),
+            (right_x, py(0.56)),
+            (right_x - w * 0.06, py(0.24)),
+            (right_x - w * 0.16, y0),
+            rv, rh, w_start=1.04, w_mid=0.92, w_end=1.04,
+        )
+
     elif idx == 1:  # ㄲ
-        gap = w * 0.06
-        draw_consonant(path, 0, (x0, y0, xm - gap * 0.3, y1), r * 0.86)
-        draw_consonant(path, 0, (xm + gap * 0.3, y0, x1, y1), r * 0.86)
-    elif idx == 2:  # ㄴ
-        add_polyline(path, [(px(0.12), py(0.92)), (px(0.12), py(0.12)), (px(0.94), py(0.12))], r)
+        gap = w * 0.035
+        r2 = rv * 0.82
+        draw_consonant(shapes, 0, (x0, y0, xm - gap * 0.2, y1), r2, is_jong)
+        draw_consonant(shapes, 0, (xm + gap * 0.2, y0, x1, y1), r2, is_jong)
+
+    elif idx == 2:  # ㄴ — sculpted stem + gently rising calligraphic base
+        add_sculpted_vline(shapes, left_x, y0 + 2, y1, rv, top_shoulder=0.16, bot_flare=0.06)
+        add_sculpted_hline(shapes, x0 + 2, x1, bot_y, rh, left_flare=0.04, right_flare=0.16, slope=12.0)
+
     elif idx == 3:  # ㄷ
-        add_polyline(path, [(px(0.90), py(0.94)), (px(0.12), py(0.94)), (px(0.12), py(0.12)), (px(0.92), py(0.12))], r)
+        add_sculpted_hline(shapes, x0, x1, top_y, rh, left_flare=0.08, right_flare=0.16, slope=9.5)
+        add_sculpted_vline(shapes, left_x, y0 + 2, y1 - 2, rv, top_shoulder=0.06, bot_flare=0.06)
+        add_sculpted_hline(shapes, x0 + 2, x1 + 4, bot_y, rh, left_flare=0.04, right_flare=0.16, slope=11.0)
+
     elif idx == 4:  # ㄸ
-        gap = w * 0.05
-        draw_consonant(path, 3, (x0, y0, xm - gap * 0.3, y1), r * 0.85)
-        draw_consonant(path, 3, (xm + gap * 0.3, y0, x1, y1), r * 0.85)
-    elif idx == 5:  # ㄹ
-        add_polyline(path, [
-            (px(0.10), py(0.94)), (px(0.90), py(0.94)),
-            (px(0.90), py(0.54)), (px(0.12), py(0.54)),
-            (px(0.12), py(0.12)), (px(0.92), py(0.12)),
-        ], r * 0.94)
-    elif idx == 6:  # ㅁ
-        add_polyline(path, [
-            (px(0.14), py(0.92)), (px(0.86), py(0.92)),
-            (px(0.86), py(0.12)), (px(0.14), py(0.12)), (px(0.14), py(0.92)),
-        ], r)
-    elif idx == 7:  # ㅂ
-        add_capsule(path, (px(0.16), py(0.94)), (px(0.16), py(0.12)), r)
-        add_capsule(path, (px(0.84), py(0.94)), (px(0.84), py(0.12)), r)
-        add_capsule(path, (px(0.16), py(0.54)), (px(0.84), py(0.54)), r)
-        add_capsule(path, (px(0.16), py(0.12)), (px(0.84), py(0.12)), r)
-    elif idx == 8:  # ㅃ
-        gap = w * 0.05
-        draw_consonant(path, 7, (x0, y0, xm - gap * 0.2, y1), r * 0.82)
-        draw_consonant(path, 7, (xm + gap * 0.2, y0, x1, y1), r * 0.82)
-    elif idx == 9:  # ㅅ
-        add_polyline(path, [(px(0.52), py(0.95)), (px(0.46), py(0.56)), (px(0.08), py(0.08))], r)
-        add_polyline(path, [(px(0.49), py(0.58)), (px(0.92), py(0.08))], r)
-    elif idx == 10:  # ㅆ
-        gap = w * 0.04
-        draw_consonant(path, 9, (x0, y0, xm + gap, y1), r * 0.84)
-        draw_consonant(path, 9, (xm - gap, y0, x1, y1), r * 0.84)
-    elif idx == 11:  # ㅇ
-        add_oval_ring(path, xm, ym, w * 0.40, h * 0.40, r)
-    elif idx == 12:  # ㅈ
-        add_capsule(path, (px(0.08), py(0.94)), (px(0.92), py(0.94)), r)
-        add_polyline(path, [(px(0.52), py(0.92)), (px(0.46), py(0.52)), (px(0.08), py(0.08))], r)
-        add_polyline(path, [(px(0.50), py(0.54)), (px(0.92), py(0.08))], r)
-    elif idx == 13:  # ㅉ
         gap = w * 0.03
-        draw_consonant(path, 12, (x0, y0, xm + gap, y1), r * 0.82)
-        draw_consonant(path, 12, (xm - gap, y0, x1, y1), r * 0.82)
-    elif idx == 14:  # ㅊ
-        add_capsule(path, (px(0.36), py(0.98)), (px(0.64), py(0.98)), r * 0.92)
-        add_capsule(path, (px(0.08), py(0.76)), (px(0.92), py(0.76)), r)
-        add_polyline(path, [(px(0.50), py(0.74)), (px(0.46), py(0.42)), (px(0.08), py(0.06))], r)
-        add_polyline(path, [(px(0.50), py(0.44)), (px(0.92), py(0.06))], r)
+        r2 = rv * 0.80
+        draw_consonant(shapes, 3, (x0, y0, xm - gap * 0.15, y1), r2, is_jong)
+        draw_consonant(shapes, 3, (xm + gap * 0.15, y0, x1, y1), r2, is_jong)
+
+    elif idx == 5:  # ㄹ — lively sculpted 3-bar serpentine with gentle slope
+        r2 = rv * 0.88
+        rh2 = r2 * H_RATIO
+        lx, rx = x0 + r2, x1 - r2
+        ty, by = y1 - rh2, y0 + rh2
+        my = (ty + by) * 0.50
+        add_sculpted_hline(shapes, x0, x1, ty, rh2, left_flare=0.10, right_flare=0.14, slope=9.5)
+        add_sculpted_vline(shapes, rx, my - rh2, y1, r2, top_shoulder=0.05, bot_flare=0.05)
+        add_sculpted_hline(shapes, x0, x1, my, rh2, left_flare=0.06, right_flare=0.08, slope=6.0)
+        add_sculpted_vline(shapes, lx, y0, my + rh2, r2, top_shoulder=0.05, bot_flare=0.05)
+        add_sculpted_hline(shapes, x0, x1 + 4, by, rh2, left_flare=0.04, right_flare=0.16, slope=11.0)
+
+    elif idx == 6:  # ㅁ — subtle traditional bottom leg peek + optical waist
+        pad = w * 0.03
+        lx, rx = x0 + pad + rv, x1 - pad - rv
+        add_sculpted_hline(shapes, x0 + pad, x1 - pad, top_y, rh, left_flare=0.08, right_flare=0.12)
+        add_sculpted_hline(shapes, x0 + pad, x1 - pad, bot_y + 4, rh, left_flare=0.06, right_flare=0.08)
+        add_sculpted_vline(shapes, lx, y0 - 4, y1, rv, top_shoulder=0.10, bot_flare=0.08)
+        add_sculpted_vline(shapes, rx, y0 - 4, y1, rv, top_shoulder=0.06, bot_flare=0.08)
+
+    elif idx == 7:  # ㅂ — classic subtle top & bottom leg projections + waisted bars
+        pad = w * 0.03
+        lx, rx = x0 + pad + rv, x1 - pad - rv
+        my = py(0.51)
+        add_sculpted_vline(shapes, lx, y0 - 5, y1 + 4, rv, top_shoulder=0.14, bot_flare=0.08)
+        add_sculpted_vline(shapes, rx, y0 - 5, y1 + 4, rv, top_shoulder=0.10, bot_flare=0.08)
+        add_sculpted_hline(shapes, lx, rx, my, rh * 0.92, left_flare=0.0, right_flare=0.0, waist=0.08)
+        add_sculpted_hline(shapes, lx - 4, rx + 4, bot_y + 4, rh, left_flare=0.04, right_flare=0.06)
+
+    elif idx == 8:  # ㅃ
+        gap = w * 0.03
+        r2 = rv * 0.76
+        draw_consonant(shapes, 7, (x0, y0, xm - gap * 0.1, y1), r2, is_jong)
+        draw_consonant(shapes, 7, (xm + gap * 0.1, y0, x1, y1), r2, is_jong)
+
+    elif idx == 9:  # ㅅ — asymmetric calligraphic sweep (poised shoulder + flared feet)
+        apex_x = xm + w * 0.02
+        apex_y = y1 + 6.0
+        split_y = py(0.55)
+        add_cubic_stroke(
+            shapes,
+            (apex_x, apex_y),
+            (apex_x - w * 0.03, split_y + h * 0.08),
+            (px(0.24), py(0.24)),
+            (px(0.02), y0 + rh * 0.30),
+            rv * 0.98, rh * 1.04, w_start=1.10, w_mid=0.92, w_end=1.08,
+        )
+        add_cubic_stroke(
+            shapes,
+            (apex_x - w * 0.03, split_y + h * 0.02),
+            (px(0.65), py(0.37)),
+            (px(0.81), py(0.18)),
+            (px(0.98), y0 + rh * 0.30),
+            rv * 0.95, rh * 1.04, w_start=0.86, w_mid=0.95, w_end=1.10,
+        )
+
+    elif idx == 10:  # ㅆ
+        gap = w * 0.015
+        r2 = rv * 0.80
+        draw_consonant(shapes, 9, (x0, y0, xm + gap, y1), r2, is_jong)
+        draw_consonant(shapes, 9, (xm - gap, y0, x1, y1), r2, is_jong)
+
+    elif idx == 11:  # ㅇ — crisp sculpted typewriter ring with strong optical contrast
+        rx = min(w * 0.48 - rv, (h * 0.50 - rh + 7.0) * 1.06)
+        ry = max(14.0, h * 0.50 - rh + 7.0)
+        add_optical_oval(shapes, xm, ym, rx, ry, rv * 0.98, rh * 0.95)
+
+    elif idx == 12:  # ㅈ — sculpted lifted roof + calligraphic legs
+        add_sculpted_hline(shapes, x0, x1, top_y, rh, left_flare=0.10, right_flare=0.16, slope=11.0)
+        split_y = py(0.53)
+        add_cubic_stroke(
+            shapes,
+            (xm + w * 0.02, top_y),
+            (xm - w * 0.02, split_y + h * 0.06),
+            (px(0.23), py(0.23)),
+            (px(0.02), y0 + rh * 0.30),
+            rv * 0.96, rh * 1.02, w_start=0.96, w_mid=0.92, w_end=1.08,
+        )
+        add_cubic_stroke(
+            shapes,
+            (xm - w * 0.01, split_y + h * 0.02),
+            (px(0.66), py(0.34)),
+            (px(0.82), py(0.17)),
+            (px(0.98), y0 + rh * 0.30),
+            rv * 0.94, rh * 1.02, w_start=0.86, w_mid=0.94, w_end=1.10,
+        )
+
+    elif idx == 13:  # ㅉ
+        gap = w * 0.01
+        r2 = rv * 0.78
+        draw_consonant(shapes, 12, (x0, y0, xm + gap, y1), r2, is_jong)
+        draw_consonant(shapes, 12, (xm - gap, y0, x1, y1), r2, is_jong)
+
+    elif idx == 14:  # ㅊ — sculpted vertical-tilted crest (세로 꼭지!) + poised ㅈ
+        bar_y = py(0.67)
+        add_sculpted_crest(shapes, xm, y1 + 8.0, bar_y + rh + 14.0, rv * 0.94)
+        add_sculpted_hline(shapes, x0, x1, bar_y, rh * 0.96, left_flare=0.10, right_flare=0.16, slope=9.5)
+        split_y = py(0.39)
+        add_cubic_stroke(
+            shapes,
+            (xm + w * 0.01, bar_y),
+            (xm - w * 0.02, split_y + h * 0.04),
+            (px(0.23), py(0.19)),
+            (px(0.02), y0 + rh * 0.30),
+            rv * 0.94, rh * 1.0, w_start=0.94, w_mid=0.92, w_end=1.08,
+        )
+        add_cubic_stroke(
+            shapes,
+            (xm - w * 0.01, split_y + h * 0.02),
+            (px(0.66), py(0.28)),
+            (px(0.82), py(0.15)),
+            (px(0.98), y0 + rh * 0.30),
+            rv * 0.92, rh * 1.0, w_start=0.86, w_mid=0.94, w_end=1.08,
+        )
+
     elif idx == 15:  # ㅋ
-        add_polyline(path, [(px(0.08), py(0.94)), (px(0.92), py(0.94)), (px(0.88), py(0.10))], r)
-        add_capsule(path, (px(0.10), py(0.54)), (px(0.88), py(0.54)), r)
+        add_sculpted_hline(shapes, x0, x1, top_y, rh, left_flare=0.12, right_flare=0.16, slope=11.0)
+        add_cubic_stroke(
+            shapes,
+            (right_x, top_y + 2.0),
+            (right_x, py(0.56)),
+            (right_x - w * 0.06, py(0.24)),
+            (right_x - w * 0.14, y0),
+            rv, rh, w_start=1.04, w_mid=0.92, w_end=1.04,
+        )
+        add_sculpted_hline(shapes, x0 + w * 0.04, right_x, py(0.51), rh * 0.92, left_flare=0.10, right_flare=0.0, slope=8.5)
+
     elif idx == 16:  # ㅌ
-        add_polyline(path, [(px(0.90), py(0.94)), (px(0.12), py(0.94)), (px(0.12), py(0.12)), (px(0.92), py(0.12))], r)
-        add_capsule(path, (px(0.12), py(0.53)), (px(0.86), py(0.53)), r)
-    elif idx == 17:  # ㅍ
-        add_capsule(path, (px(0.08), py(0.94)), (px(0.92), py(0.94)), r)
-        add_capsule(path, (px(0.08), py(0.12)), (px(0.92), py(0.12)), r)
-        add_capsule(path, (px(0.30), py(0.92)), (px(0.30), py(0.14)), r)
-        add_capsule(path, (px(0.70), py(0.92)), (px(0.70), py(0.14)), r)
-    elif idx == 18:  # ㅎ
-        add_capsule(path, (px(0.34), py(0.98)), (px(0.66), py(0.98)), r * 0.92)
-        add_capsule(path, (px(0.08), py(0.76)), (px(0.92), py(0.76)), r)
-        add_oval_ring(path, xm, py(0.34), w * 0.34, h * 0.28, r * 0.95)
+        add_sculpted_hline(shapes, x0, x1, top_y, rh, left_flare=0.08, right_flare=0.16, slope=9.5)
+        add_sculpted_vline(shapes, left_x, y0 + 2, y1 - 2, rv, top_shoulder=0.06, bot_flare=0.06)
+        add_sculpted_hline(shapes, left_x, x1 - w * 0.06, py(0.50), rh * 0.90, left_flare=0.0, right_flare=0.14, slope=8.5)
+        add_sculpted_hline(shapes, x0 + 2, x1 + 4, bot_y, rh, left_flare=0.04, right_flare=0.16, slope=11.0)
+
+    elif idx == 17:  # ㅍ — sculpted wide bars + slightly tapering inner pillars
+        add_sculpted_hline(shapes, x0, x1, top_y, rh, left_flare=0.10, right_flare=0.14, slope=8.5)
+        add_sculpted_hline(shapes, x0 - 4, x1 + 4, bot_y, rh, left_flare=0.10, right_flare=0.14, slope=8.5)
+        add_sculpted_vline(shapes, px(0.31), bot_y, top_y, rv * 0.92, top_shoulder=0.0, bot_flare=0.0)
+        add_sculpted_vline(shapes, px(0.69), bot_y, top_y, rv * 0.92, top_shoulder=0.0, bot_flare=0.0)
+
+    elif idx == 18:  # ㅎ — sculpted vertical-tilted crest (세로 꼭지!) + wide bar + sculpted ring
+        r2 = rv * 0.90
+        rh2 = r2 * H_RATIO
+        bar_y = py(0.66)
+        add_sculpted_crest(shapes, xm, y1 + 8.0, bar_y + rh2 + 12.0, r2 * 0.96)
+        add_sculpted_hline(shapes, x0 - 4, x1 + 4, bar_y, rh2, left_flare=0.12, right_flare=0.16, slope=9.5)
+        bowl_top = bar_y - rh2 - h * 0.06
+        bowl_bot = y0
+        bowl_cy = (bowl_top + bowl_bot) * 0.5
+        bowl_ry = max(12.0, (bowl_top - bowl_bot) * 0.5 - rh2 + 5.0)
+        bowl_rx = min(w * 0.39 - r2, bowl_ry * 1.16)
+        add_optical_oval(shapes, xm, bowl_cy, bowl_rx, bowl_ry, r2 * 0.96, rh2 * 0.92)
 
 
-# Jongseong index (1..27) -> single or pair of choseong indices
 JONG_MAP = {
-    1: (0,),       # ㄱ
-    2: (1,),       # ㄲ
-    3: (0, 9),     # ㄳ
-    4: (2,),       # ㄴ
-    5: (2, 12),    # ㄵ
-    6: (2, 18),    # ㄶ
-    7: (3,),       # ㄷ
-    8: (5,),       # ㄹ
-    9: (5, 0),     # ㄺ
-    10: (5, 6),    # ㄻ
-    11: (5, 7),    # ㄼ
-    12: (5, 9),    # ㄽ
-    13: (5, 16),   # ㄾ
-    14: (5, 17),   # ㄿ
-    15: (5, 18),   # ㅀ
-    16: (6,),      # ㅁ
-    17: (7,),      # ㅂ
-    18: (7, 9),    # ㅄ
-    19: (9,),      # ㅅ
-    20: (10,),     # ㅆ
-    21: (11,),     # ㅇ
-    22: (12,),     # ㅈ
-    23: (14,),     # ㅊ
-    24: (15,),     # ㅋ
-    25: (16,),     # ㅌ
-    26: (17,),     # ㅍ
-    27: (18,),     # ㅎ
+    1: (0,),       2: (1,),       3: (0, 9),     4: (2,),       5: (2, 12),
+    6: (2, 18),    7: (3,),       8: (5,),       9: (5, 0),     10: (5, 6),
+    11: (5, 7),    12: (5, 9),    13: (5, 16),   14: (5, 17),   15: (5, 18),
+    16: (6,),      17: (7,),      18: (7, 9),    19: (9,),      20: (10,),
+    21: (11,),     22: (12,),     23: (14,),     24: (15,),     25: (16,),
+    26: (17,),     27: (18,),
 }
 
 
-def draw_jongseong(path: pathops.Path, j_idx: int, box: Tuple[float, float, float, float], r: float):
+def draw_jongseong(shapes: List[Polygon], j_idx: int, single_box: Box, double_box: Box, rv: float):
     parts = JONG_MAP[j_idx]
-    x0, y0, x1, y1 = box
     if len(parts) == 1:
-        draw_consonant(path, parts[0], box, r)
+        draw_consonant(shapes, parts[0], single_box, rv, is_jong=True)
     else:
-        xm = (x0 + x1) / 2
-        gap = (x1 - x0) * 0.05
-        draw_consonant(path, parts[0], (x0, y0, xm - gap, y1), r * 0.86)
-        draw_consonant(path, parts[1], (xm + gap, y0, x1, y1), r * 0.86)
+        x0, y0, x1, y1 = double_box
+        xm = (x0 + x1) / 2.0
+        gap = (x1 - x0) * 0.035
+        draw_consonant(shapes, parts[0], (x0, y0, xm - gap, y1), rv * 0.80, is_jong=True)
+        draw_consonant(shapes, parts[1], (xm + gap, y0, x1, y1), rv * 0.80, is_jong=True)
 
 
-# Vowel classification for 직결식 3-slot choseong placement
 RIGHT_VOWELS = {0, 1, 2, 3, 4, 5, 6, 7, 20}       # ㅏ ㅐ ㅑ ㅒ ㅓ ㅔ ㅕ ㅖ ㅣ
 BOTTOM_VOWELS = {8, 12, 13, 17, 18}              # ㅗ ㅛ ㅜ ㅠ ㅡ
 MIXED_VOWELS = {9, 10, 11, 14, 15, 16, 19}       # ㅘ ㅙ ㅚ ㅝ ㅞ ㅟ ㅢ
 
 
-def draw_vowel(path: pathops.Path, v_idx: int, has_jong: bool, r: float):
-    """
-    Draw vowel (jungseong 0..20) in 직결식 (빨랫줄 탈네모틀) coordinates.
-    Top clothesline = 740.
-    """
-    # Vertical stem coordinates
-    vx = 590.0
-    vx2 = 710.0
-    y_top = 740.0
-    y_bot = 315.0 if has_jong else 270.0
-    ym = (y_top + y_bot) / 2 + 12.0
+VOWEL_ADV = {
+    0: 630,   # ㅏ
+    1: 685,   # ㅐ
+    2: 630,   # ㅑ
+    3: 685,   # ㅒ
+    4: 615,   # ㅓ
+    5: 695,   # ㅔ
+    6: 615,   # ㅕ
+    7: 695,   # ㅖ
+    8: 490,   # ㅗ
+    9: 645,   # ㅘ
+    10: 700,  # ㅙ
+    11: 585,  # ㅚ
+    12: 490,  # ㅛ
+    13: 490,  # ㅜ
+    14: 640,  # ㅝ
+    15: 700,  # ㅞ
+    16: 585,  # ㅟ
+    17: 490,  # ㅠ
+    18: 490,  # ㅡ
+    19: 585,  # ㅢ
+    20: 555,  # ㅣ
+}
 
-    # Horizontal bar coordinates
-    hx0, hx1 = 100.0, 740.0
-    hxm = (hx0 + hx1) / 2
-    hy = 345.0 if has_jong else 325.0
 
-    # Mixed L-vowel coordinates
-    mx0, mx1 = 110.0, 560.0
-    mxm = (mx0 + mx1) / 2
-    mhy = 345.0 if has_jong else 320.0
-    mvx = 610.0
-    mvx2 = 720.0
+def draw_vowel(shapes: List[Polygon], v_idx: int, rv: float):
+    """
+    Sculpted Jikgyeolsik vowels:
+    - Vertical stems carry subtle top-left 부리 (shoulder) + gentle waist + soft foot
+    - Short vowel ticks taper subtly at the stem junction (ink trap) and flare at the tip
+    - Horizontal bars carry subtle waist + right-end ink bud
+    """
+    rh = rv * H_RATIO
+
+    vx = 460.0
+    vx2 = 570.0
+    y_top = 795.0
+    y_bot = 215.0
+    ym = 560.0
+    tick = 92.0
+
+    hx0, hx1 = 28.0, 434.0
+    hxm = (hx0 + hx1) / 2.0
+    hy_o = 310.0
+    hy_u = 375.0
+    hy_eu = 342.0
+
+    mx0, mx1 = 20.0, 400.0
+    mxm = (mx0 + mx1) / 2.0
+    mvx = 475.0
+    mvx2 = 585.0
 
     if v_idx == 0:  # ㅏ
-        add_capsule(path, (vx, y_top), (vx, y_bot), r)
-        add_capsule(path, (vx, ym), (vx + 115, ym), r)
+        add_sculpted_vline(shapes, vx, y_bot, y_top, rv)
+        add_sculpted_tick(shapes, vx, vx + tick, ym, rh)
     elif v_idx == 1:  # ㅐ
-        add_capsule(path, (vx, y_top), (vx, y_bot), r)
-        add_capsule(path, (vx, ym), (vx2, ym), r)
-        add_capsule(path, (vx2, y_top), (vx2, y_bot), r)
+        add_sculpted_vline(shapes, vx, y_bot, y_top, rv)
+        add_sculpted_hline(shapes, vx, vx2, ym, rh * 0.90, left_flare=0.0, right_flare=0.0)
+        add_sculpted_vline(shapes, vx2, y_bot, y_top, rv)
     elif v_idx == 2:  # ㅑ
-        add_capsule(path, (vx, y_top), (vx, y_bot), r)
-        add_capsule(path, (vx, ym + 56), (vx + 115, ym + 56), r)
-        add_capsule(path, (vx, ym - 56), (vx + 115, ym - 56), r)
+        add_sculpted_vline(shapes, vx, y_bot, y_top, rv)
+        add_sculpted_tick(shapes, vx, vx + tick, ym + 52, rh)
+        add_sculpted_tick(shapes, vx, vx + tick, ym - 52, rh)
     elif v_idx == 3:  # ㅒ
-        add_capsule(path, (vx, y_top), (vx, y_bot), r)
-        add_capsule(path, (vx, ym + 56), (vx2, ym + 56), r)
-        add_capsule(path, (vx, ym - 56), (vx2, ym - 56), r)
-        add_capsule(path, (vx2, y_top), (vx2, y_bot), r)
+        add_sculpted_vline(shapes, vx, y_bot, y_top, rv)
+        add_sculpted_hline(shapes, vx, vx2, ym + 52, rh * 0.90, left_flare=0.0, right_flare=0.0)
+        add_sculpted_hline(shapes, vx, vx2, ym - 52, rh * 0.90, left_flare=0.0, right_flare=0.0)
+        add_sculpted_vline(shapes, vx2, y_bot, y_top, rv)
     elif v_idx == 4:  # ㅓ
-        add_capsule(path, (vx + 40, y_top), (vx + 40, y_bot), r)
-        add_capsule(path, (vx - 68, ym), (vx + 40, ym), r)
+        sx = vx + 55
+        add_sculpted_vline(shapes, sx, y_bot, y_top, rv)
+        add_sculpted_tick(shapes, sx, sx - tick, ym, rh)
     elif v_idx == 5:  # ㅔ
-        add_capsule(path, (vx + 10, y_top), (vx + 10, y_bot), r)
-        add_capsule(path, (vx - 80, ym), (vx + 10, ym), r)
-        add_capsule(path, (vx2 + 10, y_top), (vx2 + 10, y_bot), r)
+        sx = vx + 35
+        sx2 = vx2 + 35
+        add_sculpted_vline(shapes, sx, y_bot, y_top, rv)
+        add_sculpted_tick(shapes, sx, sx - 85, ym, rh)
+        add_sculpted_vline(shapes, sx2, y_bot, y_top, rv)
     elif v_idx == 6:  # ㅕ
-        add_capsule(path, (vx + 40, y_top), (vx + 40, y_bot), r)
-        add_capsule(path, (vx - 68, ym + 56), (vx + 40, ym + 56), r)
-        add_capsule(path, (vx - 68, ym - 56), (vx + 40, ym - 56), r)
+        sx = vx + 55
+        add_sculpted_vline(shapes, sx, y_bot, y_top, rv)
+        add_sculpted_tick(shapes, sx, sx - tick, ym + 52, rh)
+        add_sculpted_tick(shapes, sx, sx - tick, ym - 52, rh)
     elif v_idx == 7:  # ㅖ
-        add_capsule(path, (vx + 10, y_top), (vx + 10, y_bot), r)
-        add_capsule(path, (vx - 80, ym + 56), (vx + 10, ym + 56), r)
-        add_capsule(path, (vx - 80, ym - 56), (vx + 10, ym - 56), r)
-        add_capsule(path, (vx2 + 10, y_top), (vx2 + 10, y_bot), r)
+        sx = vx + 35
+        sx2 = vx2 + 35
+        add_sculpted_vline(shapes, sx, y_bot, y_top, rv)
+        add_sculpted_tick(shapes, sx, sx - 85, ym + 52, rh)
+        add_sculpted_tick(shapes, sx, sx - 85, ym - 52, rh)
+        add_sculpted_vline(shapes, sx2, y_bot, y_top, rv)
     elif v_idx == 8:  # ㅗ
-        add_capsule(path, (hx0, hy), (hx1, hy), r)
-        add_capsule(path, (hxm, hy), (hxm, hy + 105), r)
+        add_sculpted_hline(shapes, hx0, hx1, hy_o, rh, slope=8.5)
+        add_sculpted_vtick(shapes, hxm, hy_o, hy_o + 98, rv)
     elif v_idx == 9:  # ㅘ
-        add_capsule(path, (mx0, mhy), (mx1, mhy), r)
-        add_capsule(path, (mxm, mhy), (mxm, mhy + 95), r)
-        add_capsule(path, (mvx, y_top), (mvx, y_bot), r)
-        add_capsule(path, (mvx, ym), (mvx + 105, ym), r)
+        add_sculpted_hline(shapes, mx0, mx1, hy_o, rh, slope=8.5)
+        add_sculpted_vtick(shapes, mxm, hy_o, hy_o + 95, rv)
+        add_sculpted_vline(shapes, mvx, y_bot, y_top, rv)
+        add_sculpted_tick(shapes, mvx, mvx + 88, ym, rh)
     elif v_idx == 10:  # ㅙ
-        add_capsule(path, (mx0, mhy), (mx1, mhy), r)
-        add_capsule(path, (mxm, mhy), (mxm, mhy + 95), r)
-        add_capsule(path, (mvx, y_top), (mvx, y_bot), r)
-        add_capsule(path, (mvx, ym), (mvx2, ym), r)
-        add_capsule(path, (mvx2, y_top), (mvx2, y_bot), r)
+        add_sculpted_hline(shapes, mx0, mx1, hy_o, rh, slope=8.5)
+        add_sculpted_vtick(shapes, mxm, hy_o, hy_o + 95, rv)
+        add_sculpted_vline(shapes, mvx, y_bot, y_top, rv)
+        add_sculpted_hline(shapes, mvx, mvx2, ym, rh * 0.90, left_flare=0.0, right_flare=0.0)
+        add_sculpted_vline(shapes, mvx2, y_bot, y_top, rv)
     elif v_idx == 11:  # ㅚ
-        add_capsule(path, (mx0, mhy), (mx1, mhy), r)
-        add_capsule(path, (mxm, mhy), (mxm, mhy + 95), r)
-        add_capsule(path, (mvx + 35, y_top), (mvx + 35, y_bot), r)
+        add_sculpted_hline(shapes, mx0, mx1, hy_o, rh, slope=8.5)
+        add_sculpted_vtick(shapes, mxm, hy_o, hy_o + 95, rv)
+        add_sculpted_vline(shapes, mvx, y_bot, y_top, rv)
     elif v_idx == 12:  # ㅛ
-        add_capsule(path, (hx0, hy), (hx1, hy), r)
-        add_capsule(path, (hxm - 85, hy), (hxm - 85, hy + 105), r)
-        add_capsule(path, (hxm + 85, hy), (hxm + 85, hy + 105), r)
+        add_sculpted_hline(shapes, hx0, hx1, hy_o, rh, slope=8.5)
+        add_sculpted_vtick(shapes, hxm - 72, hy_o, hy_o + 98, rv)
+        add_sculpted_vtick(shapes, hxm + 72, hy_o, hy_o + 98, rv)
     elif v_idx == 13:  # ㅜ
-        uy = hy + 65
-        add_capsule(path, (hx0, uy), (hx1, uy), r)
-        add_capsule(path, (hxm, uy), (hxm, uy - 105), r)
+        add_sculpted_hline(shapes, hx0, hx1, hy_u, rh, slope=8.5)
+        add_sculpted_vtick(shapes, hxm, hy_u, hy_u - 102, rv)
     elif v_idx == 14:  # ㅝ
-        uy = mhy + 55
-        add_capsule(path, (mx0, uy), (mx1, uy), r)
-        add_capsule(path, (mxm, uy), (mxm, uy - 95), r)
-        add_capsule(path, (mvx + 40, y_top), (mvx + 40, y_bot), r)
-        add_capsule(path, (mvx - 50, ym), (mvx + 40, ym), r)
+        add_sculpted_hline(shapes, mx0, mx1, hy_u, rh, slope=8.5)
+        add_sculpted_vtick(shapes, mxm, hy_u, hy_u - 98, rv)
+        add_sculpted_vline(shapes, mvx + 35, y_bot, y_top, rv)
+        add_sculpted_tick(shapes, mvx + 35, mvx - 45, ym, rh)
     elif v_idx == 15:  # ㅞ
-        uy = mhy + 55
-        add_capsule(path, (mx0, uy), (mx1, uy), r)
-        add_capsule(path, (mxm, uy), (mxm, uy - 95), r)
-        add_capsule(path, (mvx + 15, y_top), (mvx + 15, y_bot), r)
-        add_capsule(path, (mvx - 55, ym), (mvx + 15, ym), r)
-        add_capsule(path, (mvx2 + 15, y_top), (mvx2 + 15, y_bot), r)
+        add_sculpted_hline(shapes, mx0, mx1, hy_u, rh, slope=8.5)
+        add_sculpted_vtick(shapes, mxm, hy_u, hy_u - 98, rv)
+        add_sculpted_vline(shapes, mvx + 15, y_bot, y_top, rv)
+        add_sculpted_tick(shapes, mvx + 15, mvx - 48, ym, rh)
+        add_sculpted_vline(shapes, mvx2 + 15, y_bot, y_top, rv)
     elif v_idx == 16:  # ㅟ
-        uy = mhy + 55
-        add_capsule(path, (mx0, uy), (mx1, uy), r)
-        add_capsule(path, (mxm, uy), (mxm, uy - 95), r)
-        add_capsule(path, (mvx + 35, y_top), (mvx + 35, y_bot), r)
+        add_sculpted_hline(shapes, mx0, mx1, hy_u, rh, slope=8.5)
+        add_sculpted_vtick(shapes, mxm, hy_u, hy_u - 98, rv)
+        add_sculpted_vline(shapes, mvx, y_bot, y_top, rv)
     elif v_idx == 17:  # ㅠ
-        uy = hy + 65
-        add_capsule(path, (hx0, uy), (hx1, uy), r)
-        add_capsule(path, (hxm - 85, uy), (hxm - 85, uy - 105), r)
-        add_capsule(path, (hxm + 85, uy), (hxm + 85, uy - 105), r)
+        add_sculpted_hline(shapes, hx0, hx1, hy_u, rh, slope=8.5)
+        add_sculpted_vtick(shapes, hxm - 72, hy_u, hy_u - 102, rv)
+        add_sculpted_vtick(shapes, hxm + 72, hy_u, hy_u - 102, rv)
     elif v_idx == 18:  # ㅡ
-        add_capsule(path, (hx0, hy + 30), (hx1, hy + 30), r)
+        add_sculpted_hline(shapes, hx0, hx1, hy_eu, rh, slope=8.5)
     elif v_idx == 19:  # ㅢ
-        add_capsule(path, (mx0, mhy + 25), (mx1, mhy + 25), r)
-        add_capsule(path, (mvx + 35, y_top), (mvx + 35, y_bot), r)
+        add_sculpted_hline(shapes, mx0, mx1, hy_eu, rh, slope=8.5)
+        add_sculpted_vline(shapes, mvx, y_bot, y_top, rv)
     elif v_idx == 20:  # ㅣ
-        add_capsule(path, (vx + 35, y_top), (vx + 35, y_bot), r)
+        add_sculpted_vline(shapes, vx, y_bot, y_top, rv)
 
 
 # ---------------------------------------------------------------------------
-# Typewriter Latin & Digits (matching rounded-terminal slab/typewriter weight)
+# Import Verified SIL OFL 1.1 Mono Latin (Roboto Mono default, swappable)
 # ---------------------------------------------------------------------------
 
-def draw_ascii(ch: str, r: float = 31.0) -> Tuple[Glyph, int]:
-    p = pathops.Path()
-    x0, x1 = 90.0, 470.0
-    xm = (x0 + x1) / 2
-    y0, y_xh, y_cap = 110.0, 460.0, 720.0
-    ym = (y0 + y_cap) / 2
+DEFAULT_LATIN_CANDIDATES = [
+    "/usr/share/fonts/truetype/remy-style-packs/RobotoMono-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+    "/Library/Fonts/IBMPlexMono-Regular.ttf",
+    os.path.expanduser("~/Library/Fonts/IBMPlexMono-Regular.ttf"),
+]
 
-    if ch == ' ':
-        return Glyph(), SPACE_ADV
-    elif ch == 'A':
-        add_polyline(p, [(x0 + 10, y0), (xm, y_cap), (x1 - 10, y0)], r)
-        add_capsule(p, (x0 + 75, y0 + 205), (x1 - 75, y0 + 205), r)
-        # subtle typewriter feet
-        add_capsule(p, (x0 - 16, y0), (x0 + 48, y0), r * 0.9)
-        add_capsule(p, (x1 - 48, y0), (x1 + 16, y0), r * 0.9)
-    elif ch == 'B':
-        add_capsule(p, (x0 + 20, y0), (x0 + 20, y_cap), r)
-        add_capsule(p, (x0 + 20, y_cap), (xm + 40, y_cap), r)
-        add_arc(p, xm + 40, (y_cap + ym) / 2, 120, (y_cap - ym) / 2, -90, 90, r)
-        add_capsule(p, (x0 + 20, ym), (xm + 50, ym), r)
-        add_arc(p, xm + 50, (ym + y0) / 2, 130, (ym - y0) / 2, -90, 90, r)
-        add_capsule(p, (x0 + 20, y0), (xm + 50, y0), r)
-    elif ch == 'C':
-        add_arc(p, xm + 20, ym, 185, (y_cap - y0) / 2, 42, 318, r)
-    elif ch == 'D':
-        add_capsule(p, (x0 + 20, y0), (x0 + 20, y_cap), r)
-        add_capsule(p, (x0 + 20, y_cap), (xm + 20, y_cap), r)
-        add_capsule(p, (x0 + 20, y0), (xm + 20, y0), r)
-        add_arc(p, xm + 20, ym, 165, (y_cap - y0) / 2, -90, 90, r)
-    elif ch == 'E':
-        add_polyline(p, [(x1 - 15, y_cap), (x0 + 25, y_cap), (x0 + 25, y0), (x1 - 10, y0)], r)
-        add_capsule(p, (x0 + 25, ym + 10), (x1 - 55, ym + 10), r)
-    elif ch == 'F':
-        add_polyline(p, [(x1 - 15, y_cap), (x0 + 25, y_cap), (x0 + 25, y0)], r)
-        add_capsule(p, (x0 + 25, ym + 10), (x1 - 65, ym + 10), r)
-    elif ch == 'G':
-        add_arc(p, xm + 15, ym, 185, (y_cap - y0) / 2, 40, 345, r)
-        add_polyline(p, [(xm + 20, ym), (x1 - 5, ym), (x1 - 5, y0 + 20)], r)
-    elif ch == 'H':
-        add_capsule(p, (x0 + 20, y0), (x0 + 20, y_cap), r)
-        add_capsule(p, (x1 - 20, y0), (x1 - 20, y_cap), r)
-        add_capsule(p, (x0 + 20, ym), (x1 - 20, ym), r)
-    elif ch == 'I':
-        add_capsule(p, (xm, y0), (xm, y_cap), r)
-        add_capsule(p, (xm - 80, y_cap), (xm + 80, y_cap), r)
-        add_capsule(p, (xm - 80, y0), (xm + 80, y0), r)
-    elif ch == 'J':
-        add_capsule(p, (xm - 60, y_cap), (x1 - 20, y_cap), r)
-        add_capsule(p, (x1 - 65, y_cap), (x1 - 65, y0 + 130), r)
-        add_arc(p, xm - 15, y0 + 130, 125, 130, 180, 360, r)
-    elif ch == 'K':
-        add_capsule(p, (x0 + 20, y0), (x0 + 20, y_cap), r)
-        add_capsule(p, (x1 - 15, y_cap), (x0 + 25, ym - 30), r)
-        add_capsule(p, (x0 + 95, ym + 25), (x1 - 10, y0), r)
-    elif ch == 'L':
-        add_polyline(p, [(x0 + 30, y_cap), (x0 + 30, y0), (x1 - 10, y0)], r)
-    elif ch == 'M':
-        add_polyline(p, [(x0, y0), (x0 + 15, y_cap), (xm, ym - 40), (x1 - 15, y_cap), (x1, y0)], r)
-    elif ch == 'N':
-        add_polyline(p, [(x0 + 20, y0), (x0 + 20, y_cap), (x1 - 20, y0), (x1 - 20, y_cap)], r)
-    elif ch == 'O':
-        add_oval_ring(p, xm, ym, 185, (y_cap - y0) / 2, r)
-    elif ch == 'P':
-        add_capsule(p, (x0 + 25, y0), (x0 + 25, y_cap), r)
-        add_capsule(p, (x0 + 25, y_cap), (xm + 40, y_cap), r)
-        add_capsule(p, (x0 + 25, ym - 20), (xm + 40, ym - 20), r)
-        add_arc(p, xm + 40, (y_cap + ym - 20) / 2, 130, (y_cap - (ym - 20)) / 2, -90, 90, r)
-    elif ch == 'Q':
-        add_oval_ring(p, xm, ym, 185, (y_cap - y0) / 2, r)
-        add_capsule(p, (xm + 45, y0 + 115), (x1 + 10, y0 - 20), r)
-    elif ch == 'R':
-        add_capsule(p, (x0 + 25, y0), (x0 + 25, y_cap), r)
-        add_capsule(p, (x0 + 25, y_cap), (xm + 40, y_cap), r)
-        add_capsule(p, (x0 + 25, ym - 15), (xm + 40, ym - 15), r)
-        add_arc(p, xm + 40, (y_cap + ym - 15) / 2, 130, (y_cap - (ym - 15)) / 2, -90, 90, r)
-        add_capsule(p, (xm + 20, ym - 15), (x1 - 10, y0), r)
-    elif ch == 'S':
-        add_arc(p, xm, y_cap - 145, 155, 145, 25, 270, r)
-        add_arc(p, xm, y0 + 160, 165, 160, -155, 90, r)
-    elif ch == 'T':
-        add_capsule(p, (x0 - 5, y_cap), (x1 + 5, y_cap), r)
-        add_capsule(p, (xm, y_cap), (xm, y0), r)
-        add_capsule(p, (xm - 65, y0), (xm + 65, y0), r * 0.9)
-    elif ch == 'U':
-        add_capsule(p, (x0 + 20, y_cap), (x0 + 20, y0 + 165), r)
-        add_capsule(p, (x1 - 20, y_cap), (x1 - 20, y0 + 165), r)
-        add_arc(p, xm, y0 + 165, 170, 165, 180, 360, r)
-    elif ch == 'V':
-        add_polyline(p, [(x0 + 10, y_cap), (xm, y0), (x1 - 10, y_cap)], r)
-    elif ch == 'W':
-        add_polyline(p, [(x0 - 10, y_cap), (x0 + 85, y0), (xm, ym), (x1 - 85, y0), (x1 + 10, y_cap)], r)
-    elif ch == 'X':
-        add_capsule(p, (x0 + 15, y_cap), (x1 - 15, y0), r)
-        add_capsule(p, (x1 - 15, y_cap), (x0 + 15, y0), r)
-    elif ch == 'Y':
-        add_polyline(p, [(x0 + 10, y_cap), (xm, ym + 10), (x1 - 10, y_cap)], r)
-        add_capsule(p, (xm, ym + 10), (xm, y0), r)
-    elif ch == 'Z':
-        add_polyline(p, [(x0 + 10, y_cap), (x1 - 10, y_cap), (x0 + 10, y0), (x1 - 10, y0)], r)
-    # Lowercase
-    elif ch == 'a':
-        add_arc(p, xm, y_xh - 85, 130, 85, 15, 155, r)
-        add_capsule(p, (x1 - 35, y_xh - 85), (x1 - 35, y0), r)
-        add_oval_ring(p, xm - 15, y0 + 105, 135, 105, r)
-    elif ch == 'b':
-        add_capsule(p, (x0 + 30, y_cap), (x0 + 30, y0), r)
-        add_oval_ring(p, xm + 15, (y0 + y_xh) / 2, 155, (y_xh - y0) / 2, r)
-    elif ch == 'c':
-        add_arc(p, xm + 10, (y0 + y_xh) / 2, 160, (y_xh - y0) / 2, 42, 318, r)
-    elif ch == 'd':
-        add_capsule(p, (x1 - 30, y_cap), (x1 - 30, y0), r)
-        add_oval_ring(p, xm - 15, (y0 + y_xh) / 2, 155, (y_xh - y0) / 2, r)
-    elif ch == 'e':
-        ey = (y0 + y_xh) / 2
-        add_arc(p, xm, ey, 160, (y_xh - y0) / 2, 0, 322, r)
-        add_capsule(p, (xm - 155, ey), (xm + 160, ey), r)
-    elif ch == 'f':
-        add_capsule(p, (xm - 20, y0), (xm - 20, y_cap - 110), r)
-        add_arc(p, xm + 60, y_cap - 110, 80, 110, 45, 180, r)
-        add_capsule(p, (x0 + 40, y_xh), (x1 - 55, y_xh), r)
-    elif ch == 'g':
-        add_oval_ring(p, xm - 10, (y0 + y_xh) / 2, 150, (y_xh - y0) / 2, r)
-        add_capsule(p, (x1 - 35, y_xh), (x1 - 35, y0 - 70), r)
-        add_arc(p, xm - 15, y0 - 70, 155, 115, 200, 360, r)
-    elif ch == 'h':
-        add_capsule(p, (x0 + 30, y_cap), (x0 + 30, y0), r)
-        add_arc(p, xm + 10, y_xh - 125, 145, 125, 0, 180, r)
-        add_capsule(p, (x1 - 30, y_xh - 125), (x1 - 30, y0), r)
-    elif ch == 'i':
-        add_capsule(p, (xm, y0), (xm, y_xh), r)
-        add_capsule(p, (xm - 65, y0), (xm + 65, y0), r * 0.9)
-        add_capsule(p, (xm - 55, y_xh), (xm, y_xh), r * 0.9)
-        add_disc(p, (xm, y_cap - 45), r * 1.15)
-    elif ch == 'j':
-        add_capsule(p, (xm + 20, y_xh), (xm + 20, y0 - 65), r)
-        add_arc(p, xm - 65, y0 - 65, 85, 100, 210, 360, r)
-        add_disc(p, (xm + 20, y_cap - 45), r * 1.15)
-    elif ch == 'k':
-        add_capsule(p, (x0 + 30, y_cap), (x0 + 30, y0), r)
-        add_capsule(p, (x1 - 30, y_xh), (x0 + 35, y0 + 135), r)
-        add_capsule(p, (x0 + 105, y0 + 185), (x1 - 20, y0), r)
-    elif ch == 'l':
-        add_capsule(p, (xm, y_cap), (xm, y0), r)
-        add_capsule(p, (xm - 65, y0), (xm + 65, y0), r * 0.9)
-        add_capsule(p, (xm - 55, y_cap), (xm, y_cap), r * 0.9)
-    elif ch == 'm':
-        add_capsule(p, (x0, y_xh), (x0, y0), r)
-        add_arc(p, x0 + 95, y_xh - 95, 95, 95, 0, 180, r)
-        add_capsule(p, (xm, y_xh - 95), (xm, y0), r)
-        add_arc(p, xm + 95, y_xh - 95, 95, 95, 0, 180, r)
-        add_capsule(p, (x1, y_xh - 95), (x1, y0), r)
-    elif ch == 'n':
-        add_capsule(p, (x0 + 30, y_xh), (x0 + 30, y0), r)
-        add_arc(p, xm + 10, y_xh - 125, 145, 125, 0, 180, r)
-        add_capsule(p, (x1 - 30, y_xh - 125), (x1 - 30, y0), r)
-    elif ch == 'o':
-        add_oval_ring(p, xm, (y0 + y_xh) / 2, 160, (y_xh - y0) / 2, r)
-    elif ch == 'p':
-        add_capsule(p, (x0 + 30, y_xh), (x0 + 30, y0 - 175), r)
-        add_oval_ring(p, xm + 15, (y0 + y_xh) / 2, 155, (y_xh - y0) / 2, r)
-    elif ch == 'q':
-        add_capsule(p, (x1 - 30, y_xh), (x1 - 30, y0 - 175), r)
-        add_oval_ring(p, xm - 15, (y0 + y_xh) / 2, 155, (y_xh - y0) / 2, r)
-    elif ch == 'r':
-        add_capsule(p, (x0 + 60, y_xh), (x0 + 60, y0), r)
-        add_arc(p, x0 + 185, y_xh - 110, 125, 110, 50, 180, r)
-    elif ch == 's':
-        ey = (y0 + y_xh) / 2
-        add_arc(p, xm, y_xh - 85, 125, 85, 20, 270, r)
-        add_arc(p, xm, y0 + 90, 135, 90, -160, 90, r)
-    elif ch == 't':
-        add_capsule(p, (xm - 20, y_cap - 80), (xm - 20, y0 + 95), r)
-        add_arc(p, xm + 55, y0 + 95, 75, 95, 180, 315, r)
-        add_capsule(p, (x0 + 45, y_xh), (x1 - 55, y_xh), r)
-    elif ch == 'u':
-        add_capsule(p, (x0 + 30, y_xh), (x0 + 30, y0 + 125), r)
-        add_arc(p, xm, y0 + 125, 160, 125, 180, 360, r)
-        add_capsule(p, (x1 - 30, y_xh), (x1 - 30, y0), r)
-    elif ch == 'v':
-        add_polyline(p, [(x0 + 20, y_xh), (xm, y0), (x1 - 20, y_xh)], r)
-    elif ch == 'w':
-        add_polyline(p, [(x0, y_xh), (x0 + 90, y0), (xm, y_xh - 90), (x1 - 90, y0), (x1, y_xh)], r)
-    elif ch == 'x':
-        add_capsule(p, (x0 + 30, y_xh), (x1 - 30, y0), r)
-        add_capsule(p, (x1 - 30, y_xh), (x0 + 30, y0), r)
-    elif ch == 'y':
-        add_polyline(p, [(x0 + 25, y_xh), (xm, y0 + 10)], r)
-        add_capsule(p, (x1 - 25, y_xh), (x0 + 70, y0 - 170), r)
-    elif ch == 'z':
-        add_polyline(p, [(x0 + 30, y_xh), (x1 - 30, y_xh), (x0 + 30, y0), (x1 - 30, y0)], r)
-    # Digits
-    elif ch == '0':
-        add_oval_ring(p, xm, ym, 165, (y_cap - y0) / 2, r)
-        add_capsule(p, (xm - 105, ym - 125), (xm + 105, ym + 125), r * 0.7)
-    elif ch == '1':
-        add_polyline(p, [(xm - 85, y_cap - 95), (xm + 10, y_cap), (xm + 10, y0)], r)
-        add_capsule(p, (xm - 85, y0), (xm + 95, y0), r)
-    elif ch == '2':
-        add_arc(p, xm, y_cap - 145, 155, 145, -25, 175, r)
-        add_polyline(p, [(xm + 140, y_cap - 205), (x0 + 20, y0), (x1 - 15, y0)], r)
-    elif ch == '3':
-        add_arc(p, xm - 10, y_cap - 145, 150, 145, -90, 165, r)
-        add_arc(p, xm - 10, y0 + 160, 160, 160, -165, 90, r)
-    elif ch == '4':
-        add_polyline(p, [(xm + 85, y0), (xm + 85, y_cap), (x0 + 10, y0 + 205), (x1, y0 + 205)], r)
-    elif ch == '5':
-        add_polyline(p, [(x1 - 30, y_cap), (x0 + 35, y_cap), (x0 + 25, ym + 25)], r)
-        add_arc(p, xm, y0 + 175, 165, 175, -160, 110, r)
-    elif ch == '6':
-        add_arc(p, xm + 15, ym + 30, 165, 275, 55, 210, r)
-        add_oval_ring(p, xm, y0 + 165, 165, 165, r)
-    elif ch == '7':
-        add_polyline(p, [(x0 + 15, y_cap), (x1 - 15, y_cap), (xm - 45, y0)], r)
-    elif ch == '8':
-        add_oval_ring(p, xm, y_cap - 145, 140, 145, r)
-        add_oval_ring(p, xm, y0 + 160, 165, 160, r)
-    elif ch == '9':
-        add_oval_ring(p, xm, y_cap - 165, 165, 165, r)
-        add_arc(p, xm - 15, ym - 30, 165, 275, -125, 30, r)
-    # Punctuation
-    elif ch == '.':
-        add_disc(p, (xm, y0 + 15), r * 1.2)
-        return path_to_ttglyph(p), 300
-    elif ch == ',':
-        add_disc(p, (xm, y0 + 15), r * 1.15)
-        add_capsule(p, (xm + 5, y0 + 5), (xm - 35, y0 - 85), r * 0.75)
-        return path_to_ttglyph(p), 300
-    elif ch == '-':
-        add_capsule(p, (x0 + 45, ym - 35), (x1 - 45, ym - 35), r)
-        return path_to_ttglyph(p), 460
-    elif ch == '_':
-        add_capsule(p, (x0, y0 - 60), (x1, y0 - 60), r)
-        return path_to_ttglyph(p), 520
-    elif ch == "'":
-        add_capsule(p, (xm, y_cap), (xm - 10, y_cap - 150), r * 0.9)
-        return path_to_ttglyph(p), 280
-    elif ch == '`':
-        add_capsule(p, (xm - 40, y_cap), (xm + 40, y_cap - 120), r * 0.9)
-        return path_to_ttglyph(p), 360
-    elif ch == '!':
-        add_capsule(p, (xm, y_cap), (xm, y0 + 165), r)
-        add_disc(p, (xm, y0 + 15), r * 1.2)
-        return path_to_ttglyph(p), 320
-    elif ch == '?':
-        add_arc(p, xm, y_cap - 130, 130, 130, -70, 175, r)
-        add_capsule(p, (xm, y_cap - 260), (xm, y0 + 165), r)
-        add_disc(p, (xm, y0 + 15), r * 1.2)
-    elif ch == '(':
-        add_arc(p, xm + 110, ym, 160, 350, 135, 225, r)
-        return path_to_ttglyph(p), 360
-    elif ch == ')':
-        add_arc(p, xm - 110, ym, 160, 350, -45, 45, r)
-        return path_to_ttglyph(p), 360
-    elif ch == '/':
-        add_capsule(p, (x1 - 30, y_cap + 20), (x0 + 30, y0 - 40), r)
-        return path_to_ttglyph(p), 460
-    elif ch == ':':
-        add_disc(p, (xm, y_xh - 50), r * 1.15)
-        add_disc(p, (xm, y0 + 25), r * 1.15)
-        return path_to_ttglyph(p), 300
-    elif ch == '·':
-        add_disc(p, (xm, ym), r * 1.25)
-        return path_to_ttglyph(p), 340
-    elif ch == '—' or ch == '–':
-        add_capsule(p, (x0 - 20, ym - 30), (x1 + 20, ym - 30), r)
-        return path_to_ttglyph(p), 560
-    elif ch == '~':
-        add_arc(p, xm - 95, ym - 20, 95, 55, 10, 175, r * 0.9)
-        add_arc(p, xm + 95, ym - 20, 95, 55, 190, 355, r * 0.9)
-        return path_to_ttglyph(p), 560
-    elif ch == '+':
-        add_capsule(p, (x0 + 45, ym - 20), (x1 - 45, ym - 20), r)
-        add_capsule(p, (xm, ym - 165), (xm, ym + 125), r)
-        return path_to_ttglyph(p), 520
-    elif ch == '=':
-        add_capsule(p, (x0 + 45, ym + 50), (x1 - 45, ym + 50), r)
-        add_capsule(p, (x0 + 45, ym - 90), (x1 - 45, ym - 90), r)
-        return path_to_ttglyph(p), 520
-    elif ch == '"':
-        add_capsule(p, (xm - 55, y_cap), (xm - 60, y_cap - 140), r * 0.85)
-        add_capsule(p, (xm + 55, y_cap), (xm + 50, y_cap - 140), r * 0.85)
-        return path_to_ttglyph(p), 380
-    elif ch == '→':
-        add_capsule(p, (x0 - 10, ym), (x1 + 10, ym), r * 0.9)
-        add_polyline(p, [(x1 - 110, ym + 115), (x1 + 10, ym), (x1 - 110, ym - 115)], r * 0.9)
-        return path_to_ttglyph(p), 640
-    else:
-        return Glyph(), SPACE_ADV
 
-    return path_to_ttglyph(p), LATIN_ADV
+def find_latin_font(explicit_path: Optional[str]) -> str:
+    if explicit_path and os.path.exists(explicit_path):
+        return explicit_path
+    for p in DEFAULT_LATIN_CANDIDATES:
+        if os.path.exists(p):
+            return p
+    raise FileNotFoundError("No OFL monospace Latin base font found. Pass --latin-font <path>.")
+
+
+def import_latin_glyphs(
+    latin_path: str,
+    target_cap: float = 640.0,
+    y_shift: float = 115.0,
+) -> Tuple[Dict[int, Tuple[Glyph, int]], str]:
+    src = TTFont(latin_path)
+    src_upm = src["head"].unitsPerEm
+    g_H = src["glyf"]["H"]
+    src_cap = float(g_H.yMax) if g_H.yMax > 0 else src_upm * 0.70
+    scale = target_cap / src_cap
+    glyph_set = src.getGlyphSet()
+    src_cmap = src.getBestCmap()
+    src_hmtx = src["hmtx"]
+
+    family = src["name"].getDebugName(1) or os.path.basename(latin_path)
+
+    codes = list(range(0x20, 0x7F)) + [
+        0x00B7, 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026, 0x2192,
+    ]
+
+    result: Dict[int, Tuple[Glyph, int]] = {}
+    for code in codes:
+        if code == 0x20:
+            result[code] = (Glyph(), SPACE_ADV)
+            continue
+        if code not in src_cmap:
+            continue
+        gname = src_cmap[code]
+        rec = DecomposingRecordingPen(glyph_set)
+        glyph_set[gname].draw(rec)
+
+        tt_pen = TTGlyphPen(None)
+        t_pen = TransformPen(tt_pen, (scale, 0, 0, scale, 0, y_shift))
+        rec.replay(t_pen)
+        g = tt_pen.glyph()
+
+        src_adv = src_hmtx[gname][0]
+        adv = round(src_adv * scale * 0.94)
+        result[code] = (g, adv)
+
+    return result, family
 
 
 # ---------------------------------------------------------------------------
-# Build Complete Font (11,172 Hangul Composites + ASCII)
+# Build Complete Font (11,172 Hangul Composites + Compat Jamo + OFL Latin)
 # ---------------------------------------------------------------------------
 
 def make_composite(component_names: List[str]) -> Glyph:
@@ -692,106 +781,176 @@ def make_composite(component_names: List[str]) -> Glyph:
         comp.glyphName = name
         comp.x = 0
         comp.y = 0
-        comp.flags = 0x0002  # ARGS_ARE_XY_VALUES only (no size-dependent grid rounding)
+        comp.flags = 0x0002  # ARGS_ARE_XY_VALUES only
         g.components.append(comp)
     return g
 
 
-def build_font(ttf_path: str, woff2_path: str):
+def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = None):
     glyph_order = [".notdef"]
-    glyf_map = {}
-    metrics = {}
-    cmap = {}
+    glyf_map: Dict[str, Glyph] = {}
+    metrics: Dict[str, Tuple[int, int]] = {}
+    cmap: Dict[int, str] = {}
 
     # .notdef
-    nd = pathops.Path()
-    add_polyline(nd, [(100, 100), (460, 100), (460, 700), (100, 700), (100, 100)], 22)
-    glyf_map[".notdef"] = path_to_ttglyph(nd)
-    metrics[".notdef"] = (560, 100)
+    nd_shapes: List[Polygon] = []
+    add_sculpted_hline(nd_shapes, 80, 440, 740, 20)
+    add_sculpted_hline(nd_shapes, 80, 440, 140, 20)
+    add_sculpted_vline(nd_shapes, 102, 120, 760, 22)
+    add_sculpted_vline(nd_shapes, 418, 120, 760, 22)
+    glyf_map[".notdef"] = shapes_to_ttglyph(nd_shapes)
+    metrics[".notdef"] = (520, 80)
 
-    r_cho = 33.0
-    r_jung = 34.0
-    r_jong = 30.0
+    rv_cho = 30.0
+    rv_jung = 31.0
+    rv_jong = 28.0
 
-    # 1. Choseong components (3 slots: R=right-vowel, B=bottom-vowel, M=mixed-vowel)
-    #    Notice all 3 hang from y_top = 740 (직결식 빨랫줄!)
-    cho_boxes = {
-        "R": (95.0, 355.0, 455.0, 740.0),    # beside ㅏ/ㅓ/ㅣ
-        "B": (195.0, 480.0, 645.0, 740.0),   # above ㅗ/ㅜ/ㅡ
-        "M": (105.0, 480.0, 475.0, 740.0),   # upper-left of ㅘ/ㅝ/ㅢ
-    }
-    for slot, box in cho_boxes.items():
-        for c in range(19):
-            name = f"cho_{slot}_{c}"
-            p = pathops.Path()
-            draw_consonant(p, c, box, r_cho if slot == "R" else r_cho * 0.92)
-            glyph_order.append(name)
-            glyf_map[name] = path_to_ttglyph(p)
-            metrics[name] = (HANGUL_ADV, 0)
-
-    # 2. Jungseong components (no-jong vs with-jong for subtle vertical breathing)
-    for has_jong in (False, True):
-        tag = "J" if has_jong else "N"
-        for v in range(21):
-            name = f"jung_{tag}_{v}"
-            p = pathops.Path()
-            draw_vowel(p, v, has_jong, r_jung)
-            glyph_order.append(name)
-            glyf_map[name] = path_to_ttglyph(p)
-            metrics[name] = (HANGUL_ADV, 0)
-
-    # 3. Jongseong components (1..27, stepping gracefully lower-right)
-    jong_box = (210.0, 45.0, 685.0, 265.0)
-    for j in range(1, 28):
-        name = f"jong_{j}"
-        p = pathops.Path()
-        draw_jongseong(p, j, jong_box, r_jong)
+    # 1. UNIFIED 1-set Choseong with subtle 1985 mechanical typebar strike rhythm (dx, dy)
+    # Prevents large display sizes (72px-160px) from looking laser-aligned / CAD-rigid
+    CHO_JITTER = [
+        (0, 10),    # 0 ㄱ
+        (-4, 6),    # 1 ㄲ
+        (6, -8),    # 2 ㄴ
+        (-5, 8),    # 3 ㄷ
+        (-4, 4),    # 4 ㄸ
+        (5, -6),    # 5 ㄹ
+        (-6, -10),  # 6 ㅁ
+        (4, 12),    # 7 ㅂ
+        (2, 8),     # 8 ㅃ
+        (-7, 14),   # 9 ㅅ
+        (-5, 10),   # 10 ㅆ
+        (7, -12),   # 11 ㅇ
+        (-4, 10),   # 12 ㅈ
+        (-2, 6),    # 13 ㅉ
+        (5, 12),    # 14 ㅊ
+        (-6, 6),    # 15 ㅋ
+        (4, -6),    # 16 ㅌ
+        (-5, -10),  # 17 ㅍ
+        (6, 10),    # 18 ㅎ
+    ]
+    base_cho = (45.0, 460.0, 385.0, 780.0)
+    for c in range(19):
+        dx, dy = CHO_JITTER[c]
+        cho_box = (base_cho[0] + dx, base_cho[1] + dy, base_cho[2] + dx, base_cho[3] + dy)
+        name = f"cho_{c}"
+        shapes: List[Polygon] = []
+        draw_consonant(shapes, c, cho_box, rv_cho, is_jong=False)
         glyph_order.append(name)
-        glyf_map[name] = path_to_ttglyph(p)
-        metrics[name] = (HANGUL_ADV, 0)
+        glyf_map[name] = shapes_to_ttglyph(shapes)
+        metrics[name] = (490, 0)
 
-    # 4. All 11,172 precomposed Unicode Hangul syllables as TrueType composites!
+    # 2. Jungseong components (21 vowels)
+    for v in range(21):
+        name = f"jung_{v}"
+        shapes = []
+        draw_vowel(shapes, v, rv_jung)
+        glyph_order.append(name)
+        glyf_map[name] = shapes_to_ttglyph(shapes)
+        metrics[name] = (VOWEL_ADV[v], 0)
+
+    # 3. Jongseong components — genuinely distinct B (horizontal vowel) vs R (vertical vowel) slots
+    # plus per-jongseong mechanical strike rhythm so large display sizes keep live typewriter movement!
+    JONG_JITTER = {
+        1:  (-12, 10),  # ㄱ
+        2:  (-8, 6),    # ㄲ
+        3:  (-6, -4),   # ㄳ
+        4:  (14, -12),  # ㄴ
+        5:  (4, -8),    # ㄵ
+        6:  (2, -10),   # ㄶ
+        7:  (-10, 8),   # ㄷ
+        8:  (10, -14),  # ㄹ
+        9:  (-6, -6),   # ㄺ
+        10: (4, -10),   # ㄻ
+        11: (-4, -8),   # ㄼ
+        12: (6, -6),    # ㄽ
+        13: (-2, -10),  # ㄾ
+        14: (4, -8),    # ㄿ
+        15: (-4, -12),  # ㅀ
+        16: (-14, -8),  # ㅁ
+        17: (12, 10),   # ㅂ
+        18: (-4, 6),    # ㅄ
+        19: (-18, 12),  # ㅅ (distinct lively off-axis lean, e.g. 오롯)
+        20: (-10, 8),   # ㅆ
+        21: (14, -10),  # ㅇ
+        22: (-12, 6),   # ㅈ
+        23: (8, 10),    # ㅊ
+        24: (-10, 4),   # ㅋ
+        25: (10, -8),   # ㅌ
+        26: (-8, -12),  # ㅍ
+        27: (12, 8),    # ㅎ
+    }
+    # B slot (under ㅗ/ㅜ/ㅡ): deeper drop & subtle leftward offset vs right-shifted vowel bar
+    # R slot (under ㅏ/ㅓ/ㅣ): crisp left-under-choseong anchor
+    jong_slots = {
+        "B": ((24.0, -92.0, 360.0, 196.0), (10.0, -92.0, 434.0, 196.0)),
+        "R": ((42.0, -68.0, 382.0, 222.0), (22.0, -68.0, 444.0, 222.0)),
+    }
+    for slot, (s_box, d_box) in jong_slots.items():
+        for j in range(1, 28):
+            jdx, jdy = JONG_JITTER[j]
+            sb = (s_box[0] + jdx, s_box[1] + jdy, s_box[2] + jdx, s_box[3] + jdy)
+            # Slightly damp double-jong horizontal jitter so clusters never collide
+            db = (d_box[0] + jdx * 0.5, d_box[1] + jdy, d_box[2] + jdx * 0.5, d_box[3] + jdy)
+            name = f"jong_{slot}_{j}"
+            shapes = []
+            draw_jongseong(shapes, j, sb, db, rv_jong)
+            glyph_order.append(name)
+            glyf_map[name] = shapes_to_ttglyph(shapes)
+            metrics[name] = (600, 0)
+
+    # 4. All 11,172 precomposed Unicode Hangul syllables
     for code in range(0xAC00, 0xD7A4):
         s_idx = code - 0xAC00
         c = s_idx // 588
         v = (s_idx % 588) // 28
         j = s_idx % 28
 
-        slot = "R" if v in RIGHT_VOWELS else ("B" if v in BOTTOM_VOWELS else "M")
-        v_tag = "J" if j > 0 else "N"
-        comps = [f"cho_{slot}_{c}", f"jung_{v_tag}_{v}"]
+        j_slot = "B" if v in BOTTOM_VOWELS else "R"
+        comps = [f"cho_{c}", f"jung_{v}"]
         if j > 0:
-            comps.append(f"jong_{j}")
+            comps.append(f"jong_{j_slot}_{j}")
+
+        adv = VOWEL_ADV[v]
+        if j > 0:
+            is_double_jong = len(JONG_MAP[j]) > 1
+            if j_slot == "B":
+                adv = max(adv, 515 if is_double_jong else 490)
+            else:
+                adv = max(adv, 635 if is_double_jong else 585)
 
         name = f"uni{code:04X}"
         glyph_order.append(name)
         glyf_map[name] = make_composite(comps)
-        metrics[name] = (HANGUL_ADV, 0)
+        metrics[name] = (adv, 0)
         cmap[code] = name
 
-    # 5. Compatibility Jamo (ㄱ..ㅎ) for standalone display (e.g., ㅋㅋ, ㅇㅇ)
+    # 5. Compatibility Jamo (ㄱ..ㅎ)
     compat_cho = [
         0x3131, 0x3132, 0x3134, 0x3137, 0x3138, 0x3139, 0x3141, 0x3142, 0x3143,
         0x3145, 0x3146, 0x3147, 0x3148, 0x3149, 0x314A, 0x314B, 0x314C, 0x314D, 0x314E,
     ]
     for idx, code in enumerate(compat_cho):
         name = f"uni{code:04X}"
-        p = pathops.Path()
-        draw_consonant(p, idx, (170.0, 210.0, 670.0, 710.0), 30.0)
+        shapes = []
+        draw_consonant(shapes, idx, (80.0, 320.0, 440.0, 680.0), 31.0, is_jong=False)
         glyph_order.append(name)
-        glyf_map[name] = path_to_ttglyph(p)
-        metrics[name] = (HANGUL_ADV, 0)
+        glyf_map[name] = shapes_to_ttglyph(shapes)
+        metrics[name] = (520, 0)
         cmap[code] = name
 
-    # 6. ASCII + select punctuation
-    chars = (
-        " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-        "0123456789.,-_'`!?()/:·→—–~+=\""
-    )
-    for ch in chars:
-        code = ord(ch)
+    # 6. Verified SIL OFL 1.1 Latin / Digits / Punctuation
+    chosen_latin = find_latin_font(latin_font_path)
+    latin_glyphs, latin_family = import_latin_glyphs(chosen_latin, target_cap=625.0, y_shift=120.0)
+
+    if 0x2192 not in latin_glyphs:
+        arr_shapes: List[Polygon] = []
+        add_sculpted_hline(arr_shapes, 55, 465, 435, 26)
+        add_line_stroke(arr_shapes, (335, 550), (468, 435), 28, 26)
+        add_line_stroke(arr_shapes, (335, 320), (468, 435), 28, 26)
+        latin_glyphs[0x2192] = (shapes_to_ttglyph(arr_shapes), 520)
+
+    for code, (g, adv) in sorted(latin_glyphs.items()):
         name = f"u{code:04X}"
-        g, adv = draw_ascii(ch)
         glyph_order.append(name)
         glyf_map[name] = g
         metrics[name] = (adv, 0)
@@ -803,7 +962,6 @@ def build_font(ttf_path: str, woff2_path: str):
     fb.setupCharacterMap(cmap)
     fb.setupGlyf(glyf_map)
 
-    # CoreText / MS Word 호환: 모든 글리프의 xMin을 계산해 hmtx LSB와 정확히 일치시킨다
     glyf_table = fb.font["glyf"]
     for name in glyph_order:
         g = glyf_table[name]
@@ -817,36 +975,43 @@ def build_font(ttf_path: str, woff2_path: str):
     fb.setupNameTable({
         "familyName": "Orot Direct",
         "styleName": "Regular",
-        "uniqueFontIdentifier": "OrotDirect-Regular-0.2",
+        "uniqueFontIdentifier": "OrotDirect-Regular-1.008",
         "fullName": "Orot Direct Regular",
-        "version": "Version 0.2",
+        "version": "Version 1.008",
         "psName": "OrotDirect-Regular",
-        "copyright": "Copyright 2026 Orot Project. Licensed under SIL Open Font License 1.1.",
+        "copyright": f"Copyright 2026 Orot Project (Latin based on {latin_family}). Licensed under SIL Open Font License 1.1.",
         "licenseDescription": "SIL Open Font License 1.1",
     })
-    fb.font["head"].fontRevision = 0.2
+    fb.font["head"].fontRevision = 1.008
     fb.setupOS2(
+        version=4,
         sTypoAscender=ASCENT,
         sTypoDescender=DESCENT,
+        sTypoLineGap=0,
         usWinAscent=ASCENT,
         usWinDescent=abs(DESCENT),
-        sxHeight=460,
-        sCapHeight=720,
+        usWeightClass=400,
+        usWidthClass=5,
+        fsType=0,           # 0 = Installable Embedding (required for Font Book!)
+        fsSelection=0x0040, # REGULAR bit (required for Font Book!)
+        sxHeight=472,
+        sCapHeight=625,
         achVendID="OROT",
-        ulUnicodeRange1=(1 << 0) | (1 << 28),          # Basic Latin + Hangul Jamo
-        ulUnicodeRange2=(1 << (52 - 32)) | (1 << (56 - 32)),  # Hangul Compat Jamo + Hangul Syllables
-        ulCodePageRange1=(1 << 0) | (1 << 19),         # Latin 1 + Korean Wansung (for MS Word!)
+        ulUnicodeRange1=(1 << 0) | (1 << 28),
+        ulUnicodeRange2=(1 << (52 - 32)) | (1 << (56 - 32)),
+        ulCodePageRange1=(1 << 0) | (1 << 19),
     )
-    fb.setupPost(isFixedPitch=0)
+    fb.setupPost(isFixedPitch=0, underlinePosition=-100, underlineThickness=50)
     fb.setupMaxp()
 
-    os.makedirs(os.path.dirname(ttf_path), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(ttf_path)), exist_ok=True)
     fb.save(ttf_path)
 
-    os.makedirs(os.path.dirname(woff2_path), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(woff2_path)), exist_ok=True)
     fb.font.flavor = "woff2"
     fb.save(woff2_path)
 
+    print(f"Latin base:  {latin_family} ({chosen_latin})")
     print(f"Built TTF:   {ttf_path} ({os.path.getsize(ttf_path) / 1024:.1f} KB)")
     print(f"Built WOFF2: {woff2_path} ({os.path.getsize(woff2_path) / 1024:.1f} KB)")
 
@@ -854,33 +1019,48 @@ def build_font(ttf_path: str, woff2_path: str):
 def render_preview(ttf_path: str, png_path: str):
     from PIL import Image, ImageDraw, ImageFont
 
-    img = Image.new("RGB", (1100, 440), (244, 244, 241))
+    img = Image.new("RGB", (1600, 1280), (244, 244, 241))
     draw = ImageDraw.Draw(img)
 
-    f_lg = ImageFont.truetype(ttf_path, 56)
-    f_md = ImageFont.truetype(ttf_path, 36)
-    f_sm = ImageFont.truetype(ttf_path, 24)
+    ink = (20, 20, 20)
+    red = (214, 64, 38)
+    muted = (90, 90, 86)
 
-    draw.text((48, 36), "오롯 (Orot) — 직결식 타자기체", fill=(20, 20, 20), font=f_lg)
-    draw.text((48, 128), "치던 흐름 그대로, 한/영도 오타도 알아서.", fill=(20, 20, 20), font=f_md)
-    draw.text((48, 196), "shift가 · n-gram · 했다 · 값이 · ㅇㅇ", fill=(214, 64, 38), font=f_md)
-    draw.text((48, 268), "가나다라마바사 아자차카타파하 0123456789", fill=(20, 20, 20), font=f_sm)
-    draw.text((48, 320), "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz", fill=(85, 85, 82), font=f_sm)
-    draw.text((48, 372), "한  A   디스코드에서 엔터를 눌러도 멀쩡하게 전송됩니다.", fill=(20, 20, 20), font=f_sm)
+    f_xl = ImageFont.truetype(ttf_path, 185)
+    f_hero = ImageFont.truetype(ttf_path, 96)
+    f_lg = ImageFont.truetype(ttf_path, 52)
+    f_md = ImageFont.truetype(ttf_path, 38)
+    f_sm = ImageFont.truetype(ttf_path, 22)
 
-    os.makedirs(os.path.dirname(png_path), exist_ok=True)
+    draw.text((48, 12), "오롯 한 ㅊㅂㄹ", fill=ink, font=f_xl)
+    draw.text((48, 225), "오롯이 글씨 값이 Orot", fill=ink, font=f_hero)
+    draw.text((48, 355), "동해물과 백두산이 마르고 닳도록", fill=ink, font=f_lg)
+    draw.text((48, 440), "오롯이 우리 글씨로 shift가 값이 했다 ㅇㅇ", fill=red, font=f_md)
+    draw.text((48, 510), "남산 위에 저 소나무 철갑을 두른 듯 · 삶은 달걀", fill=ink, font=f_md)
+    draw.text((48, 575), "무궁화 삼천리 화려 강산 대한 사람 대한으로", fill=ink, font=f_md)
+
+    draw.text((48, 665), "가나다라마바사아자차카타파하  까따빠싸짜", fill=ink, font=f_md)
+    draw.text((48, 735), "고노도로모보소오조초코토포호  구누두루무부수우", fill=ink, font=f_md)
+    draw.text((48, 805), "과궈왜웨외위늬  각난달람밥삿앙  닭삶값넓없했", fill=ink, font=f_md)
+
+    draw.text((48, 900), "ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789", fill=muted, font=f_md)
+    draw.text((48, 965), "abcdefghijklmnopqrstuvwxyz .,!?-_'\"():/→", fill=muted, font=f_md)
+    draw.text((48, 1060), "22pt: 오롯이 우리 글씨로 shift가 값이 했다 — Orot Direct v0.6", fill=ink, font=f_sm)
+
+    os.makedirs(os.path.dirname(os.path.abspath(png_path)), exist_ok=True)
     img.save(png_path)
     print(f"Rendered preview: {png_path}")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ttf", default="macos/OrotIM/Resources/OrotDirect.ttf")
-    parser.add_argument("--woff2", default="site/assets/OrotDirect.woff2")
+    parser.add_argument("--ttf", default="OrotDirect.ttf")
+    parser.add_argument("--woff2", default="OrotDirect.woff2")
+    parser.add_argument("--latin-font", default=None)
     parser.add_argument("--preview", default=None)
     args = parser.parse_args()
 
-    build_font(args.ttf, args.woff2)
+    build_font(args.ttf, args.woff2, args.latin_font)
     if args.preview:
         render_preview(args.ttf, args.preview)
 

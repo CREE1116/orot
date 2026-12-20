@@ -199,3 +199,112 @@ pub fn choseong_to_keys(s: &str) -> String {
         .map(|c| jamo_to_key(c).unwrap_or(c).to_ascii_lowercase())
         .collect()
 }
+
+fn split_jong(j: char) -> Option<(char, char)> {
+    Some(match j {
+        'ㄳ' => ('ㄱ', 'ㅅ'),
+        'ㄵ' => ('ㄴ', 'ㅈ'),
+        'ㄶ' => ('ㄴ', 'ㅎ'),
+        'ㄺ' => ('ㄹ', 'ㄱ'),
+        'ㄻ' => ('ㄹ', 'ㅁ'),
+        'ㄼ' => ('ㄹ', 'ㅂ'),
+        'ㄽ' => ('ㄹ', 'ㅅ'),
+        'ㄾ' => ('ㄹ', 'ㅌ'),
+        'ㄿ' => ('ㄹ', 'ㅍ'),
+        'ㅀ' => ('ㄹ', 'ㅎ'),
+        'ㅄ' => ('ㅂ', 'ㅅ'),
+        _ => return None,
+    })
+}
+
+fn make_syll(cho: char, jung: char, jong: char) -> Option<char> {
+    let ci = cho_idx(cho)?;
+    let ji = jung_idx(jung)?;
+    let jgi = if jong == '\0' { 0 } else { jong_idx(jong)? };
+    char::from_u32((0xAC00 + (ci * 21 + ji) * 28 + jgi) as u32)
+}
+
+/// 빔 격자 가설이 직접 들고 다니는 증분 두벌식 조합 상태.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct HangulStage {
+    pub stage: u8, // 0=EMPTY, 1=CHO, 2=JUNG, 3=JONG
+    pub cho: char,
+    pub jung: char,
+    pub jong: char,
+    pub broken: u8,
+}
+
+/// 키 1개를 증분 투입 -> (다음 상태, 방금 닫힌 완성 음절).
+pub fn step_hangul_stage(st: HangulStage, key_ch: u8) -> (HangulStage, Option<char>) {
+    let Some(jamo) = key_to_jamo(key_ch as char) else {
+        return (
+            HangulStage { stage: 0, cho: '\0', jung: '\0', jong: '\0', broken: st.broken.saturating_add(1) },
+            None,
+        );
+    };
+
+    match st.stage {
+        0 => {
+            if cho_idx(jamo).is_some() {
+                (HangulStage { stage: 1, cho: jamo, jung: '\0', jong: '\0', broken: st.broken }, None)
+            } else {
+                (HangulStage { stage: 0, cho: '\0', jung: '\0', jong: '\0', broken: st.broken.saturating_add(1) }, None)
+            }
+        }
+        1 => {
+            if jung_idx(jamo).is_some() {
+                (HangulStage { stage: 2, cho: st.cho, jung: jamo, jong: '\0', broken: st.broken }, None)
+            } else if cho_idx(jamo).is_some() {
+                (HangulStage { stage: 1, cho: jamo, jung: '\0', jong: '\0', broken: st.broken.saturating_add(1) }, None)
+            } else {
+                (HangulStage { stage: 0, cho: '\0', jung: '\0', jong: '\0', broken: st.broken.saturating_add(2) }, None)
+            }
+        }
+        2 => {
+            if let Some(mj) = merge_jung(st.jung, jamo) {
+                return (HangulStage { stage: 2, cho: st.cho, jung: mj, jong: '\0', broken: st.broken }, None);
+            }
+            if jong_idx(jamo).is_some() {
+                return (HangulStage { stage: 3, cho: st.cho, jung: st.jung, jong: jamo, broken: st.broken }, None);
+            }
+            let closed = make_syll(st.cho, st.jung, '\0');
+            if cho_idx(jamo).is_some() {
+                (HangulStage { stage: 1, cho: jamo, jung: '\0', jong: '\0', broken: st.broken }, closed)
+            } else {
+                (HangulStage { stage: 0, cho: '\0', jung: '\0', jong: '\0', broken: st.broken.saturating_add(1) }, closed)
+            }
+        }
+        _ => {
+            if jung_idx(jamo).is_some() {
+                if let Some((j1, j2)) = split_jong(st.jong) {
+                    if cho_idx(j2).is_some() {
+                        let closed = make_syll(st.cho, st.jung, j1);
+                        return (HangulStage { stage: 2, cho: j2, jung: jamo, jong: '\0', broken: st.broken }, closed);
+                    }
+                } else if cho_idx(st.jong).is_some() {
+                    let closed = make_syll(st.cho, st.jung, '\0');
+                    return (HangulStage { stage: 2, cho: st.jong, jung: jamo, jong: '\0', broken: st.broken }, closed);
+                }
+            }
+            if let Some(mjg) = merge_jong(st.jong, jamo) {
+                return (HangulStage { stage: 3, cho: st.cho, jung: st.jung, jong: mjg, broken: st.broken }, None);
+            }
+            let closed = make_syll(st.cho, st.jung, st.jong);
+            if cho_idx(jamo).is_some() {
+                (HangulStage { stage: 1, cho: jamo, jung: '\0', jong: '\0', broken: st.broken }, closed)
+            } else {
+                (HangulStage { stage: 0, cho: '\0', jung: '\0', jong: '\0', broken: st.broken.saturating_add(1) }, closed)
+            }
+        }
+    }
+}
+
+/// 분절 종료 시 남은 한글 상태 플러시 -> (마지막 완성 음절, 추가 깨짐 수).
+pub fn flush_hangul_stage(st: HangulStage) -> (Option<char>, u8) {
+    match st.stage {
+        0 => (None, 0),
+        1 => (None, 1),
+        2 => (make_syll(st.cho, st.jung, '\0'), 0),
+        _ => (make_syll(st.cho, st.jung, st.jong), 0),
+    }
+}

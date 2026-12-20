@@ -1,12 +1,19 @@
 .DS_Store
+.env
+__pycache__/
+*.pyc
 target/
 /build
 *.a
 *.o
 
-# Secrets & ML local data
-.env
+# 대용량 학습 원본 데이터 및 중간 산출물
 ml/data/
-ml/.venv/
-__pycache__/
-*.pyc
+ml/models/
+ml/orot_ml/
+models/orot_v1.dat
+
+# 제3자 저작권 참고 파일 및 중복 폰트 산출물
+tools/font/direct.ttf
+tools/font/OrotDirect.ttf
+tools/font/OrotDirect.woff2

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="chassis" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#20201E"/>
+      <stop offset="100%" stop-color="#0E0E0D"/>
+    </linearGradient>
+    <linearGradient id="capTop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#272725"/>
+      <stop offset="100%" stop-color="#141413"/>
+    </linearGradient>
+    <linearGradient id="redRibbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E24D33"/>
+      <stop offset="100%" stop-color="#CC3920"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Carbon typewriter keycap base -->
+  <rect width="1024" height="1024" rx="224" fill="url(#chassis)"/>
+  <rect x="14" y="14" width="996" height="996" rx="212" fill="none" stroke="#F4F4F1" stroke-opacity="0.09" stroke-width="8"/>
+  <rect x="64" y="56" width="896" height="868" rx="176" fill="url(#capTop)" stroke="#F4F4F1" stroke-opacity="0.11" stroke-width="6"/>
+
+  <!-- Orot Symbol (Final 1: Short Cutout Typebar Lever + Two-Tone Ribbon) -->
+  <path d="M568 548 A168 168 0 1 1 656 444" fill="none" stroke="#F4F4F1" stroke-width="80" stroke-linecap="round"/>
+  <rect x="224" y="676" width="368" height="80" rx="26" fill="#F4F4F1"/>
+  <rect x="640" y="676" width="160" height="80" rx="26" fill="url(#redRibbon)"/>
+  <path d="M704 676 V572 L552 436" fill="none" stroke="#D64026" stroke-width="50" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

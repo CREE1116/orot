@@ -14,7 +14,7 @@ fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..");
-    let model_path = root.join("models").join("orot_v1.dat");
+    let model_path = root.join("models").join("orot_v2.dat");
 
     let t_load = Instant::now();
     let mut advisor = OrotAdvisor::load_from_path(&model_path).expect("load model");
@@ -85,30 +85,35 @@ fn main() {
         pass_en as f64 / cases.len() as f64 * 100.0
     );
 
-    // 2. 속도 벤치마크 (10,000 word_end + 매 키 on_key 호출)
-    let sample_words = [
-        "dkssudgktpdy",
-        "shiftrk",
-        "github",
-        "commitgoTek",
-        "tkfkaefm",
-        "rpthr",
-        "hello",
-        "gksrmf",
-        "APIfmf",
-        "dlrjgit",
+    // 2. 속도 벤치마크: 정상 입력(일상 90%+) vs 오타/혼합어(풀 빔) 분리 측정
+    let normal_words = [
+        ("dkssudgktpdy", Mode::Korean),
+        ("gksrmf", Mode::Korean),
+        ("tkfkd", Mode::Korean),
+        ("github", Mode::English),
+        ("hello", Mode::English),
     ];
-    let ks_list: Vec<Vec<KeyStroke>> = sample_words.iter().map(|s| to_ks(s)).collect();
+    let hard_words = [
+        ("shiftrk", Mode::Korean),
+        ("commitgoTek", Mode::English),
+        ("commitgotek", Mode::English),
+        ("tkfkaefm", Mode::Korean),
+        ("rpthr", Mode::Korean),
+        ("APIfmf", Mode::English),
+        ("dlrjgit", Mode::Korean),
+    ];
+    let norm_ks: Vec<(Vec<KeyStroke>, Mode)> = normal_words.iter().map(|&(s, m)| (to_ks(s), m)).collect();
+    let hard_ks: Vec<(Vec<KeyStroke>, Mode)> = hard_words.iter().map(|&(s, m)| (to_ks(s), m)).collect();
     let iters = 1_000;
 
     let t_key = Instant::now();
     let mut key_calls = 0usize;
     for _ in 0..iters {
-        for ks in &ks_list {
+        for (ks, m) in &norm_ks {
             for len in 1..=ks.len() {
                 let ctx = AdvisorContext {
                     keys: &ks[..len],
-                    mode: Mode::Korean,
+                    mode: *m,
                     manual_switch: false,
                     prev_words: &[],
                     app_profile: AppProfile::Normal,
@@ -120,24 +125,38 @@ fn main() {
     }
     let key_us = t_key.elapsed().as_secs_f64() * 1e6 / key_calls as f64;
 
-    let t_word = Instant::now();
-    let mut word_calls = 0usize;
+    let t_norm = Instant::now();
     for _ in 0..iters {
-        for ks in &ks_list {
+        for (ks, m) in &norm_ks {
             let ctx = AdvisorContext {
                 keys: ks,
-                mode: Mode::Korean,
+                mode: *m,
                 manual_switch: false,
                 prev_words: &[],
                 app_profile: AppProfile::Normal,
             };
             let _ = advisor.on_word_end(&ctx);
-            word_calls += 1;
         }
     }
-    let word_us = t_word.elapsed().as_secs_f64() * 1e6 / word_calls as f64;
+    let norm_us = t_norm.elapsed().as_secs_f64() * 1e6 / (iters * norm_ks.len()) as f64;
+
+    let t_hard = Instant::now();
+    for _ in 0..iters {
+        for (ks, m) in &hard_ks {
+            let ctx = AdvisorContext {
+                keys: ks,
+                mode: *m,
+                manual_switch: false,
+                prev_words: &[],
+                app_profile: AppProfile::Normal,
+            };
+            let _ = advisor.on_word_end(&ctx);
+        }
+    }
+    let hard_us = t_hard.elapsed().as_secs_f64() * 1e6 / (iters * hard_ks.len()) as f64;
 
     println!("Latency (release):");
-    println!("  on_key      : {:.2} µs / key   (budget: < 1000 µs)", key_us);
-    println!("  on_word_end : {:.2} µs / word  (budget: < 1000 µs)", word_us);
+    println!("  on_key                  : {:.2} µs / key   (budget: < 1000 µs)", key_us);
+    println!("  on_word_end (정상 단어)  : {:.2} µs / word  (budget: < 1000 µs)", norm_us);
+    println!("  on_word_end (오타/혼합)  : {:.2} µs / word  (budget: < 1000 µs)", hard_us);
 }
