@@ -1,0 +1,43 @@
+# 키(실제로 누른 영문 자판 글자, 스페이스 포함)	기대 결과	종류	메모
+# 출처: 대화 중 실사용 사례와 사용자가 준 분절 시제품(2026-12-21)의 예시
+gitdpekrk	git에다가	섞임	영어+조사
+commitgkrh	commit하고	섞임
+APIfmf	API를	섞임	대문자 약어
+githubdp	github에	섞임
+mergedptj	merge에서	섞임
+pushgo	push해	섞임
+modeldmf	model을	섞임
+serverdptj	server에서	섞임
+gitdmfh	git으로	섞임
+commitgoTek	commit했다	섞임
+datafmf	data를	섞임
+apifmf	api를	섞임	한글 모드로 친 메ㅑ를 (대소문자는 사라짐)
+shiftrk	shift가	섞임	사용자가 처음 짚은 사례
+dlrjgit	이거git	섞임	한글+영어
+github	github	가드	git+hub로 자르면 안 됨
+commit	commit	가드
+modeling	modeling	가드	model+ing
+serverless	serverless	가드
+gitignore	gitignore	가드
+hello	hello	가드	한글 모드에서 쳐도 hello
+sms	sms	가드	단독이면 약어 (는 아님)
+dkssud	안녕	한글
+gksrmf	한글	한글
+dkssudgktpdy	안녕하세요	한글
+dh	오	짧은말	배운 말 하나가 판단을 뒤집어 계속 영어로 바뀌던 사례
+dk	아	짧은말	한 글자 한글이 안 바뀌던 사례
+dd	ㅇㅇ	초성
+rr	ㄱㄱ	초성
+zz	ㅋㅋ	초성	안 넣으면 영어 zz
+fd	ㄹㅇ	초성
+wt	ㅈㅅ	초성
+to	to	애매	짧은 영어, 바꾸면 안 됨
+do	do	애매
+go	go	애매
+an	an	애매
+o	o	애매	ㅐ로 잘못 배웠던 사례
+so help me	so help me	문맥	뒷말을 봐야 so가 영어 (내 아님)
+help me aodlf dntrhtlvdj	help me 매일 웃고싶어	문장
+hello nice to meet you whgdms gkfndpdy	hello nice to meet you 좋은 하루에요	문장
+whgdms day dpdy	좋은 day 에요	문장
+english	english	문장	한글 모드로 친 두히 → english (첫 키 몇 개가 남던 사례)
