@@ -133,7 +133,7 @@ final class Engine {
         return false
     }
 
-    /// 누르면 바로 한/영. 단어를 치는 중이면 그 단어도 바꿔 그림(그리고 그렇게 배움). 0.5초 넘게 누르면 되돌리고 Caps Lock만
+    /// 누르면 바로 한/영. 단어를 치는 중이면 그 단어도 바꿔 그림(그리고 그렇게 배움). 0.5초 넘게 누르고 있으면 되돌리고 Caps Lock만
     func switchKey(_ e: NSEvent, _ client: IMKTextInput) -> Bool {
         if e.type == .keyUp { longPress?.cancel(); switchDown = nil; return true }
         guard e.type == .keyDown, !e.isARepeat else { return true }
@@ -141,7 +141,8 @@ final class Engine {
         let capsWas = capsLock()
         flip(client)
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+            // 입력기엔 키를 뗀 이벤트가 안 와서, 0.5초 뒤 지금 실제로 눌려 있는지 직접 봄
+            guard let self, CGEventSource.keyState(.hidSystemState, key: CGKeyCode(f19)) else { return }
             (self.korean, self.showKorean, self.forced, self.manual) = before
             self.syncMode(client)
             if !self.keys.isEmpty { self.show(client) }
