@@ -56,6 +56,36 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    var autoLangSwitch: Bool {
+        didSet {
+            defaults.set(autoLangSwitch, forKey: "opt.autoLangSwitch")
+            onMlOptionsChanged?()
+            objectWillChange.send()
+        }
+    }
+
+    var typoCorrection: Bool {
+        didSet {
+            defaults.set(typoCorrection, forKey: "opt.typoCorrection")
+            onMlOptionsChanged?()
+            objectWillChange.send()
+        }
+    }
+
+    var electronOneSyllableSafe: Bool {
+        didSet {
+            defaults.set(electronOneSyllableSafe, forKey: "opt.electronOneSyllableSafe")
+            onMlOptionsChanged?()
+            objectWillChange.send()
+        }
+    }
+
+    var modelLoaded: Bool = false {
+        didSet {
+            if oldValue != modelLoaded { objectWillChange.send() }
+        }
+    }
+
     /// 메뉴바 아이콘 스타일: "plain" (글자만), "outline" (얇은 테두리), "badge" (작은 배지)
     var menuBarStyle: String {
         didSet {
@@ -80,6 +110,7 @@ final class SettingsStore: ObservableObject {
     }
 
     var onEscToEnglishChanged: ((Bool) -> Void)?
+    var onMlOptionsChanged: (() -> Void)?
 
     private init() {
         self.isKorean = defaults.object(forKey: "imeKorean") as? Bool ?? true
@@ -87,6 +118,9 @@ final class SettingsStore: ObservableObject {
         self.capsLockDoubleJamo = defaults.object(forKey: "opt.capsLockDoubleJamo") as? Bool ?? true
         self.escToEnglish = defaults.object(forKey: "opt.escToEnglish") as? Bool ?? true
         self.capsLockLongPress = defaults.object(forKey: "opt.capsLockLongPress") as? Bool ?? true
+        self.autoLangSwitch = defaults.object(forKey: "opt.autoLangSwitch") as? Bool ?? true
+        self.typoCorrection = defaults.object(forKey: "opt.typoCorrection") as? Bool ?? true
+        self.electronOneSyllableSafe = defaults.object(forKey: "opt.electronOneSyllableSafe") as? Bool ?? true
         self.menuBarStyle = defaults.string(forKey: "opt.menuBarStyle") ?? "plain"
         if self.menuBarStyle == "jikgyeol" {
             self.menuBarStyle = "plain"

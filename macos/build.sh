@@ -14,6 +14,9 @@ cp "$ROOT/macos/OrotIM/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/macos/OrotIM/Resources/badge_hangul.tiff" "$APP/Contents/Resources/"
 cp "$ROOT/macos/OrotIM/Resources/badge_roman.tiff" "$APP/Contents/Resources/"
 cp "$ROOT/macos/OrotIM/Resources/OrotDirect.ttf" "$APP/Contents/Resources/"
+if [ -f "$ROOT/models/orot_v2.dat" ]; then
+    cp "$ROOT/models/orot_v2.dat" "$APP/Contents/Resources/orot_v2.dat"
+fi
 cp -R "$ROOT/macos/OrotIM/Resources/en.lproj" "$APP/Contents/Resources/"
 cp -R "$ROOT/macos/OrotIM/Resources/ko.lproj" "$APP/Contents/Resources/"
 

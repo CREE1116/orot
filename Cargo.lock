@@ -11,4 +11,9 @@ name = "orot-ffi"
 version = "0.1.0"
 dependencies = [
  "orot-core",
+ "orot-ml",
 ]
+
+[[package]]
+name = "orot-ml"
+version = "0.1.0"

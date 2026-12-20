@@ -18,18 +18,41 @@ final class EngineBridge {
     private var capsHoldWork: DispatchWorkItem?
 
     private init() {
-        guard let h = orot_engine_new() else {
+        let modelPath = Bundle.main.url(forResource: "orot_v2", withExtension: "dat")?.path
+        let created: OpaquePointer?
+        if let modelPath {
+            created = modelPath.withCString { orot_engine_new_with_model($0) }
+        } else {
+            created = orot_engine_new()
+        }
+        guard let h = created else {
             fatalError("Failed to initialize Rust OrotEngine")
         }
         self.handle = h
+        settings.modelLoaded = orot_engine_has_model(h)
         if !settings.isKorean {
             let res = orot_engine_set_mode(h, UInt8(OROT_MODE_ENGLISH))
             orot_result_free(res)
         }
         orot_engine_set_esc_to_english(h, settings.escToEnglish)
+        orot_engine_set_ml_options(
+            h,
+            settings.autoLangSwitch,
+            settings.typoCorrection,
+            settings.electronOneSyllableSafe
+        )
         settings.onEscToEnglishChanged = { [weak self] enabled in
             guard let self else { return }
             orot_engine_set_esc_to_english(self.handle, enabled)
+        }
+        settings.onMlOptionsChanged = { [weak self] in
+            guard let self else { return }
+            orot_engine_set_ml_options(
+                self.handle,
+                self.settings.autoLangSwitch,
+                self.settings.typoCorrection,
+                self.settings.electronOneSyllableSafe
+            )
         }
     }
 
@@ -38,7 +61,7 @@ final class EngineBridge {
     }
 
     func activate(client: IMKTextInput?) {
-        if let c = client as? (AnyObject & IMKTextInput) {
+        if let c = client {
             lastClient = c
         }
         updateActiveApp(for: client)
@@ -69,9 +92,7 @@ final class EngineBridge {
     }
 
     func handle(_ event: NSEvent, client: IMKTextInput) -> Bool {
-        if let c = client as? (AnyObject & IMKTextInput) {
-            lastClient = c
-        }
+        lastClient = client
         // keyUp은 절대 삼키지 않는다 (메모 악센트 창·앱 단축키 꼬임 방지)
         // 단, F19(Caps Lock 매핑) keyUp이 오면 길게 누르기 타이머만 취소
         if event.type == .keyUp {

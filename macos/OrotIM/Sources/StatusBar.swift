@@ -144,6 +144,12 @@ final class StatusBarController: NSObject {
 
         menu.addItem(.separator())
 
+        menu.addItem(makeToggle("자동 한/영 전환 (shift가 · ㅇㅇ)", on: store.autoLangSwitch, action: #selector(toggleAutoSwitch)))
+        menu.addItem(makeToggle("두벌식 오타 교정 (햇다 → 했다)", on: store.typoCorrection, action: #selector(toggleTypo)))
+        menu.addItem(makeToggle("일렉트론 1글자 안전 모드", on: store.electronOneSyllableSafe, action: #selector(toggleElectronSafe)))
+
+        menu.addItem(.separator())
+
         menu.addItem(makeToggle("한글에서 ₩ 대신 ` 입력", on: store.backtickInKorean, action: #selector(toggleBacktick)))
         menu.addItem(makeToggle("Caps Lock으로 쌍자음·쌍모음", on: store.capsLockDoubleJamo, action: #selector(toggleCapsDouble)))
         menu.addItem(makeToggle("ESC 누르면 영문 전환", on: store.escToEnglish, action: #selector(toggleEsc)))
@@ -175,6 +181,21 @@ final class StatusBarController: NSObject {
 
     @objc private func toggleModeAction() {
         EngineBridge.shared.toggleModeFromMenu()
+    }
+
+    @objc private func toggleAutoSwitch() {
+        store.autoLangSwitch.toggle()
+        rebuildMenu()
+    }
+
+    @objc private func toggleTypo() {
+        store.typoCorrection.toggle()
+        rebuildMenu()
+    }
+
+    @objc private func toggleElectronSafe() {
+        store.electronOneSyllableSafe.toggle()
+        rebuildMenu()
     }
 
     @objc private func toggleBacktick() {
@@ -272,6 +293,12 @@ struct OrotSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 HStack {
+                    Text("자동 전환 · 오타 모델")
+                    Spacer()
+                    Text(store.modelLoaded ? "활성 (orot_v2)" : "미로드")
+                        .foregroundStyle(store.modelLoaded ? .green : .secondary)
+                }
+                HStack {
                     Text("활성 앱 프로파일")
                     Spacer()
                     Text(store.activeAppName.isEmpty ? store.profileLabel : "\(store.activeAppName) · \(store.profileLabel)")
@@ -304,6 +331,14 @@ struct OrotSettingsView: View {
                 }
             } header: {
                 Text("상태")
+            }
+
+            Section {
+                Toggle("자동 한/영 전환 (shift가 · ㅇㅇ)", isOn: binding({ store.autoLangSwitch }, { store.autoLangSwitch = $0 }))
+                Toggle("두벌식 오타 교정 (햇다 → 했다)", isOn: binding({ store.typoCorrection }, { store.typoCorrection = $0 }))
+                Toggle("일렉트론 1글자 안전 모드 (디스코드 증발 방지)", isOn: binding({ store.electronOneSyllableSafe }, { store.electronOneSyllableSafe = $0 }))
+            } header: {
+                Text("지능형 입력")
             }
 
             Section {

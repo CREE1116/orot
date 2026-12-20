@@ -8,3 +8,4 @@ crate-type = ["staticlib"]
 
 [dependencies]
 orot-core = { path = "../orot-core" }
+orot-ml = { path = "../orot-ml" }

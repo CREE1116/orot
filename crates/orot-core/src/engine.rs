@@ -92,6 +92,14 @@ impl<A: Advisor> OrotEngine<A> {
         self.esc_to_english = enabled;
     }
 
+    pub fn advisor(&self) -> &A {
+        &self.advisor
+    }
+
+    pub fn advisor_mut(&mut self) -> &mut A {
+        &mut self.advisor
+    }
+
     pub fn is_composing(&self) -> bool {
         !self.raw_keys.is_empty() || !self.composer.is_empty() || self.override_preedit.is_some()
     }

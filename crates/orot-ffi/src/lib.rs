@@ -1,9 +1,192 @@
-use orot_core::{AppProfile, EngineOutput, KeyEvent, KeyStroke, Mode, NoopAdvisor, OrotEngine};
-use std::ffi::{c_char, CString};
+use orot_core::{
+    Advisor as CoreAdvisor, AdvisorContext as CoreAdvisorContext, AppProfile, EngineOutput,
+    Feedback as CoreFeedback, KeyEvent, KeyStroke, Mode, OrotEngine, Suggestion as CoreSuggestion,
+    SuggestionReason as CoreReason,
+};
+use orot_ml::{
+    Advisor as MlAdvisorTrait, AdvisorContext as MlContext, AppProfile as MlAppProfile,
+    Feedback as MlFeedback, KeyStroke as MlKeyStroke, Mode as MlMode, OrotAdvisor,
+    PrevWord as MlPrevWord, Suggestion as MlSuggestion, SuggestionReason as MlReason,
+};
+use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 
+/// `orot-core::Advisor`와 `orot-ml::OrotAdvisor`를 연결하는 어댑터.
+pub struct MlAdvisorBridge {
+    inner: Option<OrotAdvisor>,
+    pub auto_switch: bool,
+    pub typo_fix: bool,
+    pub electron_one_syllable_safe: bool,
+}
+
+impl MlAdvisorBridge {
+    fn new(inner: Option<OrotAdvisor>) -> Self {
+        Self {
+            inner,
+            auto_switch: true,
+            typo_fix: true,
+            electron_one_syllable_safe: true,
+        }
+    }
+
+    fn has_model(&self) -> bool {
+        self.inner.is_some()
+    }
+
+    fn convert_mode(m: Mode) -> MlMode {
+        match m {
+            Mode::Korean => MlMode::Korean,
+            Mode::English => MlMode::English,
+        }
+    }
+
+    fn convert_mode_back(m: MlMode) -> Mode {
+        match m {
+            MlMode::Korean => Mode::Korean,
+            MlMode::English => Mode::English,
+        }
+    }
+
+    fn convert_app(a: AppProfile) -> MlAppProfile {
+        match a {
+            AppProfile::Normal => MlAppProfile::Normal,
+            AppProfile::Electron => MlAppProfile::Electron,
+            AppProfile::Terminal => MlAppProfile::Terminal,
+        }
+    }
+
+    fn convert_reason(r: MlReason) -> CoreReason {
+        match r {
+            MlReason::AutoLangSwitch => CoreReason::AutoLangSwitch,
+            MlReason::MixedLang => CoreReason::MixedLang,
+            MlReason::Choseong => CoreReason::Choseong,
+            MlReason::TypoCorrection => CoreReason::TypoCorrection,
+        }
+    }
+
+    fn filter_and_convert(&self, sug: MlSuggestion) -> Option<CoreSuggestion> {
+        let reason = Self::convert_reason(sug.reason);
+        match reason {
+            CoreReason::TypoCorrection if !self.typo_fix => return None,
+            CoreReason::AutoLangSwitch | CoreReason::MixedLang | CoreReason::Choseong
+                if !self.auto_switch =>
+            {
+                return None
+            }
+            _ => {}
+        }
+        Some(CoreSuggestion {
+            text: sug.text,
+            mode: Self::convert_mode_back(sug.mode),
+            reason,
+            score: sug.score,
+        })
+    }
+
+    fn keys_to_string(keys: &[KeyStroke]) -> String {
+        keys.iter().map(|k| k.as_english_char()).collect()
+    }
+}
+
+impl CoreAdvisor for MlAdvisorBridge {
+    fn wants_english_preedit(&self) -> bool {
+        self.has_model() && (self.auto_switch || self.typo_fix)
+    }
+
+    fn needs_word_preedit(&self) -> bool {
+        self.has_model() && (self.auto_switch || self.typo_fix) && !self.electron_one_syllable_safe
+    }
+
+    fn on_key(&mut self, ctx: &CoreAdvisorContext) -> Option<CoreSuggestion> {
+        if !self.auto_switch && !self.typo_fix {
+            return None;
+        }
+        let ml = self.inner.as_mut()?;
+        let ml_keys: Vec<MlKeyStroke> = ctx
+            .keys
+            .iter()
+            .map(|k| MlKeyStroke::new(k.key, k.shift))
+            .collect();
+        let ml_prev: Vec<MlPrevWord> = ctx
+            .prev_words
+            .iter()
+            .map(|p| MlPrevWord {
+                text: p.text.clone(),
+                mode: Self::convert_mode(p.mode),
+            })
+            .collect();
+        let ml_ctx = MlContext {
+            keys: &ml_keys,
+            mode: Self::convert_mode(ctx.mode),
+            manual_switch: ctx.manual_switch,
+            prev_words: &ml_prev,
+            app_profile: Self::convert_app(ctx.app_profile),
+        };
+        let sug = ml.on_key(&ml_ctx)?;
+        self.filter_and_convert(sug)
+    }
+
+    fn on_word_end(&mut self, ctx: &CoreAdvisorContext) -> Option<CoreSuggestion> {
+        if !self.auto_switch && !self.typo_fix {
+            return None;
+        }
+        let ml = self.inner.as_mut()?;
+        let ml_keys: Vec<MlKeyStroke> = ctx
+            .keys
+            .iter()
+            .map(|k| MlKeyStroke::new(k.key, k.shift))
+            .collect();
+        let ml_prev: Vec<MlPrevWord> = ctx
+            .prev_words
+            .iter()
+            .map(|p| MlPrevWord {
+                text: p.text.clone(),
+                mode: Self::convert_mode(p.mode),
+            })
+            .collect();
+        let ml_ctx = MlContext {
+            keys: &ml_keys,
+            mode: Self::convert_mode(ctx.mode),
+            manual_switch: ctx.manual_switch,
+            prev_words: &ml_prev,
+            app_profile: Self::convert_app(ctx.app_profile),
+        };
+        let sug = ml.on_word_end(&ml_ctx)?;
+        self.filter_and_convert(sug)
+    }
+
+    fn feedback(&mut self, signal: CoreFeedback) {
+        let Some(ml) = self.inner.as_mut() else {
+            return;
+        };
+        let ml_sig = match signal {
+            CoreFeedback::Accepted { keys, mode, .. } => MlFeedback::Accepted {
+                keys: Self::keys_to_string(&keys),
+                mode: Self::convert_mode(mode),
+            },
+            CoreFeedback::RevertedByLangKey {
+                keys,
+                expected_mode,
+                ..
+            } => MlFeedback::ManualSwitch {
+                keys: Self::keys_to_string(&keys),
+                target_mode: Self::convert_mode(expected_mode),
+            },
+            CoreFeedback::DeletedAfterAutoChange {
+                keys,
+                original_mode,
+                ..
+            } => MlFeedback::Reverted {
+                keys: Self::keys_to_string(&keys),
+                intended_mode: Self::convert_mode(original_mode),
+            },
+        };
+        ml.feedback(ml_sig);
+    }
+}
+
 pub struct OrotEngineHandle {
-    inner: OrotEngine<NoopAdvisor>,
+    inner: OrotEngine<MlAdvisorBridge>,
 }
 
 #[repr(C)]
@@ -65,9 +248,49 @@ fn parse_profile(v: u8) -> AppProfile {
 #[no_mangle]
 pub extern "C" fn orot_engine_new() -> *mut OrotEngineHandle {
     let boxed = Box::new(OrotEngineHandle {
-        inner: OrotEngine::new(),
+        inner: OrotEngine::with_advisor(MlAdvisorBridge::new(None)),
     });
     Box::into_raw(boxed)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_new_with_model(
+    model_path: *const c_char,
+) -> *mut OrotEngineHandle {
+    let advisor = if !model_path.is_null() {
+        CStr::from_ptr(model_path)
+            .to_str()
+            .ok()
+            .and_then(|p| OrotAdvisor::load_from_path(p).ok())
+    } else {
+        None
+    };
+    let boxed = Box::new(OrotEngineHandle {
+        inner: OrotEngine::with_advisor(MlAdvisorBridge::new(advisor)),
+    });
+    Box::into_raw(boxed)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_has_model(handle: *const OrotEngineHandle) -> bool {
+    handle
+        .as_ref()
+        .map_or(false, |h| h.inner.advisor().has_model())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_set_ml_options(
+    handle: *mut OrotEngineHandle,
+    auto_switch: bool,
+    typo_fix: bool,
+    electron_one_syllable_safe: bool,
+) {
+    if let Some(h) = handle.as_mut() {
+        let adv = h.inner.advisor_mut();
+        adv.auto_switch = auto_switch;
+        adv.typo_fix = typo_fix;
+        adv.electron_one_syllable_safe = electron_one_syllable_safe;
+    }
 }
 
 #[no_mangle]
