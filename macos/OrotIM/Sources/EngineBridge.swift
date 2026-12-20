@@ -12,6 +12,7 @@ final class EngineBridge {
     private let handle: OpaquePointer
     private let settings = SettingsStore.shared
     private var lastMarkedText: String = ""
+    private weak var lastClient: (AnyObject & IMKTextInput)?
 
     // Caps Lock 길게 누르기 판정용 (입력기엔 F19 keyUp이 안 올 수 있으므로 실제 키 상태 확인)
     private var capsHoldWork: DispatchWorkItem?
@@ -37,12 +38,15 @@ final class EngineBridge {
     }
 
     func activate(client: IMKTextInput?) {
+        if let c = client as? (AnyObject & IMKTextInput) {
+            lastClient = c
+        }
         updateActiveApp(for: client)
         syncModeUI(mode: orot_engine_get_mode(handle))
     }
 
     func deactivate(client: IMKTextInput?) {
-        commit(client: client)
+        commit(client: client ?? lastClient)
     }
 
     func toggleModeFromMenu() {
@@ -59,11 +63,15 @@ final class EngineBridge {
     }
 
     func commit(client: IMKTextInput?) {
+        let target = client ?? lastClient
         let res = orot_engine_force_commit(handle)
-        _ = apply(res, to: client)
+        _ = apply(res, to: target)
     }
 
     func handle(_ event: NSEvent, client: IMKTextInput) -> Bool {
+        if let c = client as? (AnyObject & IMKTextInput) {
+            lastClient = c
+        }
         // keyUp은 절대 삼키지 않는다 (메모 악센트 창·앱 단축키 꼬임 방지)
         // 단, F19(Caps Lock 매핑) keyUp이 오면 길게 누르기 타이머만 취소
         if event.type == .keyUp {

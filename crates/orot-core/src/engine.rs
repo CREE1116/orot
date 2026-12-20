@@ -189,8 +189,13 @@ impl<A: Advisor> OrotEngine<A> {
     }
 
     fn handle_letter(&mut self, ks: KeyStroke) -> EngineOutput {
-        // 영문 모드에서 Advisor가 영문 preedit를 원하지 않으면 즉시 확정 (일렉트론 조합 오버헤드 0)
-        if self.mode == Mode::English && !self.is_composing() && !self.advisor.wants_english_preedit() {
+        let electron_safe = self.app_profile == AppProfile::Electron && !self.advisor.needs_word_preedit();
+
+        // 일렉트론 안전 모드에서 영문은 조합(markedText) 없이 즉시 앱으로 통과
+        if self.mode == Mode::English
+            && !self.is_composing()
+            && (electron_safe || !self.advisor.wants_english_preedit())
+        {
             return EngineOutput {
                 commit: None,
                 preedit: String::new(),
@@ -205,6 +210,23 @@ impl<A: Advisor> OrotEngine<A> {
         self.raw_keys.push(ks);
         if self.mode == Mode::Korean {
             self.composer.push(ks);
+        }
+
+        // 일렉트론 안전 모드: 완성된 앞 음절(`done`)은 즉시 확정해 markedText를 최대 1글자로 유지
+        if electron_safe && self.mode == Mode::Korean {
+            let flushed = self.composer.take_done();
+            if !flushed.is_empty() {
+                // 이미 확정된 앞부분에 해당하는 raw_keys는 유지할 필요 없음 (현재 1음절만 남김)
+                self.raw_keys.clear();
+                self.raw_keys.push(ks);
+                return EngineOutput {
+                    commit: Some(flushed),
+                    preedit: self.composer.text(),
+                    mode: self.mode,
+                    consume_key: true,
+                    sync_mode_icon: false,
+                };
+            }
         }
 
         // 중간 판단(on_key) 조회
@@ -585,13 +607,23 @@ mod tests {
         let mut eng = OrotEngine::new();
         eng.set_app_profile(AppProfile::Electron);
 
-        let out = type_letters(&mut eng, "dkssud");
-        assert_eq!(out.preedit, "안녕");
-        assert_eq!(out.commit, None);
+        // 일렉트론 안전 모드: "안녕" 입력 시 "안"은 다음 글자 시작 시 즉시 확정되고, preedit은 마지막 1글자("녕")만 유지
+        let mut committed = String::new();
+        let mut last_preedit = String::new();
+        for c in "dkssud".chars() {
+            let out = eng.handle_key(KeyEvent::Letter(KeyStroke::new(c, false)));
+            if let Some(cm) = out.commit {
+                committed.push_str(&cm);
+            }
+            last_preedit = out.preedit;
+            assert!(last_preedit.chars().count() <= 1, "Electron preedit must be <= 1 syllable");
+        }
+        assert_eq!(committed, "안");
+        assert_eq!(last_preedit, "녕");
 
-        // Space는 조합 중일 때 "안녕 "을 한 번에 커밋하고 키를 소비한다
+        // Space는 남은 마지막 1글자("녕") + " "을 한 번에 커밋하고 키를 소비한다
         let space = eng.handle_key(KeyEvent::Space);
-        assert_eq!(space.commit.as_deref(), Some("안녕 "));
+        assert_eq!(space.commit.as_deref(), Some("녕 "));
         assert_eq!(space.preedit, "");
         assert!(space.consume_key);
         assert!(space.sync_mode_icon);
@@ -607,9 +639,10 @@ mod tests {
         let mut eng = OrotEngine::new();
         eng.set_app_profile(AppProfile::Electron);
 
+        // "한글" -> "한"은 중간에 이미 확정, Enter 시 남은 "글"만 동기 커밋 후 통과
         type_letters(&mut eng, "gksrmf");
         let enter = eng.handle_key(KeyEvent::Enter);
-        assert_eq!(enter.commit.as_deref(), Some("한글"));
+        assert_eq!(enter.commit.as_deref(), Some("글"));
         assert_eq!(enter.preedit, "");
         assert!(!enter.consume_key);
         assert!(!eng.is_composing());

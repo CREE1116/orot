@@ -233,6 +233,15 @@ impl HangulComposer {
         self.active = None;
     }
 
+    /// 이미 완성되어 더 이상 변하지 않는 앞 음절들(`done`)만 꺼내 반환한다.
+    /// 일렉트론 앱에서 `markedText`를 최대 1음절로 유지할 때 사용한다.
+    pub fn take_done(&mut self) -> String {
+        if self.done.is_empty() {
+            return String::new();
+        }
+        self.done.drain(..).collect()
+    }
+
     pub fn text(&self) -> String {
         let mut s = String::with_capacity(self.done.len() * 3 + 3);
         for &c in &self.done {
