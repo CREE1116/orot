@@ -218,7 +218,7 @@ final class EngineBridge {
 
         let commitStr = result.commit.map { String(cString: $0) }
         let preeditStr = result.preedit.map { String(cString: $0) } ?? ""
-        let notFoundRange = NSRange(location: NSNotFound, length: 0)
+        let notFoundRange = NSRange(location: NSNotFound, length: NSNotFound)
 
         if let client {
             if let commitStr, !commitStr.isEmpty {
