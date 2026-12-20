@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>오롯 (Orot) — 생각을 오롯이 한 흐름으로, 맥 한국어 입력기</title>
+  <meta name="description" content="두벌식 오타 완화, 디스코드·일렉트론 한글 깨짐 방어, 자연스러운 한/영 전환을 한 번에 푸는 100% 로컬 macOS 입력기. Rust 코어 + Swift InputMethodKit." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://cree1116.github.io/orot/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Orot" />
+  <meta property="og:title" content="오롯 (Orot) — 생각을 오롯이 한 흐름으로" />
+  <meta property="og:description" content="두벌식 오타, 일렉트론 한글 깨짐, 한/영 전환을 신경망 없이 키당 1ms 미만으로 푸는 100% 로컬 macOS 입력기." />
+  <meta property="og:url" content="https://cree1116.github.io/orot/" />
+  <link rel="icon" type="image/svg+xml" href="assets/AppIcon.svg" />
+  <link rel="stylesheet" href="styles.css?v=1" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Orot",
+    "alternateName": "오롯",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "macOS (Apple Silicon)",
+    "url": "https://cree1116.github.io/orot/",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "description": "Lightweight 100% local macOS Korean/English input method with Rust core: Dubeolsik typo mitigation, Electron/Discord stability, and seamless language switching."
+  }
+  </script>
+</head>
+<body>
+
+  <header class="header">
+    <div class="header-inner">
+      <a href="#top" class="brand">
+        <img src="assets/AppIcon.svg" alt="Orot" />
+        <span>Orot</span>
+      </a>
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" id="btn-ko" class="active" onclick="setLang('ko')">한국어</button>
+          <button type="button" id="btn-en" onclick="setLang('en')">EN</button>
+        </div>
+        <a class="btn btn-ghost" href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer">
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          <span class="hide-sm">GitHub</span>
+        </a>
+        <a class="btn" href="#install">
+          <span data-i18n="nav_install">설치하기</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <img class="hero-icon" src="assets/AppIcon.svg" alt="Orot App Icon" />
+        <div>
+          <span class="eyebrow" data-i18n="hero_badge">100% 로컬 · Rust 코어 · 키당 &lt; 1ms</span>
+        </div>
+        <h1 data-i18n="hero_title">생각을 오롯이 한 흐름으로.</h1>
+        <p class="hero-sub" data-i18n="hero_sub">
+          두벌식 오타 완화, 디스코드·일렉트론 한글 깨짐 방어, 자연스러운 한/영 전환을 하나의 가벼운 macOS 입력기에 담았습니다.
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-lg" href="#install" data-i18n="cta_install">Mac에서 시작하기</a>
+          <a class="btn btn-lg btn-ghost" href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer" data-i18n="cta_github">GitHub 저장소 보기</a>
+        </div>
+        <div class="hero-meta" data-i18n="hero_meta">
+          macOS (Apple Silicon) · 무료 오픈소스 · 외부 전송 0건 · 신경망 없는 설명 가능한 모델
+        </div>
+
+        <!-- Interactive Scenario Card -->
+        <div class="demo-shell" aria-label="Interactive typing demo">
+          <div class="demo-bar">
+            <div class="traffic"><span></span><span></span><span></span></div>
+            <div class="demo-tabs" role="tablist">
+              <button type="button" class="demo-tab active" data-case="switch" onclick="selectCase('switch')" data-i18n="tab_switch">한/영 전환</button>
+              <button type="button" class="demo-tab" data-case="typo" onclick="selectCase('typo')" data-i18n="tab_typo">두벌식 오타</button>
+              <button type="button" class="demo-tab" data-case="electron" onclick="selectCase('electron')" data-i18n="tab_electron">디스코드·일렉트론</button>
+              <button type="button" class="demo-tab" data-case="connector" onclick="selectCase('connector')" data-i18n="tab_connector">n-gram · shift가</button>
+            </div>
+            <div class="menubar-pill" id="demo-mode-pill">한</div>
+          </div>
+          <div class="demo-body">
+            <div class="demo-row">
+              <div class="demo-label" data-i18n="lbl_keys">누른 키</div>
+              <div class="demo-keys" id="demo-keys"></div>
+            </div>
+            <div class="demo-row">
+              <div class="demo-label" data-i18n="lbl_before">기존 입력기</div>
+              <div class="demo-output"><span class="demo-bad" id="demo-before"></span></div>
+            </div>
+            <div class="demo-row">
+              <div class="demo-label" data-i18n="lbl_after">오롯 (Orot)</div>
+              <div class="demo-output"><span class="demo-good" id="demo-after"></span></div>
+            </div>
+            <p class="demo-note" id="demo-note"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3 Core Pillars -->
+    <section class="section section-warm" id="pillars">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="pillars_eyebrow">세 가지 핵심 목표</span>
+          <h2 data-i18n="pillars_title">한글을 칠 때 가장 거슬리던 세 가지를 동시에 풉니다.</h2>
+          <p data-i18n="pillars_sub">오롯은 단순 전환기가 아니라, 키 입력 흐름 전체를 다루는 Rust 코어 기반의 네이티브 입력기입니다.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <div class="card-num">01 / TYPO</div>
+            <h3 data-i18n="p1_title">두벌식 빈발 오타 완화</h3>
+            <p data-i18n="p1_desc">Shift 덜 누름(햇다→했다), 빠른 타자 시 자모 순서 뒤바뀜, 인접 키 실수를 비신경망 확률 모델로 조용히 교정합니다. 맞게 친 글자를 망치지 않는 것이 1순위입니다.</p>
+          </article>
+          <article class="card">
+            <div class="card-num">02 / ELECTRON</div>
+            <h3 data-i18n="p2_title">디스코드·일렉트론 깨짐 방어</h3>
+            <p data-i18n="p2_desc">Discord(Slate), Slack, Notion, VS Code 등에서 Space·Enter·방향키 경계의 조합 충돌을 입력기 레벨에서 차단해 끝 글자 증발·중복·자소 분리를 줄입니다.</p>
+          </article>
+          <article class="card">
+            <div class="card-num">03 / FLOW</div>
+            <h3 data-i18n="p3_title">자연스러운 한/영 전환</h3>
+            <p data-i18n="p3_desc">Caps Lock 0ms 전환, 오롯 단일 입력 소스 + 메뉴바 한/A 즉시 표시. 단어 내 영어+조사(shift가), 연결 부호(n-gram), 초성(ㅇㅇ)까지 자연스럽게 이어집니다.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Before / After Examples -->
+    <section class="section" id="examples">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="ex_eyebrow">이렇게 입력됩니다</span>
+          <h2 data-i18n="ex_title">의식하지 않고 쳐도, 생각한 그대로.</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="th_input">입력 상황</th>
+                <th data-i18n="th_result">오롯 출력</th>
+                <th data-i18n="th_why">동작 원리</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="pill-code">shiftrk</span></td>
+                <td><strong>shift가</strong></td>
+                <td data-i18n="ex1_why">키 흐름 기반 영어 + 한국어 조사 경계 인식</td>
+              </tr>
+              <tr>
+                <td><span class="pill-code">gotek</span> (햇다)</td>
+                <td><strong>했다</strong></td>
+                <td data-i18n="ex2_why">단어 끝 확정 시점 두벌식 Shift 누락 오타 교정</td>
+              </tr>
+              <tr>
+                <td><span class="pill-code">n-gram</span> / <span class="pill-code">don't</span></td>
+                <td><strong>n-gram</strong> / <strong>don't</strong></td>
+                <td data-i18n="ex3_why">연결 부호(-, ', _)에서 토큰을 끊지 않고 통째로 판단</td>
+              </tr>
+              <tr>
+                <td><span class="pill-code">shift</span> + <span class="pill-code">Caps Lock</span> + <span class="pill-code">rk</span></td>
+                <td><strong>shift가</strong></td>
+                <td data-i18n="ex4_why">일반 입력 중 한영 키는 앞 단어를 유지하고 여기부터 전환</td>
+              </tr>
+              <tr>
+                <td>Discord에서 <span class="pill-code">안녕</span> + <span class="pill-code">Enter</span></td>
+                <td><strong>안녕</strong> (중복·증발 없음)</td>
+                <td data-i18n="ex5_why">Enter 전달 전 동기 커밋으로 isComposing 경합 차단</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Everyday Details -->
+    <section class="section section-warm" id="details">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="det_eyebrow">매일 쓰면서 거슬렸던 디테일까지</span>
+          <h2 data-i18n="det_title">맥 기본 입력기의 아쉬움은 덜고, 손에 익은 감각은 남겼습니다.</h2>
+        </div>
+        <div class="grid-2">
+          <div class="detail-item">
+            <h4 data-i18n="d1_t">한글에서도 ₩ 대신 백틱(`)</h4>
+            <p data-i18n="d1_d">마크다운 코드 블록이나 터미널을 칠 때 한글 모드에서 ₩가 찍혀 흐름이 끊기지 않습니다. Shift 조합은 그대로 ~로 입력됩니다.</p>
+          </div>
+          <div class="detail-item">
+            <h4 data-i18n="d2_t">Caps Lock 짧게 = 한/영, 길게 = 대소문자</h4>
+            <p data-i18n="d2_d">누르는 순간 0ms로 한/영이 전환되고, 0.5초 길게 누르면 되돌리고 Caps Lock만 토글합니다. 켜진 상태에선 한글 쌍자음·쌍모음으로 동작합니다.</p>
+          </div>
+          <div class="detail-item">
+            <h4 data-i18n="d3_t">오롯 하나로 고정 + 메뉴바 한 / A</h4>
+            <p data-i18n="d3_d">느린 macOS 입력 소스 전환 대신 오롯 하나로 고정하고, 자체 메뉴바 아이콘이 조합 중에도 지연 없이 한 / A를 표시합니다.</p>
+          </div>
+          <div class="detail-item">
+            <h4 data-i18n="d4_t">맥 방식 ⌫ & ESC 영문 전환</h4>
+            <p data-i18n="d4_d">마지막 글자는 자모씩, 앞 글자는 글자째 지워집니다("값이" ⌫ 3회). Vim·터미널을 위해 ESC를 누르면 영문 모드로 전환됩니다.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Install & Architecture -->
+    <section class="section" id="install">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="inst_eyebrow">설치 및 아키텍처</span>
+          <h2 data-i18n="inst_title">소스에서 10초 만에 빌드하고 바로 씁니다.</h2>
+          <p data-i18n="inst_sub">코어는 크로스플랫폼 Rust(orot-core), macOS 인터페이스는 얇은 Swift InputMethodKit(OrotIM)으로 구성되어 있습니다.</p>
+        </div>
+        <pre class="code-box"><span class="dim"># 1. 저장소 클론</span>
+git clone https://github.com/CREE1116/orot.git
+cd orot
+
+<span class="dim"># 2. Rust 코어 테스트 & macOS 입력기 빌드·설치</span>
+cargo test
+./macos/install.sh
+
+<span class="dim"># 3. 시스템 설정 → 키보드 → 입력 소스에서 '오롯' 추가</span>
+<span class="dim">#    ('Caps Lock 키로 ABC 입력 소스 전환'을 끄면 지연이 사라집니다)</span></pre>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section section-warm" id="faq">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">FAQ</span>
+          <h2 data-i18n="faq_title">자주 묻는 질문</h2>
+        </div>
+        <div class="faq-list">
+          <details class="faq" open>
+            <summary data-i18n="q1">내가 친 내용이 외부 서버로 전송되나요?</summary>
+            <p data-i18n="a1">아니요. 오롯은 네트워크 요청을 전혀 하지 않으며, 개인 학습 기록도 기기 내부(~/Library/Application Support/orot/)에만 키 통계 형태로 저장됩니다.</p>
+          </details>
+          <details class="faq">
+            <summary data-i18n="q2">왜 신경망(LLM/Transformer)을 쓰지 않나요?</summary>
+            <p data-i18n="a2">입력기는 매 키 입력마다 1ms 미만으로 반응해야 하고, "왜 이 단어를 바꿨는지" 투명하게 설명할 수 있어야 합니다. 오롯은 Rust 기반의 경량 통계·확률 모델(키 n-gram, 단어 트리, 두벌식 오타 채널)을 사용합니다.</p>
+          </details>
+          <details class="faq">
+            <summary data-i18n="q3">디스코드나 일렉트론에서 깨지는 순간이 생기면 어떻게 하나요?</summary>
+            <p data-i18n="a3">오롯 메뉴바의 「진단 로그 저장 (diag.tsv)」을 누르면 원문 텍스트 없이 최근 키 종류와 조합 이벤트 시퀀스만 덤프됩니다. 이 로그로 깨짐 원인을 정확히 재현하고 고칠 수 있습니다.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>© 2026 Orot · Built with Rust &amp; Swift InputMethodKit</div>
+      <div class="footer-links">
+        <a href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/CREE1116/orot/blob/master/docs/DESIGN.md" target="_blank" rel="noreferrer">Design Doc</a>
+        <a href="https://cree1116.github.io/idiolect/" target="_blank" rel="noreferrer">Idiolect</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const CASES = {
+      ko: {
+        switch: {
+          mode: '한 → A',
+          keys: ['d','k','s','s','u','d','Space','s','o','Space','h','e','l','p'],
+          before: 'dkssud 내 ㅗ디ㅔ',
+          after: '안녕 so help',
+          note: '단어 하나만 보지 않고 키 입력 흐름과 문맥으로 판단합니다. 확신이 부족하면 손대지 않습니다.'
+        },
+        typo: {
+          mode: '한',
+          keys: ['g','o','t','e','k','Space'],
+          before: '햇다 ',
+          after: '했다 ',
+          note: '두벌식에서 가장 잦은 Shift 누락·순서 뒤바뀜·인접 키 오타를 단어 끝 확정 시점에 깔끔하게 보정합니다.'
+        },
+        electron: {
+          mode: '한 · Electron',
+          keys: ['d','k','s','s','u','d','Enter'],
+          before: '안녕녕 / 안ㄴ (끝 글자 중복·증발)',
+          after: '안녕 (동기 커밋 후 전송)',
+          note: 'Discord(Slate)·Slack·Notion을 자동 감지해 Space 원자적 커밋과 Enter 선커밋으로 조합 경합을 차단합니다.'
+        },
+        connector: {
+          mode: 'A → 한',
+          keys: ['n','-','g','r','a','m','Space','s','h','i','f','t','Caps','r','k'],
+          before: 'ㅜ-gram 노ㅑㄹㅅ가',
+          after: 'n-gram shift가',
+          note: '연결 부호(-, \', _)에서 토큰을 끊지 않고, 일반 입력 중 한영 키는 앞 단어를 유지한 채 다음 글자부터 전환합니다.'
+        }
+      },
+      en: {
+        switch: {
+          mode: '한 → A',
+          keys: ['d','k','s','s','u','d','Space','s','o','Space','h','e','l','p'],
+          before: 'dkssud 내 ㅗ디ㅔ',
+          after: '안녕 so help',
+          note: 'Decodes the key stream in context rather than isolated words. Never touches text when confidence is low.'
+        },
+        typo: {
+          mode: '한',
+          keys: ['g','o','t','e','k','Space'],
+          before: '햇다 ',
+          after: '했다 ',
+          note: 'Corrects frequent Dubeolsik Shift misses, transpositions, and adjacent key slips cleanly at word commit.'
+        },
+        electron: {
+          mode: '한 · Electron',
+          keys: ['d','k','s','s','u','d','Enter'],
+          before: '안녕녕 / 안ㄴ (duplicated or dropped)',
+          after: '안녕 (clean atomic commit)',
+          note: 'Auto-detects Discord (Slate), Slack, and Notion to prevent compositionend / keydown races on Space and Enter.'
+        },
+        connector: {
+          mode: 'A → 한',
+          keys: ['n','-','g','r','a','m','Space','s','h','i','f','t','Caps','r','k'],
+          before: 'ㅜ-gram 노ㅑㄹㅅ가',
+          after: 'n-gram shift가',
+          note: 'Keeps hyphen/apostrophe/underscore tokens intact, and switches cleanly mid-flow without scrambling the prefix.'
+        }
+      }
+    };
+
+    const I18N = {
+      ko: {
+        nav_install: '설치하기',
+        hero_badge: '100% 로컬 · Rust 코어 · 키당 < 1ms',
+        hero_title: '생각을 오롯이 한 흐름으로.',
+        hero_sub: '두벌식 오타 완화, 디스코드·일렉트론 한글 깨짐 방어, 자연스러운 한/영 전환을 하나의 가벼운 macOS 입력기에 담았습니다.',
+        cta_install: 'Mac에서 시작하기',
+        cta_github: 'GitHub 저장소 보기',
+        hero_meta: 'macOS (Apple Silicon) · 무료 오픈소스 · 외부 전송 0건 · 신경망 없는 설명 가능한 모델',
+        tab_switch: '한/영 전환',
+        tab_typo: '두벌식 오타',
+        tab_electron: '디스코드·일렉트론',
+        tab_connector: 'n-gram · shift가',
+        lbl_keys: '누른 키',
+        lbl_before: '기존 입력기',
+        lbl_after: '오롯 (Orot)',
+        pillars_eyebrow: '세 가지 핵심 목표',
+        pillars_title: '한글을 칠 때 가장 거슬리던 세 가지를 동시에 풉니다.',
+        pillars_sub: '오롯은 단순 전환기가 아니라, 키 입력 흐름 전체를 다루는 Rust 코어 기반의 네이티브 입력기입니다.',
+        p1_title: '두벌식 빈발 오타 완화',
+        p1_desc: 'Shift 덜 누름(햇다→했다), 빠른 타자 시 자모 순서 뒤바뀜, 인접 키 실수를 비신경망 확률 모델로 조용히 교정합니다. 맞게 친 글자를 망치지 않는 것이 1순위입니다.',
+        p2_title: '디스코드·일렉트론 깨짐 방어',
+        p2_desc: 'Discord(Slate), Slack, Notion, VS Code 등에서 Space·Enter·방향키 경계의 조합 충돌을 입력기 레벨에서 차단해 끝 글자 증발·중복·자소 분리를 줄입니다.',
+        p3_title: '자연스러운 한/영 전환',
+        p3_desc: 'Caps Lock 0ms 전환, 오롯 단일 입력 소스 + 메뉴바 한/A 즉시 표시. 단어 내 영어+조사(shift가), 연결 부호(n-gram), 초성(ㅇㅇ)까지 자연스럽게 이어집니다.',
+        ex_eyebrow: '이렇게 입력됩니다',
+        ex_title: '의식하지 않고 쳐도, 생각한 그대로.',
+        th_input: '입력 상황',
+        th_result: '오롯 출력',
+        th_why: '동작 원리',
+        ex1_why: '키 흐름 기반 영어 + 한국어 조사 경계 인식',
+        ex2_why: '단어 끝 확정 시점 두벌식 Shift 누락 오타 교정',
+        ex3_why: '연결 부호(-, \', _)에서 토큰을 끊지 않고 통째로 판단',
+        ex4_why: '일반 입력 중 한영 키는 앞 단어를 유지하고 여기부터 전환',
+        ex5_why: 'Enter 전달 전 동기 커밋으로 isComposing 경합 차단',
+        det_eyebrow: '매일 쓰면서 거슬렸던 디테일까지',
+        det_title: '맥 기본 입력기의 아쉬움은 덜고, 손에 익은 감각은 남겼습니다.',
+        d1_t: '한글에서도 ₩ 대신 백틱(`)',
+        d1_d: '마크다운 코드 블록이나 터미널을 칠 때 한글 모드에서 ₩가 찍혀 흐름이 끊기지 않습니다. Shift 조합은 그대로 ~로 입력됩니다.',
+        d2_t: 'Caps Lock 짧게 = 한/영, 길게 = 대소문자',
+        d2_d: '누르는 순간 0ms로 한/영이 전환되고, 0.5초 길게 누르면 되돌리고 Caps Lock만 토글합니다. 켜진 상태에선 한글 쌍자음·쌍모음으로 동작합니다.',
+        d3_t: '오롯 하나로 고정 + 메뉴바 한 / A',
+        d3_d: '느린 macOS 입력 소스 전환 대신 오롯 하나로 고정하고, 자체 메뉴바 아이콘이 조합 중에도 지연 없이 한 / A를 표시합니다.',
+        d4_t: '맥 방식 ⌫ & ESC 영문 전환',
+        d4_d: '마지막 글자는 자모씩, 앞 글자는 글자째 지워집니다("값이" ⌫ 3회). Vim·터미널을 위해 ESC를 누르면 영문 모드로 전환됩니다.',
+        inst_eyebrow: '설치 및 아키텍처',
+        inst_title: '소스에서 10초 만에 빌드하고 바로 씁니다.',
+        inst_sub: '코어는 크로스플랫폼 Rust(orot-core), macOS 인터페이스는 얇은 Swift InputMethodKit(OrotIM)으로 구성되어 있습니다.',
+        faq_title: '자주 묻는 질문',
+        q1: '내가 친 내용이 외부 서버로 전송되나요?',
+        a1: '아니요. 오롯은 네트워크 요청을 전혀 하지 않으며, 개인 학습 기록도 기기 내부(~/Library/Application Support/orot/)에만 키 통계 형태로 저장됩니다.',
+        q2: '왜 신경망(LLM/Transformer)을 쓰지 않나요?',
+        a2: '입력기는 매 키 입력마다 1ms 미만으로 반응해야 하고, "왜 이 단어를 바꿨는지" 투명하게 설명할 수 있어야 합니다. 오롯은 Rust 기반의 경량 통계·확률 모델(키 n-gram, 단어 트리, 두벌식 오타 채널)을 사용합니다.',
+        q3: '디스코드나 일렉트론에서 깨지는 순간이 생기면 어떻게 하나요?',
+        a3: '오롯 메뉴바의 「진단 로그 저장 (diag.tsv)」을 누르면 원문 텍스트 없이 최근 키 종류와 조합 이벤트 시퀀스만 덤프됩니다. 이 로그로 깨짐 원인을 정확히 재현하고 고칠 수 있습니다.'
+      },
+      en: {
+        nav_install: 'Install',
+        hero_badge: '100% Local · Rust Core · < 1ms/key',
+        hero_title: 'Thoughts in one unbroken flow.',
+        hero_sub: 'A lightweight macOS Korean/English input method tackling Dubeolsik typos, Electron/Discord IME glitches, and effortless language switching together.',
+        cta_install: 'Get Started on Mac',
+        cta_github: 'View on GitHub',
+        hero_meta: 'macOS (Apple Silicon) · Free & Open Source · Zero Telemetry · Explainable Non-Neural ML',
+        tab_switch: 'KO/EN Switch',
+        tab_typo: 'Dubeolsik Typo',
+        tab_electron: 'Discord & Electron',
+        tab_connector: 'n-gram · shift가',
+        lbl_keys: 'Keys Pressed',
+        lbl_before: 'Default IME',
+        lbl_after: 'Orot',
+        pillars_eyebrow: 'Three Core Goals',
+        pillars_title: 'Solving the three biggest frustrations of Korean typing on Mac.',
+        pillars_sub: 'Not a workaround switcher — a native InputMethodKit IME backed by a fast, cross-platform Rust core.',
+        p1_title: 'Dubeolsik Typo Mitigation',
+        p1_desc: 'Quietly fixes frequent Shift misses (햇다→했다), transpositions, and adjacent key slips with a non-neural probabilistic model. Zero false positives is priority #1.',
+        p2_title: 'Discord & Electron Stability',
+        p2_desc: 'Auto-detects Discord (Slate), Slack, Notion, and VS Code, eliminating composition races at Space, Enter, and navigation boundaries.',
+        p3_title: 'Effortless KO/EN Flow',
+        p3_desc: '0ms Caps Lock switching with a single locked input source and instant menubar 한/A badge. Handles mixed words (shift가), hyphenated tokens (n-gram), and choseong (ㅇㅇ).',
+        ex_eyebrow: 'How It Types',
+        ex_title: 'Type without thinking about modes.',
+        th_input: 'Input',
+        th_result: 'Orot Output',
+        th_why: 'How it works',
+        ex1_why: 'Key-stream boundary detection for English + Korean particles',
+        ex2_why: 'Word-end Dubeolsik Shift-miss correction',
+        ex3_why: 'Keeps connector punctuation (-, \', _) inside the token',
+        ex4_why: 'Mid-word switch commits the prefix intact and flips from the next key',
+        ex5_why: 'Synchronous pre-commit before Enter prevents isComposing races',
+        det_eyebrow: 'Everyday Details',
+        det_title: 'Familiar macOS feel, minus the daily annoyances.',
+        d1_t: 'Backtick (`) instead of ₩ in Korean mode',
+        d1_d: 'No more broken Markdown code blocks or shell commands. Shift still produces ~ as expected.',
+        d2_t: 'Caps Lock: tap to switch, hold 0.5s for Caps Lock',
+        d2_d: 'Instant 0ms switching on tap; holding 0.5s reverts and toggles Caps Lock. Produces double consonants when active in Korean.',
+        d3_t: 'Lock to Orot + instant menubar 한 / A',
+        d3_d: 'Skip slow macOS input source switching. Orot draws its own crisp fixed-width 한 / A indicator right in the menu bar.',
+        d4_t: 'Native macOS ⌫ & ESC to English',
+        d4_d: 'Deletes the active syllable jamo-by-jamo and previous syllables whole. Pressing ESC returns to English for Vim & terminal users.',
+        inst_eyebrow: 'Install & Architecture',
+        inst_title: 'Build from source in 10 seconds.',
+        inst_sub: 'Cross-platform Rust core (orot-core) paired with a thin Swift InputMethodKit shell (OrotIM).',
+        faq_title: 'Frequently Asked Questions',
+        q1: 'Does Orot send anything to the cloud?',
+        a1: 'Never. Orot makes zero network requests and keeps all personal statistics locally in ~/Library/Application Support/orot/.',
+        q2: 'Why non-neural ML instead of an LLM?',
+        a2: 'An IME needs sub-millisecond latency per keystroke and explainable decisions. Orot uses lightweight Rust statistical models (key n-grams, word trie, Dubeolsik error channel).',
+        q3: 'What if an Electron app still glitches?',
+        a3: 'Click "Save Diagnostic Log (diag.tsv)" in Orot\'s menubar menu to dump a privacy-safe event sequence (no raw text) for exact reproduction.'
+      }
+    };
+
+    let currentLang = 'ko';
+    let currentCase = 'switch';
+
+    function renderCase() {
+      const c = CASES[currentLang][currentCase];
+      document.getElementById('demo-mode-pill').textContent = c.mode;
+      const keysEl = document.getElementById('demo-keys');
+      keysEl.innerHTML = c.keys.map(k => `<span class="kbd">${k}</span>`).join('');
+      document.getElementById('demo-before').textContent = c.before;
+      document.getElementById('demo-after').textContent = c.after;
+      document.getElementById('demo-note').textContent = c.note;
+      document.querySelectorAll('.demo-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.case === currentCase);
+      });
+    }
+
+    function selectCase(name) {
+      currentCase = name;
+      renderCase();
+    }
+
+    function setLang(lang) {
+      currentLang = lang;
+      document.documentElement.lang = lang;
+      document.getElementById('btn-ko').classList.toggle('active', lang === 'ko');
+      document.getElementById('btn-en').classList.toggle('active', lang === 'en');
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (I18N[lang][key]) el.textContent = I18N[lang][key];
+      });
+      renderCase();
+    }
+
+    renderCase();
+  </script>
+</body>
+</html>

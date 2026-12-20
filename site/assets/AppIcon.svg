@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FAF8F3"/>
+      <stop offset="100%" stop-color="#EFECE3"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
+  <rect x="18" y="18" width="988" height="988" rx="208" fill="none" stroke="#1D1D1F" stroke-opacity="0.08" stroke-width="10"/>
+  <!-- Minimalist keycap frame -->
+  <rect x="176" y="196" width="672" height="632" rx="132" fill="#FFFFFF" stroke="#1D1D1F" stroke-width="34"/>
+  <rect x="214" y="234" width="596" height="516" rx="96" fill="#FCFBF7" stroke="#1D1D1F" stroke-opacity="0.12" stroke-width="12"/>
+  <!-- "한" + subtle dot accent representing seamless Korean/English flow -->
+  <g fill="#1D1D1F">
+    <!-- ㅎ top strokes -->
+    <rect x="448" y="330" width="128" height="32" rx="16"/>
+    <rect x="378" y="392" width="268" height="34" rx="17"/>
+    <!-- ㅇ circle -->
+    <circle cx="512" cy="512" r="68" fill="none" stroke="#1D1D1F" stroke-width="34"/>
+    <!-- ㅏ / flow accent dot in forest green -->
+    <circle cx="678" cy="492" r="30" fill="#15803D"/>
+    <!-- ㄴ bottom -->
+    <path d="M406 608 v74 c0 18 14 32 32 32 h186" fill="none" stroke="#1D1D1F" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

@@ -1,0 +1,17 @@
+# Orot (오롯)
+
+> Thoughts in one unbroken flow — a lightweight, 100% local macOS Korean/English input method (Rust core + Swift InputMethodKit).
+
+## Core Goals
+1. **Dubeolsik Typo Mitigation**: Non-neural probabilistic error model trained on PC QWERTY Korean typo pairs to catch frequent Shift misses (`햇다` -> `했다`), adjacent key slips, and transpositions without corrupting valid input.
+2. **Electron & Discord Stability**: Atomic boundary commits (`Space`, punctuation), synchronous pre-commit before `Enter`/navigation keys, and per-app profiles (`Electron`, `Terminal`, `Normal`) to mitigate last-syllable duplication, deletion, and jamo splitting in Discord/Slack/Notion/VS Code.
+3. **Seamless Korean/English Switching**: Zero-delay Caps Lock switching, key-stream decoding (`shift가`, `n-gram`, `so help`, `ㅇㅇ`), and instant menubar `한`/`A` indicator without relying on slow system input source switching.
+
+## Architecture
+- `crates/orot-core`: Cross-platform Rust core (Dubeolsik composer, macOS-style backspace, `Advisor` trait, engine, ring-buffer diagnostics).
+- `crates/orot-ffi`: Static C FFI bridge (`liborot_ffi.a`).
+- `macos/OrotIM`: Thin Swift `InputMethodKit` shell with menubar `한`/`A` status item, Settings window, and 3-step onboarding.
+
+## Links
+- Repository: https://github.com/CREE1116/orot
+- Website: https://cree1116.github.io/orot/
