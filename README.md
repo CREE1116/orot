@@ -10,6 +10,7 @@
 | 한글 + Caps Lock 쌍자음·쌍모음 | 한글에서 Caps Lock이 켜져 있으면 ㅃㅉㄸㄲㅆㅒㅖ (맥 한글 입력기는 Caps Lock을 무시함) |
 | 한글에서 ₩ 대신 ` | ⌥₩는 ₩ |
 | ESC → 영어 | 한글일 때 ESC를 누르면 영어로. ESC는 앱에 그대로 전달 (vim 등) |
+| 잘못 친 한/영 자동 변환 | 영어 상태로 친 한글(dkssud → 안녕)과 한글 상태로 친 영어(ㅗ디ㅣㅐ → hello)를 바꿈. 키 순서 n-gram 모델로 판단하고 평소 입력·고친 것으로 계속 배움. 바로 ⌫면 되돌림 |
 
 메뉴바 "한"/"A" 메뉴에서 기능을 바로 켜고 끄고, "설정…"(⌘,)에서 한영 키와 앱 목록을 관리한다. 처음 실행하면 소개와 권한 설정 안내가 나온다.
 
@@ -32,3 +33,7 @@ open build/gksrmf.app
 ## 원리
 
 [gksdud](https://github.com/codingnoye/gksdud)(Apache-2.0)의 한영 전환 원리([docs/tricks.md](https://github.com/codingnoye/gksdud/blob/main/docs/tricks.md))를 참고했고 코드는 새로 짰다. 한영 키를 F19로 바꾸고 전환 단축키를 F19로 맞춘다. 키를 누르는 순간 이벤트 탭이 그 키를 막고 F19 누름·뗌을 HID 단계에 바로 보낸다. 그래서 키를 뗄 때가 아니라 누를 때 전환된다.
+
+## 키 모델 데이터
+
+`Resources/keymodel.tsv`는 [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords)의 한국어·영어 단어 빈도 목록(OpenSubtitles 2018, CC-BY-SA 4.0)을 키 순서 n-gram 횟수로 바꾼 것이다. 다시 만들기: `Tools/train.sh` (정확도도 출력).

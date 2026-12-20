@@ -4,12 +4,13 @@ set -e
 cd "$(dirname "$0")"
 mkdir -p build
 
-swiftc -swift-version 5 -O Sources/Hangul.swift Tests/main.swift -o build/tests
+swiftc -swift-version 5 -O Sources/Hangul.swift Sources/KeyModel.swift Tests/main.swift -o build/tests
 ./build/tests
 
 APP=build/gksrmf.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp Resources/keymodel.tsv "$APP/Contents/Resources/"   # 기본 키 모델: Tools/train.sh로 만듦
 swiftc -swift-version 5 -O Sources/*.swift -o "$APP/Contents/MacOS/gksrmf"
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

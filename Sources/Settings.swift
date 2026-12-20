@@ -151,9 +151,31 @@ struct SettingsView: View {
             } header: { Text("앱마다 기억한 한/영") } footer: {
                 Text("앱으로 돌아가면 그 앱에서 마지막으로 쓰던 한/영으로 바뀌어요.")
             }
+            Section {
+                let words = app.learned.sorted { $0.key < $1.key }
+                if words.isEmpty { Text("아직 배운 말이 없어요").foregroundStyle(.secondary) }
+                ForEach(words, id: \.key) { w, c in
+                    // 친 그대로 → 바뀌는 것. 한글로 기억한 건 영어 자판 글자 → 한글, 영어로 기억한 건 한글 자모 → 영어
+                    let ko = Hangul.toHangul(w)
+                    HStack {
+                        Text(c[0] >= c[1] ? w : ko).foregroundStyle(.secondary)
+                        Image(systemName: c[0] == c[1] ? "arrow.left.arrow.right" : "arrow.right").foregroundStyle(.tertiary)
+                        Text(c[0] >= c[1] ? ko : w).bold(c[0] != c[1])
+                        Spacer()
+                        if c[0] == c[1] { Text("기본 판단").font(.caption).foregroundStyle(.secondary) }
+                        Text("\(c[0]):\(c[1])").font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                            .help("한글로 쓴 횟수 : 영어로 쓴 횟수")
+                        Button { app.learned[w] = nil } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.borderless).foregroundStyle(.secondary)
+                    }
+                }
+                Button("배운 것 모두 잊기") { app.forgetAll() }
+            } header: { Text("배운 말") } footer: {
+                Text("키 순서 통계로 판단하고, 평소 치는 말로 계속 배워요. 자동으로 바꾼 걸 그대로 두면 그쪽으로, 바로 ⌫로 되돌리면 반대로 기억해요. 못 알아챘을 땐 단어를 지우고 한영 전환해서 같은 키로 다시 치면 기억해요. 직접 한영 키를 누르고 친 단어는 안 바꿔요. 기록(단어가 아닌 키 3~4개 조각의 횟수, 고친 단어)은 이 맥에만 있어요.")
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 620)
+        .frame(width: 460, height: 680)
     }
 }
 
