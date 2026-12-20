@@ -692,7 +692,7 @@ def make_composite(component_names: List[str]) -> Glyph:
         comp.glyphName = name
         comp.x = 0
         comp.y = 0
-        comp.flags = 0x0002 | 0x0004  # ARGS_ARE_XY_VALUES | ROUND_XY_TO_GRID
+        comp.flags = 0x0002  # ARGS_ARE_XY_VALUES only (no size-dependent grid rounding)
         g.components.append(comp)
     return g
 
@@ -817,13 +817,14 @@ def build_font(ttf_path: str, woff2_path: str):
     fb.setupNameTable({
         "familyName": "Orot Direct",
         "styleName": "Regular",
-        "uniqueFontIdentifier": "OrotDirect-Regular-0.1",
+        "uniqueFontIdentifier": "OrotDirect-Regular-0.2",
         "fullName": "Orot Direct Regular",
-        "version": "Version 0.1",
+        "version": "Version 0.2",
         "psName": "OrotDirect-Regular",
         "copyright": "Copyright 2026 Orot Project. Licensed under SIL Open Font License 1.1.",
         "licenseDescription": "SIL Open Font License 1.1",
     })
+    fb.font["head"].fontRevision = 0.2
     fb.setupOS2(
         sTypoAscender=ASCENT,
         sTypoDescender=DESCENT,
