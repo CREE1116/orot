@@ -28,6 +28,9 @@ final class StatusBarController: NSObject {
             guard let self, let btn = self.statusItem?.button else { return }
             let label = korean ? "한" : "A"
             switch self.store.menuBarStyle {
+            case "jikgyeol":
+                btn.title = ""
+                btn.image = self.renderJikgyeolGlyph(korean: korean)
             case "outline":
                 btn.title = ""
                 btn.image = self.renderOutlineBadge(label)
@@ -65,6 +68,71 @@ final class StatusBarController: NSObject {
         default:
             return fallback
         }
+    }
+
+    /// 직결식(탈네모틀·빨랫줄) 감성의 벡터 '한' / 'A' 메뉴바 아이콘
+    private func renderJikgyeolGlyph(korean: Bool) -> NSImage {
+        let size = NSSize(width: 17, height: 17)
+        let img = NSImage(size: size, flipped: false) { _ in
+            NSColor.black.setStroke()
+            let stroke: CGFloat = 1.45
+            if korean {
+                // 윗선(빨랫줄) 기준 ㅎ + ㅏ, 아래로 살짝 내려온 ㄴ
+                let p = NSBezierPath()
+                p.lineWidth = stroke
+                p.lineCapStyle = .round
+                p.lineJoinStyle = .round
+                // ㅎ 위 점
+                p.move(to: NSPoint(x: 4.5, y: 14.5))
+                p.line(to: NSPoint(x: 7.2, y: 14.5))
+                // ㅎ 가로획
+                p.move(to: NSPoint(x: 2.3, y: 12.2))
+                p.line(to: NSPoint(x: 9.4, y: 12.2))
+                p.stroke()
+                // ㅎ 동그라미
+                let circle = NSBezierPath(ovalIn: NSRect(x: 3.7, y: 6.4, width: 4.3, height: 4.3))
+                circle.lineWidth = stroke
+                circle.stroke()
+                // ㅏ 세로·가로
+                let v = NSBezierPath()
+                v.lineWidth = stroke
+                v.lineCapStyle = .round
+                v.move(to: NSPoint(x: 11.8, y: 14.5))
+                v.line(to: NSPoint(x: 11.8, y: 5.8))
+                v.move(to: NSPoint(x: 11.8, y: 10.4))
+                v.line(to: NSPoint(x: 14.5, y: 10.4))
+                v.stroke()
+                // ㄴ 받침 (탈네모틀 리듬)
+                let n = NSBezierPath()
+                n.lineWidth = stroke
+                n.lineCapStyle = .round
+                n.lineJoinStyle = .round
+                n.move(to: NSPoint(x: 5.8, y: 4.6))
+                n.line(to: NSPoint(x: 5.8, y: 2.0))
+                n.line(to: NSPoint(x: 14.2, y: 2.0))
+                n.stroke()
+            } else {
+                // 타자기 슬랩 감성 'A'
+                let a = NSBezierPath()
+                a.lineWidth = stroke
+                a.lineCapStyle = .round
+                a.lineJoinStyle = .round
+                a.move(to: NSPoint(x: 3.4, y: 2.4))
+                a.line(to: NSPoint(x: 8.5, y: 14.6))
+                a.line(to: NSPoint(x: 13.6, y: 2.4))
+                a.move(to: NSPoint(x: 5.2, y: 6.3))
+                a.line(to: NSPoint(x: 11.8, y: 6.3))
+                // 타자기 세리프 발
+                a.move(to: NSPoint(x: 2.2, y: 2.4))
+                a.line(to: NSPoint(x: 4.8, y: 2.4))
+                a.move(to: NSPoint(x: 12.2, y: 2.4))
+                a.line(to: NSPoint(x: 14.8, y: 2.4))
+                a.stroke()
+            }
+            return true
+        }
+        img.isTemplate = true
+        return img
     }
 
     private func renderOutlineBadge(_ label: String) -> NSImage {
@@ -275,6 +343,7 @@ struct OrotSettingsView: View {
                         StatusBarController.shared.updateIcon(korean: store.isKorean)
                     }
                 )) {
+                    Text("직결식 벡터 (한 / A)").tag("jikgyeol")
                     Text("글자만 (한 / A)").tag("plain")
                     Text("얇은 테두리").tag("outline")
                     Text("작은 배지").tag("badge")
