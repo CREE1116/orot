@@ -1,7 +1,15 @@
+@font-face {
+  font-family: "Orot Direct";
+  src: url("assets/OrotDirect.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --font: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-  --display: "Monoplex KR", "IBM Plex Mono", "Pretendard Variable", -apple-system, BlinkMacSystemFont, sans-serif;
-  --mono: "Monoplex KR", "IBM Plex Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  --display: "Orot Direct", "Pretendard Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: "Orot Direct", ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
 
   /* Orot Official Palette: Bond Paper + Two-Color Typewriter Ribbon (Carbon & Red) */
   --bg: #f4f4f1;
@@ -184,10 +192,11 @@ code, pre { font-family: var(--mono); }
 
 .hero h1 {
   margin: 0 0 16px;
-  font-size: clamp(36px, 5.4vw, 58px);
-  line-height: 1.1;
-  letter-spacing: -0.04em;
-  font-weight: 800;
+  font-family: var(--display);
+  font-size: clamp(36px, 5.2vw, 56px);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-weight: 400;
 }
 
 .hero-sub {
@@ -287,11 +296,12 @@ code, pre { font-family: var(--mono); }
 }
 
 .stage-typed {
-  font-size: clamp(22px, 3vw, 30px);
-  font-weight: 650;
-  letter-spacing: -0.025em;
+  font-family: var(--display);
+  font-size: clamp(24px, 3.2vw, 32px);
+  font-weight: 400;
+  letter-spacing: -0.01em;
   color: #ffffff;
-  min-height: 42px;
+  min-height: 44px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -408,10 +418,10 @@ code, pre { font-family: var(--mono); }
   border: 0;
   outline: none;
   color: #ffffff;
-  font-family: var(--font);
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-family: var(--display);
+  font-size: 26px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
 }
 .play-input::placeholder { color: #4b5563; }
 
@@ -433,9 +443,11 @@ code, pre { font-family: var(--mono); }
 
 .sec-head h2 {
   margin: 0 0 10px;
-  font-size: clamp(26px, 3.8vw, 38px);
-  line-height: 1.18;
-  letter-spacing: -0.03em;
+  font-family: var(--display);
+  font-size: clamp(26px, 3.6vw, 38px);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  font-weight: 400;
 }
 
 .sec-head p {

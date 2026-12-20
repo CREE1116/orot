@@ -88,7 +88,10 @@ final class SettingsStore: ObservableObject {
         self.escToEnglish = defaults.object(forKey: "opt.escToEnglish") as? Bool ?? true
         self.capsLockLongPress = defaults.object(forKey: "opt.capsLockLongPress") as? Bool ?? true
         self.menuBarStyle = defaults.string(forKey: "opt.menuBarStyle") ?? "plain"
-        self.menuBarFont = defaults.string(forKey: "opt.menuBarFont") ?? "pretendard"
+        if self.menuBarStyle == "jikgyeol" {
+            self.menuBarStyle = "plain"
+        }
+        self.menuBarFont = defaults.string(forKey: "opt.menuBarFont") ?? "orotDirect"
         self.onboarded = defaults.bool(forKey: "onboarded")
     }
 
