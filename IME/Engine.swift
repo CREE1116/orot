@@ -17,6 +17,7 @@ final class Engine {
     var prevKorean: Bool?               // 앞 단어 언어 (문맥)
     var toTeach: (keys: String, korean: Bool)?   // 앞 단어. 다음 단어까지 안 지우고 넘어가면 그때 배움
     var switchDown: Date?, longPress: DispatchWorkItem?
+    var erasing = Hangul.Erase()        // ⌫ 상태 (맥 한글 입력기처럼 지우려고). 단어가 확정되면 처음으로
 
     init() {
         korean = store.object(forKey: "imeKorean") as? Bool ?? true
@@ -51,7 +52,7 @@ final class Engine {
 
     // MARK: 그리기·확정
 
-    func render(_ k: String, _ ko: Bool) -> String { ko ? Hangul.toHangul(k) : k }
+    func render(_ k: String, _ ko: Bool) -> String { ko ? Hangul.render(k, split: erasing.split) : k }
 
     func show(_ client: IMKTextInput) {
         let text = render(keys, showKorean)
@@ -75,7 +76,7 @@ final class Engine {
         client?.insertText(render(keys, showKorean), replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
         korean = showKorean   // 자동으로 바뀌었으면 다음 단어도 그쪽으로
         prevKorean = showKorean
-        keys = ""; forced = nil; manual = false
+        keys = ""; forced = nil; manual = false; erasing = Hangul.Erase()
         syncMode(client)
     }
 
@@ -100,6 +101,8 @@ final class Engine {
             if keys.isEmpty { showKorean = korean }
             // Caps Lock: 영어는 대문자, 한글은 쌍자음·쌍모음 (Shift처럼)
             keys.append(mods.contains(.shift) || mods.contains(.capsLock) ? Character(ch.uppercased()) : ch)
+            // 글자째 지운 뒤 다시 치면 앞 글자들은 확정된 걸로 (안녕하 + ㄴ → 안녕하ㄴ, 맥 입력기와 같게). 자모만 지웠으면 이어서 조합
+            if erasing.whole { erasing = Hangul.Erase(split: keys.count - 1) }
             if forced == nil, let to = AutoKorean.decide(keys, korean: showKorean, score: model.score(keys, end: false),
                                                          prevKorean: prevKorean, manual: manual, end: false) { showKorean = to }
             show(client)
@@ -107,7 +110,7 @@ final class Engine {
         }
         if e.keyCode == 51 {   // ⌫
             guard !keys.isEmpty else { toTeach = nil; return false }   // 확정된 글자를 지움: 앞 단어는 배우지 않음
-            keys.removeLast()
+            keys = Hangul.backspace(keys, korean: showKorean, state: &erasing)
             if keys.isEmpty { forced = nil }
             show(client)
             return true

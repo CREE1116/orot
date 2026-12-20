@@ -95,4 +95,28 @@ enum Hangul {
         }
         return out
     }
+
+    /// 입력기 ⌫ 상태. split: 지우기 시작할 때 마지막 글자가 시작된 자리 (그 앞은 확정된 글자로 봄)
+    struct Erase { var split: Int?; var whole = false }
+
+    /// 한글은 맥 입력기처럼: 쓰고 있는 마지막 글자는 자모(키) 하나씩, 그 글자를 다 지운 뒤로는 앞 글자를 글자째.
+    /// 예: 값이 → 값ㅇ → 값 → (없음), ⌫ 3번
+    static func backspace(_ keys: String, korean: Bool, state: inout Erase) -> String {
+        guard korean, let last = toHangul(keys).last else { return String(keys.dropLast()) }
+        if state.whole {
+            let next = String(keys.dropLast(toKeys(String(last)).count))
+            state.split = next.count
+            return next
+        }
+        if state.split == nil { state.split = keys.count - toKeys(String(last)).count }
+        let next = String(keys.dropLast())
+        if next.count <= state.split! { state.whole = true }
+        return next
+    }
+
+    /// 지우는 중엔 확정된 앞 글자와 마지막 글자를 따로 조합 (세요에서 ㅛ를 지우면 셍이 아니라 세ㅇ)
+    static func render(_ keys: String, split: Int?) -> String {
+        guard let s = split, s > 0, s < keys.count else { return toHangul(keys) }
+        return toHangul(String(keys.prefix(s))) + toHangul(String(keys.dropFirst(s)))
+    }
 }

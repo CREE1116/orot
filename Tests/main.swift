@@ -41,5 +41,20 @@ check(auto("go", korean: false, learned: [1, 0]), "ko", "배운 말 우선 (go�
 check(auto("dkssud", korean: false, learned: [0, 2]), "-", "배운 말: 영어")
 check(auto("o", korean: false, learned: [2, 0]), "-", "배운 말이어도 낱자모(ㅐ)로는 안 바꿈")
 
+// 입력기 ⌫: 마지막 글자는 자모씩, 다 지운 뒤로는 글자째
+func erase(_ keys: String, _ n: Int, korean: Bool = true) -> String {
+    var k = keys, st = Hangul.Erase()
+    for _ in 0..<n { k = Hangul.backspace(k, korean: korean, state: &st) }
+    return korean ? Hangul.render(k, split: st.split) : k
+}
+check(erase("rkqtdl", 1), "값ㅇ", "⌫1 값이")
+check(erase("rkqtdl", 2), "값", "⌫2 값이")
+check(erase("rkqtdl", 3), "", "⌫3 값이")
+check(erase("rkqt", 1), "갑", "⌫ 마지막 글자는 자모씩")
+check(erase("dkssudgktpdy", 1), "안녕하세ㅇ", "⌫1 세요 → 세ㅇ (셍 아님)")
+check(erase("dkssudgktpdy", 3), "안녕하", "⌫3 안녕하세요")
+check(erase("dkssudgktpdy", 5), "안", "⌫5 안녕하세요")
+check(erase("hello", 2, korean: false), "hel", "영어는 한 글자씩")
+
 print(failed == 0 ? "all passed" : "\(failed) failed")
 exit(failed == 0 ? 0 : 1)
