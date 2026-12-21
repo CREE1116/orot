@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import math
@@ -162,9 +163,68 @@ def load_aihub_clean_sentences(forbidden: set[str]) -> list[str]:
     return sorted(sents)
 
 
+def load_colloquial_sentences(forbidden: set[str]) -> list[str]:
+    """ml/data/colloquial/ 공개 현대 구어체 말뭉치(NSMC, 쇼핑, 스팀, 챗봇) 로드."""
+    col_dir = ROOT / "ml/data/colloquial"
+    if not col_dir.exists():
+        return []
+    sents: list[str] = []
+    # 1) NSMC (id\tdocument\tlabel, header)
+    p = col_dir / "nsmc.txt"
+    if p.exists():
+        for i, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines()):
+            if i == 0:
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 2:
+                s = parts[1].strip()
+                if s and s not in forbidden:
+                    sents.append(s)
+    # 2) shopping.txt, steam.txt (label\ttext, no header)
+    for fname in ("shopping.txt", "steam.txt"):
+        p = col_dir / fname
+        if p.exists():
+            for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                parts = line.split("\t")
+                if len(parts) >= 2:
+                    s = parts[1].strip()
+                    if s and s not in forbidden:
+                        sents.append(s)
+    # 3) chatbot.csv (Q,A,label)
+    p = col_dir / "chatbot.csv"
+    if p.exists():
+        with p.open("r", encoding="utf-8", errors="ignore", newline="") as f:
+            reader = csv.reader(f)
+            next(reader, None)
+            for row in reader:
+                for col in row[:2]:
+                    s = col.strip()
+                    if s and s not in forbidden:
+                        sents.append(s)
+    return sents
+
+
+def load_train_typo_noise_set() -> set[str]:
+    """train.jsonl 의 오타 토큰(err != cor) 집합 — 비정제 구어체 리뷰 노이즈 필터용."""
+    noise: set[str] = set()
+    p = ROOT / "ml/data/splits/train.jsonl"
+    if not p.exists():
+        return noise
+    with p.open("r", encoding="utf-8") as f:
+        for line in f:
+            row = json.loads(line)
+            for te in row.get("token_errors", []):
+                et, ct = te.get("err", ""), te.get("cor", "")
+                if et and et != ct and HANGUL_ONLY_RE.match(et):
+                    noise.add(et)
+    return noise
+
+
 def train_one(
     out_path: Path,
     clean_sents: list[str],
+    colloquial_sents: list[str],
+    typo_noise_set: set[str],
     oof_mode: bool,
     channel_data: dict,
 ) -> None:
@@ -262,9 +322,42 @@ def train_one(
         add_syllable_ngrams(syll_uni, syll_bi, syll_tri, tok, wt)
         ko_vocab[tok] = ko_vocab.get(tok, 0.0) + cnt * 2.0
 
-    # 경량화 필터링: 어절 바이그램(빈도 >= 2), 어절 경계 음절 바이그램(빈도 >= 3)
-    word_bi_out = {k: round(math.log1p(v), 3) for k, v in word_bi_counts.items() if v >= 2}
-    bound_bi_out = {k: round(float(v), 1) for k, v in bound_syll_bi.items() if v >= 3}
+    # 3-b. 공개 현대 구어체 말뭉치 (NSMC + 쇼핑 + 스팀 + 챗봇, ~51만 문장)
+    # 오타 오염 방지를 위해 (1) 최소 8회 이상 반복 등장, (2) 정제 사전에 없는 train 오타 토큰 제외
+    col_tok_counts: Counter[str] = Counter()
+    col_used = 0
+    for cs in colloquial_sents:
+        if oof_mode and sent_bucket(cs) == 0:
+            continue
+        col_used += 1
+        sent_toks = []
+        for rt in cs.split():
+            tok = rt.strip(PUNCT_STRIP)
+            if tok and HANGUL_ONLY_RE.match(tok) and len(tok) <= 12:
+                sent_toks.append(tok)
+                if word_hash(tok) % 10 not in excluded_word_buckets:
+                    col_tok_counts[tok] += 1
+        for i in range(1, len(sent_toks)):
+            w_prev, w_cur = sent_toks[i - 1], sent_toks[i]
+            bound_syll_bi[w_prev[-1] + w_cur[0]] += 1
+            if not (oof_mode and (word_hash(w_cur) % 10 in excluded_word_buckets)):
+                word_bi_counts[f"{w_prev} {w_cur}"] += 1
+
+    col_kept = 0
+    for tok, cnt in col_tok_counts.items():
+        if cnt < 8:
+            continue
+        if tok in typo_noise_set and tok not in ko_vocab:
+            continue
+        col_kept += 1
+        wt = math.log1p(cnt) * 0.6
+        add_key_ngrams(ko_grams, text_to_keys(tok), wt, preserve_ko_shift=True)
+        add_syllable_ngrams(syll_uni, syll_bi, syll_tri, tok, wt)
+        ko_vocab[tok] = ko_vocab.get(tok, 0.0) + cnt * 0.5
+
+    # 경량화 필터링: 어절 바이그램(빈도 >= 3), 어절 경계 음절 바이그램(빈도 >= 4)
+    word_bi_out = {k: round(math.log1p(v), 3) for k, v in word_bi_counts.items() if v >= 3}
+    bound_bi_out = {k: round(float(v), 1) for k, v in bound_syll_bi.items() if v >= 4}
 
     # 4. 채팅 초성
     for cs in CHOSEONG_SLANG:
@@ -284,12 +377,12 @@ def train_one(
         if c >= 2.0
     }
 
-    # 6. 경량화 필터링 (음절 3-gram은 가중 빈도 >= 5.0만 유지해 메모리/속도 최적화)
-    ko_grams_out = {g: round(v, 2) for g, v in ko_grams.items() if v >= 1.5}
+    # 6. 경량화 필터링 (음절 3-gram은 가중 빈도 >= 6.0만 유지해 메모리/속도 최적화)
+    ko_grams_out = {g: round(v, 2) for g, v in ko_grams.items() if v >= 2.0}
     en_grams_out = {g: round(v, 2) for g, v in en_grams.items() if v >= 1.5}
-    syll_uni_out = {s: round(v, 2) for s, v in syll_uni.items() if v >= 1.0}
-    syll_bi_out = {bg: round(v, 2) for bg, v in syll_bi.items() if v >= 2.5}
-    syll_tri_out = {tg: round(v, 2) for tg, v in syll_tri.items() if v >= 5.0}
+    syll_uni_out = {s: round(v, 2) for s, v in syll_uni.items() if v >= 1.5}
+    syll_bi_out = {bg: round(v, 2) for bg, v in syll_bi.items() if v >= 3.0}
+    syll_tri_out = {tg: round(v, 2) for tg, v in syll_tri.items() if v >= 6.0}
 
     model = {
         "meta": {
@@ -316,9 +409,9 @@ def train_one(
     out_path.write_text(json.dumps(model, ensure_ascii=False), encoding="utf-8")
     print(
         f"Saved {out_path.name} ({out_path.stat().st_size/1024/1024:.2f} MB) | "
-        f"sents={used_sents:,}, ko_grams={len(ko_grams_out):,}, "
-        f"syll_bi={len(syll_bi_out):,}, syll_tri={len(syll_tri_out):,}, "
-        f"ko_vocab={len(ko_word_logp):,}"
+        f"aihub={used_sents:,}, col={col_used:,} (kept_tok={col_kept:,}), "
+        f"ko_grams={len(ko_grams_out):,}, syll_bi={len(syll_bi_out):,}, "
+        f"syll_tri={len(syll_tri_out):,}, ko_vocab={len(ko_word_logp):,}"
     )
 
 
@@ -372,10 +465,16 @@ def build_channel() -> dict:
 def main() -> None:
     forbidden = load_forbidden_sentences()
     clean_sents = load_aihub_clean_sentences(forbidden)
-    print(f"Collected {len(clean_sents):,} unique clean Korean sentences (0 overlap with dev/test)")
+    colloquial_sents = load_colloquial_sentences(forbidden)
+    typo_noise_set = load_train_typo_noise_set()
+    print(
+        f"Collected {len(clean_sents):,} AI Hub clean sents + "
+        f"{len(colloquial_sents):,} colloquial sents (0 overlap with dev/test, "
+        f"typo_noise_filter={len(typo_noise_set):,})"
+    )
     ch = build_channel()
-    train_one(ROOT / "ml/models/orot_v2_oof.json", clean_sents, oof_mode=True, channel_data=ch)
-    train_one(ROOT / "ml/models/orot_v2_full.json", clean_sents, oof_mode=False, channel_data=ch)
+    train_one(ROOT / "ml/models/orot_v2_oof.json", clean_sents, colloquial_sents, typo_noise_set, oof_mode=True, channel_data=ch)
+    train_one(ROOT / "ml/models/orot_v2_full.json", clean_sents, colloquial_sents, typo_noise_set, oof_mode=False, channel_data=ch)
 
 
 if __name__ == "__main__":

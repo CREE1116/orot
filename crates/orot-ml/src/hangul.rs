@@ -200,6 +200,54 @@ pub fn choseong_to_keys(s: &str) -> String {
         .collect()
 }
 
+fn split_jung(j: char) -> Option<(char, char)> {
+    Some(match j {
+        'ㅘ' => ('ㅗ', 'ㅏ'),
+        'ㅙ' => ('ㅗ', 'ㅐ'),
+        'ㅚ' => ('ㅗ', 'ㅣ'),
+        'ㅝ' => ('ㅜ', 'ㅓ'),
+        'ㅞ' => ('ㅜ', 'ㅔ'),
+        'ㅟ' => ('ㅜ', 'ㅣ'),
+        'ㅢ' => ('ㅡ', 'ㅣ'),
+        _ => return None,
+    })
+}
+
+/// 완성형 한글/자모 문자열을 두벌식 QWERTY 키열로 분해.
+pub fn text_to_keys(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for ch in s.chars() {
+        if ('가'..='힣').contains(&ch) {
+            let code = (ch as u32) - 0xAC00;
+            let cho = CHO[(code / 588) as usize];
+            let jung = JUNG[((code % 588) / 28) as usize];
+            let jong = JONG[(code % 28) as usize];
+            if let Some(k) = jamo_to_key(cho) {
+                out.push(k);
+            }
+            if let Some((j1, j2)) = split_jung(jung) {
+                if let Some(k1) = jamo_to_key(j1) { out.push(k1); }
+                if let Some(k2) = jamo_to_key(j2) { out.push(k2); }
+            } else if let Some(k) = jamo_to_key(jung) {
+                out.push(k);
+            }
+            if jong != '\0' {
+                if let Some((j1, j2)) = split_jong(jong) {
+                    if let Some(k1) = jamo_to_key(j1) { out.push(k1); }
+                    if let Some(k2) = jamo_to_key(j2) { out.push(k2); }
+                } else if let Some(k) = jamo_to_key(jong) {
+                    out.push(k);
+                }
+            }
+        } else if let Some(k) = jamo_to_key(ch) {
+            out.push(k);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn split_jong(j: char) -> Option<(char, char)> {
     Some(match j {
         'ㄳ' => ('ㄱ', 'ㅅ'),

@@ -1,9 +1,16 @@
-//! 오롯(Orot) v2 통합 빔 격자 디코더 (Rust `Advisor` 구현체).
+//! 오롯(Orot) v4 — 단일 혼합 생성 확률 + 어휘-격자 통합 디코더 (Pure-std Rust `Advisor`).
 //!
-//! - 단일 빔 격자 안에서 한/영 분절 + 두벌식 물리 오타 6종 + 편집거리 2 + 오타 낀 혼합어 통합 탐색
-//! - 파라메트릭 물리 오타 채널 (거리·손가락·행·손 패턴 + Δt 버킷)
-//! - Cost-Augmented Structured Perceptron으로 학습된 로그선형 판별 가중치
-//! - 계층적 온라인 개인화 (Exact -> 키 3-gram -> 최근 단어 캐시)
+//! 핵심 원리 (32개 보정 피처 -> 14개 순수 직교 피처로 단순화):
+//!   1. 한/영 단일 혼합 생성 언어모델 P_LM(Y):
+//!        P_LM(Y) = logaddexp(log(λ) + log P_vocab/morph(Y),
+//!                            log(1-λ) + log P_subword(Y))
+//!      - 한글 P_subword: 음절 3-gram + 초성×중성×종성 분해 음운 백오프
+//!      - 영어 P_subword: 약어 오염 정제된 문자 4-gram
+//!   2. 후보 생성과 단일 확률 채점의 깔끔한 분리:
+//!      - 1-Delete SymSpell 어휘 역색인 (긴 단어 오타·선행 낱자모 오입력 포착)
+//!      - 로컬 물리 1-edit (깨진 OOV 한글 복구)
+//!      - 최대 2구간(전환 <= 1) 혼합어 생성기 (EN+조사, 한글+EN)
+//!   3. 계층적 온라인 개인화 (Exact -> 키 3-gram -> 최근 단어 캐시)
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -11,7 +18,17 @@ use std::hash::{BuildHasherDefault, Hasher};
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
-/// Pure-std 고속 비암호학적 해셔 (FxHash) — SipHash 대비 정수/짧은 키 조회 4~5배 빠름.
+use crate::channel::ParametricChannel;
+use crate::hangul::{
+    adjacent_keys, choseong_to_keys, keys_to_hangul, shift_pair, text_to_keys,
+};
+use crate::personal::PersonalModel;
+use crate::types::{
+    Advisor, AdvisorContext, AppProfile, Feedback, KeyStroke, Mode, PrevWord, ScoreBreakdown,
+    Suggestion, SuggestionReason,
+};
+
+/// Pure-std 고속 비암호학적 해셔 (FxHash).
 #[derive(Default)]
 struct FxHasher(u64);
 
@@ -39,47 +56,61 @@ impl Hasher for FxHasher {
 type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 type FastSet<K> = HashSet<K, BuildHasherDefault<FxHasher>>;
 
-use crate::channel::{
-    ParametricChannel, KO_COMMON_JONG_KEYS, KO_CONSONANT_KEYS, KO_VOWEL_KEYS,
-};
-use crate::hangul::{
-    choseong_to_keys, flush_hangul_stage, keys_to_hangul, shift_pair, step_hangul_stage,
-    HangulStage,
-};
-use crate::personal::PersonalModel;
-use crate::types::{
-    Advisor, AdvisorContext, AppProfile, Feedback, KeyStroke, Mode, PrevWord, ScoreBreakdown,
-    Suggestion, SuggestionReason,
-};
+pub const NUM_FEATURES: usize = 14;
 
-pub const NUM_FEATURES: usize = 32;
-const SYLL_CENTER: f32 = -5.5;
+const LOG_LAM: f32 = -0.16251893; // ln(0.85)
+const LOG_1_LAM: f32 = -1.89712;  // ln(0.15)
 
 const DEFAULT_WEIGHTS: [f32; NUM_FEATURES] = [
-    1.0, 0.85, 1.0, 1.0, 1.0, 1.0,
-    0.85, 0.85, 0.95, 0.95, 1.0, 0.80,
-    -1.2, -3.8, -0.6, -6.0, 1.0, 2.2,
-    1.8, 0.4, -2.5, -2.0, -3.5,
-    -1.5, 1.5, 0.8,
-    1.2, 0.5, -3.0, -4.0, -3.0, -4.0,
+    4.95,  // 0: lm_prob
+    4.07,  // 1: ch_shift
+    7.21,  // 2: ch_trans
+    7.50,  // 3: ch_sub
+    8.85,  // 4: ch_del
+    4.17,  // 5: ch_ins
+    2.41,  // 6: ch_dtap
+    -4.95, // 7: num_edits
+    -16.9, // 8: num_switches
+    -11.7, // 9: broken_jamo
+    3.30,  // 10: ctx_word_bi
+    0.25,  // 11: ctx_mode
+    21.3,  // 12: is_keep
+    7.60,  // 13: keep_mode_match
 ];
 
-#[derive(Debug, Clone)]
-struct BeamState {
-    lang: u8, // 0=KO, 1=EN
-    seg_keys: [u8; 32],
-    seg_len: u8,
-    last3: [u8; 3],
-    last3_len: u8,
-    prev_syll: char,
-    last_syll: char,
-    hst: HangulStage,
-    edits: u8,
-    inserts: u8,
-    switches: u8,
-    segments: Vec<(u8, String)>, // (lang, rendered_text)
-    feats: [f32; NUM_FEATURES],
-    score: f32,
+#[inline]
+fn logaddexp(a: f32, b: f32) -> f32 {
+    if a == f32::NEG_INFINITY {
+        return b;
+    }
+    if b == f32::NEG_INFINITY {
+        return a;
+    }
+    let m = a.max(b);
+    m + ((a - m).exp() + (b - m).exp()).ln()
+}
+
+#[inline]
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+#[inline]
+fn hash_del1(bytes: &[u8], skip: usize) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if idx == skip {
+            continue;
+        }
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
 }
 
 #[inline]
@@ -91,7 +122,6 @@ fn norm_key_for_lang(b: u8, lang: u8) -> u8 {
     }
 }
 
-/// 6비트 문자 코드 (1..=36) -> 4키를 u32(24비트)에 무충돌 패킹!
 #[inline]
 fn char_code(b: u8) -> u32 {
     match b {
@@ -103,7 +133,6 @@ fn char_code(b: u8) -> u32 {
         b'T' => 31,
         b'O' => 32,
         b'P' => 33,
-        b'A'..=b'Z' => (b - b'A') as u32 + 1,
         b'^' => 34,
         b'$' => 35,
         _ => 36,
@@ -119,16 +148,233 @@ fn pack_gram(bytes: &[u8]) -> u32 {
     acc
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct RecombKey {
-    lang: u8,
-    hst: HangulStage,
-    last2: [u8; 2],
-    last_syll: char,
+#[inline]
+fn is_clean_en_case(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.is_empty() {
+        return false;
+    }
+    let all_lower = b.iter().all(|c| c.is_ascii_lowercase());
+    let all_upper = b.len() >= 2 && b.iter().all(|c| c.is_ascii_uppercase());
+    let title = b[0].is_ascii_uppercase() && b[1..].iter().all(|c| c.is_ascii_lowercase());
+    all_lower || all_upper || title
+}
+
+#[derive(Debug, Clone)]
+struct Hypothesis {
+    text: String,
+    mode: Mode,
     edits: u8,
     switches: u8,
-    seg_cnt: u8,
-    en_tail: [u8; 2],
+    feats: [f32; NUM_FEATURES],
+    score: f32,
+}
+
+/// 관측 키열 obs -> 정답 키열 cor 사이의 최소 물리 편집 정렬(OSA, 최대 max_edits).
+fn align_physical_edits(
+    obs: &[u8],
+    cor: &[u8],
+    channel: &ParametricChannel,
+    max_edits: u8,
+) -> Option<(u8, [f32; 6])> {
+    let lo = obs.len();
+    let lc = cor.len();
+    if lo.abs_diff(lc) > max_edits as usize {
+        return None;
+    }
+    if obs == cor {
+        return Some((0, [0.0; 6]));
+    }
+
+    let sub_lp = |o: u8, c: u8| -> Option<f32> {
+        let cl = c.to_ascii_lowercase();
+        let ol = o.to_ascii_lowercase();
+        if !adjacent_keys(cl).contains(&ol) {
+            return None;
+        }
+        for &(k2, dlp) in channel.neighbors_of(ol) {
+            if k2 == cl {
+                return Some(channel.sub_cost(dlp));
+            }
+        }
+        Some(channel.sub_cost(-3.5))
+    };
+
+    // 고속 경로: 길이 동일, 1~2자리 차이
+    if lo == lc {
+        let mut d0 = usize::MAX;
+        let mut d1 = usize::MAX;
+        let mut dcnt = 0usize;
+        for i in 0..lo {
+            if obs[i] != cor[i] {
+                if dcnt == 0 {
+                    d0 = i;
+                } else if dcnt == 1 {
+                    d1 = i;
+                }
+                dcnt += 1;
+                if dcnt > 2 {
+                    break;
+                }
+            }
+        }
+        if dcnt == 1 {
+            let o = obs[d0];
+            let c = cor[d0];
+            let mut ch = [0.0f32; 6];
+            if o.eq_ignore_ascii_case(&c) {
+                ch[0] = channel.shift_cost(o, None);
+                return Some((1, ch));
+            }
+            if let Some(lp) = sub_lp(o, c) {
+                ch[2] = lp;
+                return Some((1, ch));
+            }
+            return None;
+        }
+        if dcnt == 2 && d1 == d0 + 1 {
+            if obs[d0] == cor[d1] && obs[d1] == cor[d0] {
+                let mut ch = [0.0f32; 6];
+                ch[1] = channel.transpose_cost(obs[d0], obs[d1], None);
+                return Some((1, ch));
+            }
+            if obs[d0].eq_ignore_ascii_case(&cor[d0]) && obs[d1].eq_ignore_ascii_case(&cor[d1]) {
+                let mut ch = [0.0f32; 6];
+                ch[0] = channel.shift_cost(obs[d0], None) + channel.shift_cost(obs[d1], None) * 0.35;
+                return Some((1, ch));
+            }
+        }
+    }
+
+    // 일반 대역폭 OSA DP (lo, lc <= 24)
+    if lo > 24 || lc > 24 {
+        return None;
+    }
+    const NEG: f32 = -1e9;
+    let mut dp_cost = [[NEG; 25]; 25];
+    let mut dp_ed = [[255u8; 25]; 25];
+    let mut dp_ch = [[[0.0f32; 6]; 25]; 25];
+    dp_cost[0][0] = 0.0;
+    dp_ed[0][0] = 0;
+
+    let me = max_edits as usize;
+    for i in 0..=lo {
+        let j_lo = i.saturating_sub(me);
+        let j_hi = (i + me).min(lc);
+        for j in j_lo..=j_hi {
+            let cost = dp_cost[i][j];
+            if cost <= NEG * 0.5 {
+                continue;
+            }
+            let ed = dp_ed[i][j];
+            let ch = dp_ch[i][j];
+
+            // 1) 일치 / Shift / 인접 치환
+            if i < lo && j < lc {
+                let o = obs[i];
+                let c = cor[j];
+                if o == c {
+                    if cost > dp_cost[i + 1][j + 1] {
+                        dp_cost[i + 1][j + 1] = cost;
+                        dp_ed[i + 1][j + 1] = ed;
+                        dp_ch[i + 1][j + 1] = ch;
+                    }
+                } else if ed < max_edits {
+                    if o.eq_ignore_ascii_case(&c) {
+                        let lp = channel.shift_cost(o, None);
+                        if cost + lp > dp_cost[i + 1][j + 1] {
+                            let mut nch = ch;
+                            nch[0] += lp;
+                            dp_cost[i + 1][j + 1] = cost + lp;
+                            dp_ed[i + 1][j + 1] = ed + 1;
+                            dp_ch[i + 1][j + 1] = nch;
+                        }
+                    } else if let Some(lp) = sub_lp(o, c) {
+                        if cost + lp > dp_cost[i + 1][j + 1] {
+                            let mut nch = ch;
+                            nch[2] += lp;
+                            dp_cost[i + 1][j + 1] = cost + lp;
+                            dp_ed[i + 1][j + 1] = ed + 1;
+                            dp_ch[i + 1][j + 1] = nch;
+                        }
+                    }
+                }
+            }
+
+            // 2) 도치
+            if ed < max_edits
+                && i + 1 < lo
+                && j + 1 < lc
+                && obs[i] == cor[j + 1]
+                && obs[i + 1] == cor[j]
+                && obs[i] != obs[i + 1]
+            {
+                let lp = channel.transpose_cost(obs[i], obs[i + 1], None);
+                if cost + lp > dp_cost[i + 2][j + 2] {
+                    let mut nch = ch;
+                    nch[1] += lp;
+                    dp_cost[i + 2][j + 2] = cost + lp;
+                    dp_ed[i + 2][j + 2] = ed + 1;
+                    dp_ch[i + 2][j + 2] = nch;
+                }
+            }
+
+            // 3) 관측 삭제 / 중복 연타 제거
+            if ed < max_edits && i < lo {
+                let prev_c = if i > 0 { Some(obs[i - 1]) } else { None };
+                let next_c = if i + 1 < lo { Some(obs[i + 1]) } else { None };
+                let (is_dtap, lp) = channel.delete_cost(obs[i], prev_c, next_c, None);
+                if cost + lp > dp_cost[i + 1][j] {
+                    let mut nch = ch;
+                    if is_dtap {
+                        nch[5] += lp;
+                    } else {
+                        nch[3] += lp;
+                    }
+                    dp_cost[i + 1][j] = cost + lp;
+                    dp_ed[i + 1][j] = ed + 1;
+                    dp_ch[i + 1][j] = nch;
+                }
+            }
+
+            // 4) 끝 2키 음절 반복 제거
+            if ed < max_edits
+                && i + 2 == lo
+                && j == lc
+                && i >= 2
+                && obs[i] == obs[i - 2]
+                && obs[i + 1] == obs[i - 1]
+            {
+                let (_, lp_base) = channel.delete_cost(obs[i], Some(obs[i]), None, None);
+                let lp = lp_base * 1.15;
+                if cost + lp > dp_cost[i + 2][j] {
+                    let mut nch = ch;
+                    nch[5] += lp;
+                    dp_cost[i + 2][j] = cost + lp;
+                    dp_ed[i + 2][j] = ed + 1;
+                    dp_ch[i + 2][j] = nch;
+                }
+            }
+
+            // 5) 누락 복원 (삽입)
+            if ed < max_edits && j < lc {
+                let lp = channel.insert_cost();
+                if cost + lp > dp_cost[i][j + 1] {
+                    let mut nch = ch;
+                    nch[4] += lp;
+                    dp_cost[i][j + 1] = cost + lp;
+                    dp_ed[i][j + 1] = ed + 1;
+                    dp_ch[i][j + 1] = nch;
+                }
+            }
+        }
+    }
+
+    if dp_cost[lo][lc] <= NEG * 0.5 {
+        None
+    } else {
+        Some((dp_ed[lo][lc], dp_ch[lo][lc]))
+    }
 }
 
 pub struct OrotAdvisor {
@@ -155,21 +401,20 @@ pub struct OrotAdvisor {
     p_jong: [f32; 28],
 
     word_bi: FastMap<String, f32>,
-    bound_syll_bi: FastMap<(char, char), f32>,
-    bound_syll_ctx: FastMap<char, f32>,
-
     ko_word_logp: FastMap<String, f32>,
     en_word_logp: FastMap<String, f32>,
-    en_valid_onsets: FastSet<String>,
-    en_valid_codas: FastSet<String>,
     ko_suffixes: FastSet<String>,
+    ko_suffix_keys: Vec<(String, String)>, // (suffix, keys)
     choseong_keys: FastMap<String, String>,
+
+    // SymSpell 1-Delete 역색인 (로드 시 자동 구축, .orot 크기 증가 0)
+    sym_words: Vec<(String, String, f32)>, // (word, keys, logp) 내림차순
+    sym_exact: FastMap<u64, Vec<u32>>,
+    sym_del1: FastMap<u64, Vec<u32>>,
 
     channel: ParametricChannel,
     personal: PersonalModel,
-
     mid_margin: f32,
-    beam_slots: [usize; 3],
 }
 
 impl OrotAdvisor {
@@ -180,27 +425,40 @@ impl OrotAdvisor {
 
     pub fn load_from_reader<R: BufRead>(reader: R) -> io::Result<Self> {
         let mut model_name = String::from("orot");
-        let mut model_version = String::from("v2");
+        let mut model_version = String::from("v4");
         let mut beta_key = 30.0f32;
         let mut beta_syll = 15.0f32;
         let mut beta_syll_tri = 10.0f32;
         let mut weights = DEFAULT_WEIGHTS;
-        let mut ko_grams: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(50_000, Default::default());
-        let mut en_grams: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(55_000, Default::default());
-        let mut ko_ctx: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(15_000, Default::default());
-        let mut en_ctx: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(18_000, Default::default());
-        let mut syll_uni: FastMap<char, f32> = FastMap::with_capacity_and_hasher(2_000, Default::default());
-        let mut syll_bi: FastMap<(char, char), f32> = FastMap::with_capacity_and_hasher(36_000, Default::default());
-        let mut syll_ctx: FastMap<char, f32> = FastMap::with_capacity_and_hasher(2_000, Default::default());
-        let mut syll_tri: FastMap<(char, char, char), f32> = FastMap::with_capacity_and_hasher(50_000, Default::default());
-        let mut syll_tri_ctx: FastMap<(char, char), f32> = FastMap::with_capacity_and_hasher(25_000, Default::default());
-        let mut word_bi: FastMap<String, f32> = FastMap::with_capacity_and_hasher(32_000, Default::default());
-        let mut bound_syll_bi: FastMap<(char, char), f32> = FastMap::with_capacity_and_hasher(24_000, Default::default());
-        let mut bound_syll_ctx: FastMap<char, f32> = FastMap::with_capacity_and_hasher(2_000, Default::default());
-        let mut ko_word_logp: FastMap<String, f32> = FastMap::with_capacity_and_hasher(48_000, Default::default());
-        let mut en_word_logp: FastMap<String, f32> = FastMap::with_capacity_and_hasher(48_000, Default::default());
-        let mut ko_suffixes: FastSet<String> = FastSet::with_capacity_and_hasher(128, Default::default());
-        let mut choseong_keys: FastMap<String, String> = FastMap::with_capacity_and_hasher(32, Default::default());
+
+        let mut ko_grams: FastMap<u32, f32> =
+            FastMap::with_capacity_and_hasher(50_000, Default::default());
+        let mut en_grams: FastMap<u32, f32> =
+            FastMap::with_capacity_and_hasher(55_000, Default::default());
+        let mut ko_ctx: FastMap<u32, f32> =
+            FastMap::with_capacity_and_hasher(15_000, Default::default());
+        let mut en_ctx: FastMap<u32, f32> =
+            FastMap::with_capacity_and_hasher(18_000, Default::default());
+        let mut syll_uni: FastMap<char, f32> =
+            FastMap::with_capacity_and_hasher(2_200, Default::default());
+        let mut syll_bi: FastMap<(char, char), f32> =
+            FastMap::with_capacity_and_hasher(36_000, Default::default());
+        let mut syll_ctx: FastMap<char, f32> =
+            FastMap::with_capacity_and_hasher(2_200, Default::default());
+        let mut syll_tri: FastMap<(char, char, char), f32> =
+            FastMap::with_capacity_and_hasher(50_000, Default::default());
+        let mut syll_tri_ctx: FastMap<(char, char), f32> =
+            FastMap::with_capacity_and_hasher(25_000, Default::default());
+        let mut word_bi: FastMap<String, f32> =
+            FastMap::with_capacity_and_hasher(60_000, Default::default());
+        let mut ko_word_logp: FastMap<String, f32> =
+            FastMap::with_capacity_and_hasher(170_000, Default::default());
+        let mut en_word_logp: FastMap<String, f32> =
+            FastMap::with_capacity_and_hasher(80_000, Default::default());
+        let mut ko_suffixes: FastSet<String> =
+            FastSet::with_capacity_and_hasher(128, Default::default());
+        let mut choseong_keys: FastMap<String, String> =
+            FastMap::with_capacity_and_hasher(32, Default::default());
         let mut op_logp = HashMap::with_capacity(16);
         let mut adj_sub_logp = HashMap::with_capacity(256);
 
@@ -221,15 +479,15 @@ impl OrotAdvisor {
                     if let Some((k, v)) = line.split_once('\t') {
                         match k {
                             "name" => {
-                                let trimmed = v.trim();
-                                if !trimmed.is_empty() {
-                                    model_name = trimmed.to_string();
+                                let t = v.trim();
+                                if !t.is_empty() {
+                                    model_name = t.to_string();
                                 }
                             }
                             "version" => {
-                                let trimmed = v.trim();
-                                if !trimmed.is_empty() {
-                                    model_version = trimmed.to_string();
+                                let t = v.trim();
+                                if !t.is_empty() {
+                                    model_version = t.to_string();
                                 }
                             }
                             "format" => {}
@@ -286,9 +544,11 @@ impl OrotAdvisor {
                 "[SYLL_BI]" => {
                     if let Some((bg, v)) = line.split_once('\t') {
                         let mut it = bg.chars();
-                        if let (Some(c1), Some(c2), Ok(val)) = (it.next(), it.next(), v.parse::<f32>()) {
-                            syll_bi.insert((c1, c2), val);
+                        if let (Some(c1), Some(c2), Ok(val)) =
+                            (it.next(), it.next(), v.parse::<f32>())
+                        {
                             *syll_ctx.entry(c1).or_insert(0.0) += val;
+                            syll_bi.insert((c1, c2), val);
                         }
                     }
                 }
@@ -298,8 +558,8 @@ impl OrotAdvisor {
                         if let (Some(c1), Some(c2), Some(c3), Ok(val)) =
                             (it.next(), it.next(), it.next(), v.parse::<f32>())
                         {
-                            syll_tri.insert((c1, c2, c3), val);
                             *syll_tri_ctx.entry((c1, c2)).or_insert(0.0) += val;
+                            syll_tri.insert((c1, c2, c3), val);
                         }
                     }
                 }
@@ -307,15 +567,6 @@ impl OrotAdvisor {
                     if let Some((k, v)) = line.split_once('\t') {
                         if let Ok(val) = v.parse::<f32>() {
                             word_bi.insert(k.to_string(), val);
-                        }
-                    }
-                }
-                "[BOUND_BI]" => {
-                    if let Some((bg, v)) = line.split_once('\t') {
-                        let mut it = bg.chars();
-                        if let (Some(c1), Some(c2), Ok(val)) = (it.next(), it.next(), v.parse::<f32>()) {
-                            bound_syll_bi.insert((c1, c2), val);
-                            *bound_syll_ctx.entry(c1).or_insert(0.0) += val;
                         }
                     }
                 }
@@ -403,41 +654,53 @@ impl OrotAdvisor {
             p_jong[j] = jong_c[j] / jong_tot;
         }
 
-        // 영어 유효 시작/끝 자음군(onset/coda) 자동 추출
-        let mut onset_cnt: FastMap<String, u32> = FastMap::default();
-        let mut coda_cnt: FastMap<String, u32> = FastMap::default();
-        for (w, &lp) in &en_word_logp {
-            let b = w.as_bytes();
-            if lp > -11.0
-                && b.len() >= 3
-                && b.iter().any(|&c| matches!(c, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'))
-            {
-                let mut i = 0usize;
-                while i < b.len() && !matches!(b[i], b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
-                    i += 1;
+        let ko_suffix_keys: Vec<(String, String)> = ko_suffixes
+            .iter()
+            .map(|s| (s.clone(), text_to_keys(s)))
+            .collect();
+
+        // SymSpell 1-Delete 역색인 구축 (빈도 내림차순)
+        let mut items: Vec<(String, f32)> = ko_word_logp
+            .iter()
+            .filter_map(|(w, &lp)| {
+                let clen = w.chars().count();
+                if (2..=8).contains(&clen) {
+                    Some((w.clone(), lp))
+                } else {
+                    None
                 }
-                if i >= 2 {
-                    *onset_cnt.entry(w[..i].to_string()).or_insert(0) += 1;
+            })
+            .collect();
+        items.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+        let mut sym_words: Vec<(String, String, f32)> = Vec::with_capacity(items.len());
+        let mut sym_exact: FastMap<u64, Vec<u32>> =
+            FastMap::with_capacity_and_hasher(items.len(), Default::default());
+        let mut sym_del1: FastMap<u64, Vec<u32>> =
+            FastMap::with_capacity_and_hasher(items.len() * 4, Default::default());
+
+        for (w, lp) in items {
+            let k = text_to_keys(&w);
+            let kb = k.as_bytes();
+            if !(3..=22).contains(&kb.len()) || !kb.iter().all(|b| b.is_ascii_alphabetic()) {
+                continue;
+            }
+            let wid = sym_words.len() as u32;
+            let kl: Vec<u8> = kb.iter().map(|b| b.to_ascii_lowercase()).collect();
+            let h0 = hash_bytes(&kl);
+            sym_exact.entry(h0).or_default().push(wid);
+            for i in 0..kl.len() {
+                if i > 0 && kl[i] == kl[i - 1] {
+                    continue;
                 }
-                let mut j = b.len();
-                while j > 0 && !matches!(b[j - 1], b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
-                    j -= 1;
-                }
-                if b.len() - j >= 2 {
-                    *coda_cnt.entry(w[j..].to_string()).or_insert(0) += 1;
+                let hd = hash_del1(&kl, i);
+                let bucket = sym_del1.entry(hd).or_default();
+                if bucket.len() < 24 {
+                    bucket.push(wid);
                 }
             }
+            sym_words.push((w, k, lp));
         }
-        let en_valid_onsets: FastSet<String> = onset_cnt
-            .into_iter()
-            .filter(|&(_, v)| v >= 3)
-            .map(|(k, _)| k)
-            .collect();
-        let en_valid_codas: FastSet<String> = coda_cnt
-            .into_iter()
-            .filter(|&(_, v)| v >= 3)
-            .map(|(k, _)| k)
-            .collect();
 
         let channel = ParametricChannel::new(&op_logp, &adj_sub_logp);
 
@@ -462,18 +725,17 @@ impl OrotAdvisor {
             p_jung,
             p_jong,
             word_bi,
-            bound_syll_bi,
-            bound_syll_ctx,
             ko_word_logp,
             en_word_logp,
-            en_valid_onsets,
-            en_valid_codas,
             ko_suffixes,
+            ko_suffix_keys,
             choseong_keys,
+            sym_words,
+            sym_exact,
+            sym_del1,
             channel,
             personal: PersonalModel::default(),
             mid_margin: 8.5,
-            beam_slots: [12, 16, 8],
         })
     }
 
@@ -495,7 +757,6 @@ impl OrotAdvisor {
         }
     }
 
-    /// 새 모델(.orot / 구형 .dat)을 검증 후 개인화 데이터를 보존하며 원자적으로 교체한다.
     pub fn reload_from_path<P: AsRef<Path>>(&mut self, path: P) -> io::Result<()> {
         let mut next = Self::load_from_path(path)?;
         std::mem::swap(&mut next.personal, &mut self.personal);
@@ -540,6 +801,9 @@ impl OrotAdvisor {
         s
     }
 
+    // ------------------------------------------------------------------
+    // 단일 혼합 생성 언어모델 P_LM(Y)
+    // ------------------------------------------------------------------
     #[inline]
     fn step_key_logp(&self, last3: &[u8; 3], last3_len: u8, next_b: u8, lang: u8) -> f32 {
         let mut buf = [0u8; 4];
@@ -568,65 +832,24 @@ impl OrotAdvisor {
         p.ln()
     }
 
-    fn raw_key_logp(&self, keys: &[u8], lang: u8, at_start: bool, at_end: bool) -> f32 {
-        let mut last3 = [0u8; 3];
-        let mut last3_len = 0u8;
-        if at_start {
-            last3[0] = b'^';
-            last3_len = 1;
-        }
+    fn raw_key_logp(&self, keys: &[u8], lang: u8) -> f32 {
+        let mut last3 = [b'^', 0, 0];
+        let mut last3_len = 1u8;
         let mut tot = 0.0f32;
         for &b in keys {
             tot += self.step_key_logp(&last3, last3_len, b, lang);
-            Self::push_last3(&mut last3, &mut last3_len, norm_key_for_lang(b, lang));
-        }
-        if at_end {
-            tot += self.step_key_logp(&last3, last3_len, b'$', lang);
-        }
-        tot
-    }
-
-    #[inline]
-    fn push_last3(last3: &mut [u8; 3], len: &mut u8, b: u8) {
-        if *len < 3 {
-            last3[*len as usize] = b;
-            *len += 1;
-        } else {
-            last3[0] = last3[1];
-            last3[1] = last3[2];
-            last3[2] = b;
-        }
-    }
-
-    fn is_bad_en_cluster(&self, low: &str) -> bool {
-        let b = low.as_bytes();
-        let n = b.len();
-        let mut i = 0usize;
-        while i < n && !matches!(b[i], b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
-            i += 1;
-        }
-        if i >= 2 && !self.en_valid_onsets.contains(&low[..i]) {
-            return true;
-        }
-        let mut j = n;
-        while j > 0 && !matches!(b[j - 1], b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
-            j -= 1;
-        }
-        if n - j >= 2 && !self.en_valid_codas.contains(&low[j..]) {
-            return true;
-        }
-        let mut run = 0usize;
-        for &c in b {
-            if matches!(c, b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
-                run = 0;
+            let nb = norm_key_for_lang(b, lang);
+            if last3_len < 3 {
+                last3[last3_len as usize] = nb;
+                last3_len += 1;
             } else {
-                run += 1;
-                if run >= 4 {
-                    return true;
-                }
+                last3[0] = last3[1];
+                last3[1] = last3[2];
+                last3[2] = nb;
             }
         }
-        false
+        tot += self.step_key_logp(&last3, last3_len, b'$', lang);
+        tot
     }
 
     #[inline]
@@ -651,24 +874,40 @@ impl OrotAdvisor {
         }
         if prev2_s != '\0' {
             if let Some(&tri_ctx) = self.syll_tri_ctx.get(&(prev2_s, prev_s)) {
-                let c_tri = self.syll_tri.get(&(prev2_s, prev_s, cur_s)).copied().unwrap_or(0.0);
+                let c_tri = self
+                    .syll_tri
+                    .get(&(prev2_s, prev_s, cur_s))
+                    .copied()
+                    .unwrap_or(0.0);
                 let bt = self.beta_syll_tri;
                 let bt_eff = bt.max(0.05 * tri_ctx);
                 p = (c_tri + bt_eff * p) / (tri_ctx + bt_eff);
             }
         }
-        p.ln() - SYLL_CENTER
+        p.ln()
     }
 
-    fn morph_ko_vocab_logp(&self, word: &str) -> (Option<f32>, bool) {
-        if let Some(&wl) = self.ko_word_logp.get(word) {
-            return (Some(wl), false);
+    fn ko_syll_seq_logp(&self, word: &str) -> f32 {
+        let mut p2 = '\0';
+        let mut p1 = '^';
+        let mut tot = 0.0f32;
+        for ch in word.chars() {
+            tot += self.step_syll_logp(p2, p1, ch);
+            p2 = p1;
+            p1 = ch;
         }
-        let chars: Vec<char> = word.chars().collect();
-        let n = chars.len();
-        if n >= 2 {
+        tot += self.step_syll_logp(p2, p1, '$');
+        tot
+    }
+
+    fn morph_ko_vocab_logp(&self, word: &str) -> f32 {
+        if let Some(&wl) = self.ko_word_logp.get(word) {
+            return wl;
+        }
+        let n = word.chars().count();
+        if n >= 3 {
             for suf_len in [3usize, 2, 1] {
-                if n > suf_len {
+                if n >= suf_len + 2 {
                     let split_byte = word
                         .char_indices()
                         .nth(n - suf_len)
@@ -678,39 +917,52 @@ impl OrotAdvisor {
                     let suf = &word[split_byte..];
                     if self.ko_suffixes.contains(suf) {
                         if let Some(&sw) = self.ko_word_logp.get(stem) {
-                            if sw > -12.5 {
-                                return (Some(sw), true);
+                            if sw > -13.5 {
+                                return sw - 2.5;
                             }
                         }
                     }
                 }
             }
         }
-        (None, false)
+        f32::NEG_INFINITY
     }
 
-    fn word_context_scores(&self, prev_ko: &str, cand_text: &str, cand_mode: Mode) -> (f32, f32) {
-        if cand_mode != Mode::Korean || prev_ko.is_empty() || cand_text.is_empty() {
-            return (0.0, 0.0);
-        }
-        let mut key = String::with_capacity(prev_ko.len() + 1 + cand_text.len());
-        key.push_str(prev_ko);
-        key.push(' ');
-        key.push_str(cand_text);
-        let wb = self.word_bi.get(&key).copied().unwrap_or(0.0);
-
-        let last_p = prev_ko.chars().last().unwrap_or('\0');
-        let first_c = cand_text.chars().next().unwrap_or('\0');
-        let bs = if ('가'..='힣').contains(&last_p) && ('가'..='힣').contains(&first_c) {
-            let uni_tot = self.syll_uni_total + 2500.0;
-            let p_uni = (self.syll_uni.get(&first_c).copied().unwrap_or(0.0) + 0.5) / uni_tot;
-            let c_bi = self.bound_syll_bi.get(&(last_p, first_c)).copied().unwrap_or(0.0);
-            let c_ctx = self.bound_syll_ctx.get(&last_p).copied().unwrap_or(0.0);
-            ((c_bi + 20.0 * p_uni) / (c_ctx + 20.0)).ln() - p_uni.ln()
+    fn segment_lm_logp(
+        &self,
+        lang: u8,
+        seg_keys: &str,
+        rendered: &str,
+        broken: usize,
+        is_whole: bool,
+        is_final: bool,
+    ) -> f32 {
+        if lang == 0 {
+            if is_whole && self.choseong_keys.contains_key(&seg_keys.to_ascii_lowercase()) {
+                return -7.5;
+            }
+            if broken > 0 {
+                return LOG_1_LAM + self.raw_key_logp(seg_keys.as_bytes(), 0);
+            }
+            if !is_whole && is_final && self.ko_suffixes.contains(rendered) {
+                return -2.5;
+            }
+            let v_lp = self.morph_ko_vocab_logp(rendered);
+            let s_lp = self.ko_syll_seq_logp(rendered);
+            logaddexp(LOG_LAM + v_lp, LOG_1_LAM + s_lp)
         } else {
-            0.0
-        };
-        (wb, bs)
+            let low = seg_keys.to_ascii_lowercase();
+            let is_upper = seg_keys.len() >= 2 && seg_keys.bytes().all(|b| b.is_ascii_uppercase());
+            let v_lp = if let Some(&wl) = self.en_word_logp.get(&low) {
+                wl
+            } else if is_upper {
+                -9.5
+            } else {
+                f32::NEG_INFINITY
+            };
+            let s_lp = self.raw_key_logp(seg_keys.as_bytes(), 1);
+            logaddexp(LOG_LAM + v_lp, LOG_1_LAM + s_lp)
+        }
     }
 
     fn context_bias(&self, prev_words: &[PrevWord], app_profile: AppProfile) -> f32 {
@@ -735,773 +987,660 @@ impl OrotAdvisor {
         bias
     }
 
-    fn emit_key(
+    #[allow(clippy::too_many_arguments)]
+    fn score_candidate(
         &self,
-        st: &BeamState,
-        emit_b: u8,
-        feat_idx: Option<usize>,
-        feat_val: f32,
-        add_edit: u8,
-        add_ins: u8,
-    ) -> BeamState {
-        let mut feats = st.feats;
-        feats[0] += self.step_key_logp(&st.last3, st.last3_len, emit_b, st.lang);
-        if let Some(fi) = feat_idx {
-            feats[fi] += feat_val;
-        }
-        if add_edit > 0 {
-            feats[12] += add_edit as f32;
-        }
+        segs: &[(u8, &str, &str)], // (lang, seg_keys, rendered)
+        edits: u8,
+        ch_vec: [f32; 6],
+        obs_keys: &str,
+        mode: Mode,
+        keep_text: &str,
+        ctx_bias: f32,
+        prev_ko: &str,
+        pers_ko: f32,
+    ) -> Hypothesis {
+        let n_segs = segs.len();
+        let is_whole = n_segs == 1;
+        let mut lm = 0.0f32;
+        let mut broken = 0usize;
+        let mut text = String::new();
 
-        let mut new_last3 = st.last3;
-        let mut new_last3_len = st.last3_len;
-        Self::push_last3(&mut new_last3, &mut new_last3_len, norm_key_for_lang(emit_b, st.lang));
-
-        let mut new_prev_syll = st.prev_syll;
-        let mut new_last_syll = st.last_syll;
-        let new_hst = if st.lang == 0 {
-            let (nh, closed_s) = step_hangul_stage(st.hst, emit_b);
-            if let Some(cs) = closed_s {
-                feats[1] += self.step_syll_logp(new_prev_syll, new_last_syll, cs);
-                new_prev_syll = new_last_syll;
-                new_last_syll = cs;
-            }
-            nh
-        } else {
-            st.hst
-        };
-
-        let mut seg_keys = st.seg_keys;
-        let mut seg_len = st.seg_len;
-        if (seg_len as usize) < 32 {
-            seg_keys[seg_len as usize] = emit_b;
-            seg_len += 1;
-        }
-
-        BeamState {
-            lang: st.lang,
-            seg_keys,
-            seg_len,
-            last3: new_last3,
-            last3_len: new_last3_len,
-            prev_syll: new_prev_syll,
-            last_syll: new_last_syll,
-            hst: new_hst,
-            edits: st.edits + add_edit,
-            inserts: st.inserts + add_ins,
-            switches: st.switches,
-            segments: st.segments.clone(),
-            feats,
-            score: self.dot(&feats),
-        }
-    }
-
-    fn close_segment(&self, st: &BeamState, is_final: bool) -> Option<BeamState> {
-        if st.seg_len == 0 {
-            return None;
-        }
-        let mut feats = st.feats;
-        let is_whole = st.segments.is_empty() && is_final;
-        let seg_slice = &st.seg_keys[..st.seg_len as usize];
-        let seg_str = std::str::from_utf8(seg_slice).ok()?;
-
-        if is_final {
-            feats[0] += self.step_key_logp(&st.last3, st.last3_len, b'$', st.lang);
-        }
-
-        if st.lang == 0 {
-            let low = seg_str.to_ascii_lowercase();
-            if is_whole {
-                if let Some(slang) = self.choseong_keys.get(&low) {
-                    feats[5] += 4.2;
-                    feats[15] = 0.0;
-                    feats[14] += 1.0;
-                    let mut segs = st.segments.clone();
-                    segs.push((0, slang.clone()));
-                    return Some(BeamState {
-                        lang: 0,
-                        seg_keys: [0; 32],
-                        seg_len: 0,
-                        last3: [0; 3],
-                        last3_len: 0,
-                        prev_syll: '\0',
-                        last_syll: '^',
-                        hst: HangulStage::default(),
-                        edits: st.edits,
-                        inserts: st.inserts,
-                        switches: st.switches,
-                        segments: segs,
-                        feats,
-                        score: self.dot(&feats),
-                    });
-                }
-            }
-
-            let (flushed, extra_broken) = flush_hangul_stage(st.hst);
-            let total_broken = st.hst.broken.saturating_add(extra_broken);
-            let mut prev2_s = st.prev_syll;
-            let mut last_s = st.last_syll;
-            if let Some(fs) = flushed {
-                feats[1] += self.step_syll_logp(prev2_s, last_s, fs);
-                prev2_s = last_s;
-                last_s = fs;
-            }
-            if is_final && last_s != '^' {
-                feats[1] += self.step_syll_logp(prev2_s, last_s, '$');
-            }
-
-            let (rendered, viol) = keys_to_hangul(seg_str);
-            if !is_whole && (!viol.is_empty() || total_broken > 0) {
-                return None;
-            }
-
-            feats[15] += viol.len() as f32;
-            if viol.is_empty() {
-                let (w_lp, is_morph) = self.morph_ko_vocab_logp(&rendered);
-                let scale = if is_morph { 0.85 } else { 1.0 };
-                if is_whole {
-                    if let Some(wl) = w_lp {
-                        feats[2] += (3.2 + 0.22 * wl).max(0.3) * scale;
-                    } else if st.edits > 0 {
-                        feats[20] += 1.0;
-                    }
-                } else if is_final && self.ko_suffixes.contains(&rendered) {
-                    feats[4] += 3.8;
-                } else if let Some(wl) = w_lp {
-                    if rendered.chars().count() >= 2 && wl > -12.0 {
-                        feats[2] += (2.8 + 0.20 * wl).max(0.5) * scale;
-                    } else if rendered.chars().count() < 2 {
-                        return None;
-                    }
-                } else if rendered.chars().count() < 2 {
-                    return None;
-                }
-            }
-
-            feats[14] += 1.0;
-            let mut segs = st.segments.clone();
-            segs.push((0, rendered));
-            Some(BeamState {
-                lang: 0,
-                seg_keys: [0; 32],
-                seg_len: 0,
-                last3: [0; 3],
-                last3_len: 0,
-                prev_syll: '\0',
-                last_syll: '^',
-                hst: HangulStage::default(),
-                edits: st.edits,
-                inserts: st.inserts,
-                switches: st.switches,
-                segments: segs,
-                feats,
-                score: self.dot(&feats),
-            })
-        } else {
-            // EN 분절 닫기 (하드코딩 땜질 제거 -> 순수 구조적 특징으로 표현)
-            let low = seg_str.to_ascii_lowercase();
-            let is_upper = seg_str.len() >= 2 && seg_str.bytes().all(|b| b.is_ascii_uppercase());
-            if seg_str.len() >= 3
-                && !is_upper
-                && !low.bytes().any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'))
+        for (idx, &(lang, sk, rend)) in segs.iter().enumerate() {
+            let is_final = idx + 1 == n_segs;
+            let mut b = 0usize;
+            if lang == 0
+                && !(is_whole && self.choseong_keys.contains_key(&sk.to_ascii_lowercase()))
             {
-                feats[29] += 1.0;
+                let (_, viol) = keys_to_hangul(sk);
+                b = viol.len();
+                broken += b;
             }
-            let ko_broken = !keys_to_hangul(seg_str).1.is_empty();
-            if !is_whole {
-                if seg_str.len() < 2 {
-                    return None;
-                }
-                if seg_str.len() == 2 && !is_upper && !(st.segments.is_empty() && !is_final) {
-                    return None;
-                }
-                let ko_c = self.raw_key_logp(seg_slice, 0, st.segments.is_empty(), is_final);
-                let en_c = self.raw_key_logp(seg_slice, 1, st.segments.is_empty(), is_final);
-                feats[25] += (en_c - ko_c) / seg_str.len() as f32;
-                if seg_str.len() == 2 && !is_upper {
-                    feats[23] += 1.0;
-                }
-                if ko_broken {
-                    feats[24] += 1.0;
-                }
-            }
-
-            let en_known = self
-                .en_word_logp
-                .get(&low)
-                .copied()
-                .filter(|&wl| wl > -11.5);
-            if let Some(wl) = en_known {
-                feats[3] += (3.5 + 0.25 * wl).max(0.5);
-            } else if is_upper {
-                feats[3] += 3.2;
-            } else if !is_whole {
-                feats[28] += 1.0;
-                let has_v = low.bytes().any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u'));
-                if seg_str.len() >= 3 && !has_v && !ko_broken {
-                    return None;
-                }
-            } else {
-                if seg_str.len() >= 3 && !ko_broken {
-                    feats[30] += 1.0;
-                    if self.is_bad_en_cluster(&low) {
-                        feats[31] += 1.0;
-                    }
-                }
-                if st.edits > 0 {
-                    feats[20] += 1.0;
-                }
-            }
-
-            feats[14] += 1.0;
-            let mut segs = st.segments.clone();
-            segs.push((1, seg_str.to_string()));
-            Some(BeamState {
-                lang: 1,
-                seg_keys: [0; 32],
-                seg_len: 0,
-                last3: [0; 3],
-                last3_len: 0,
-                prev_syll: '\0',
-                last_syll: '^',
-                hst: HangulStage::default(),
-                edits: st.edits,
-                inserts: st.inserts,
-                switches: st.switches,
-                segments: segs,
-                feats,
-                score: self.dot(&feats),
-            })
-        }
-    }
-
-    fn prune_beam(&self, states: Vec<BeamState>) -> Vec<BeamState> {
-        let mut best_by_key: FastMap<RecombKey, BeamState> =
-            FastMap::with_capacity_and_hasher(states.len(), Default::default());
-        for st in states {
-            let l = st.last3_len as usize;
-            let last2 = match l {
-                0 => [0, 0],
-                1 => [0, st.last3[0]],
-                2 => [st.last3[0], st.last3[1]],
-                _ => [st.last3[1], st.last3[2]],
-            };
-            let en_tail = if st.lang == 1 {
-                let n = st.seg_len as usize;
-                match n {
-                    0 => [0, 0],
-                    1 => [0, st.seg_keys[0]],
-                    _ => [st.seg_keys[n - 2], st.seg_keys[n - 1]],
-                }
-            } else {
-                [0, 0]
-            };
-            let rkey = RecombKey {
-                lang: st.lang,
-                hst: st.hst,
-                last2,
-                last_syll: st.last_syll,
-                edits: st.edits,
-                switches: st.switches,
-                seg_cnt: st.segments.len() as u8,
-                en_tail,
-            };
-            match best_by_key.get_mut(&rkey) {
-                Some(prev) => {
-                    if st.score > prev.score {
-                        *prev = st;
-                    }
-                }
-                None => {
-                    best_by_key.insert(rkey, st);
-                }
-            }
+            lm += self.segment_lm_logp(lang, sk, rend, b, is_whole, is_final);
+            text.push_str(rend);
         }
 
-        let mut buckets: [Vec<BeamState>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-        for st in best_by_key.into_values() {
-            let idx = (st.edits as usize).min(2);
-            buckets[idx].push(st);
-        }
-
-        let mut out = Vec::with_capacity(64);
-        for (idx, mut b) in buckets.into_iter().enumerate() {
-            let lim = self.beam_slots[idx];
-            if b.len() > lim {
-                b.sort_by(|x, y| y.score.total_cmp(&x.score));
-                b.truncate(lim);
-            }
-            out.extend(b);
-        }
-        out
-    }
-
-    fn keys_to_bytes(keys: &[KeyStroke]) -> Option<Vec<u8>> {
-        if keys.is_empty() {
-            return None;
-        }
-        let mut out = Vec::with_capacity(keys.len());
-        for &ks in keys {
-            let ch = ks.to_char();
-            if !ch.is_ascii_alphabetic() {
-                return None;
-            }
-            out.push(ch as u8);
-        }
-        Some(out)
-    }
-}
-
-impl Advisor for OrotAdvisor {
-    fn on_key(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
-        if ctx.keys.len() < 3 || ctx.manual_switch {
-            return None;
-        }
-        let kb = Self::keys_to_bytes(ctx.keys)?;
-        let keys_str = std::str::from_utf8(&kb).ok()?;
-        let ko_lp = self.raw_key_logp(&kb, 0, true, false);
-        let en_lp = self.raw_key_logp(&kb, 1, true, false);
-        let ctx_b = self.context_bias(ctx.prev_words, ctx.app_profile);
-        let p_bias = self.personal.word_bias(keys_str);
-        let diff = (ko_lp - en_lp) + ctx_b + p_bias;
-
-        match ctx.mode {
-            Mode::Korean if diff < -self.mid_margin => Some(Suggestion {
-                text: keys_str.to_string(),
-                mode: Mode::English,
-                reason: SuggestionReason::AutoLangSwitch,
-                score: -diff,
-                breakdown: ScoreBreakdown {
-                    lm_score: en_lp - ko_lp,
-                    context_score: -ctx_b,
-                    personal_score: -p_bias,
-                    detail: "on_key(KO->EN)".to_string(),
-                    ..Default::default()
-                },
-            }),
-            Mode::English if diff > self.mid_margin => {
-                let (ko_text, viol) = keys_to_hangul(keys_str);
-                if viol.is_empty() {
-                    return Some(Suggestion {
-                        text: ko_text,
-                        mode: Mode::Korean,
-                        reason: SuggestionReason::AutoLangSwitch,
-                        score: diff,
-                        breakdown: ScoreBreakdown {
-                            lm_score: ko_lp - en_lp,
-                            context_score: ctx_b,
-                            personal_score: p_bias,
-                            detail: "on_key(EN->KO)".to_string(),
-                            ..Default::default()
-                        },
-                    });
-                }
-                None
-            }
-            _ => None,
-        }
-    }
-
-    fn on_word_end(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
-        let kb = Self::keys_to_bytes(ctx.keys)?;
-        let n = kb.len();
-        let keys_str = std::str::from_utf8(&kb).ok()?;
-        let (ko_default, ko_viol) = keys_to_hangul(keys_str);
-        let default_text = match ctx.mode {
-            Mode::Korean => ko_default.clone(),
-            Mode::English => keys_str.to_string(),
-        };
-        let orig_syll_len = default_text.chars().count();
-
-        let ctx_b = self.context_bias(ctx.prev_words, ctx.app_profile);
-        let p_bias = self.personal.word_bias(keys_str);
-
-        // 수동 한영 전환 직후에는 극보수적으로 Keep
-        if ctx.manual_switch {
-            let ko_lp = self.raw_key_logp(&kb, 0, true, true);
-            let en_lp = self.raw_key_logp(&kb, 1, true, true);
-            if (ko_lp - en_lp).abs() < 15.0 {
-                return None;
-            }
-        }
-
-        // 원본 한글이 깨짐 없이 모든 음절 전이가 자연스러운지 체크
-        let mut orig_is_clean_ko = false;
-        if ctx.mode == Mode::Korean && ko_viol.is_empty() && !ko_default.is_empty() {
-            let mut min_s = 0.0f32;
-            let mut prev2_s = '\0';
-            let mut prev_s = '^';
-            for ch in ko_default.chars() {
-                let lp = self.step_syll_logp(prev2_s, prev_s, ch);
-                if lp < min_s {
-                    min_s = lp;
-                }
-                prev2_s = prev_s;
-                prev_s = ch;
-            }
-            orig_is_clean_ko = min_s > (-7.2 - SYLL_CENTER);
-        }
-
-        // Fast Path: 이미 사전에 등재된 정상 고빈도 단어이고 깨짐이 없으면 오타 전이 스킵!
-        let is_known_clean_keep = match ctx.mode {
-            Mode::Korean => {
-                ko_viol.is_empty()
-                    && self.ko_word_logp.get(&ko_default).copied().map_or(false, |v| v > -12.5)
-            }
-            Mode::English => self
-                .en_word_logp
-                .get(&keys_str.to_ascii_lowercase())
-                .copied()
-                .map_or(false, |v| v > -11.5),
-        };
-        let max_edits: u8 = if is_known_clean_keep || n <= 2 {
-            0
-        } else if n <= 4 {
-            1
+        let out_mode = if segs[n_segs - 1].0 == 0 {
+            Mode::Korean
         } else {
-            2
+            Mode::English
         };
+        let switches = (n_segs - 1) as u8;
 
-        let mut beams: Vec<Vec<BeamState>> = vec![Vec::new(); n + 1];
-        for init_lang in [0u8, 1u8] {
-            beams[0].push(BeamState {
-                lang: init_lang,
-                seg_keys: [0; 32],
-                seg_len: 0,
-                last3: [b'^', 0, 0],
-                last3_len: 1,
-                prev_syll: '\0',
-                last_syll: '^',
-                hst: HangulStage::default(),
-                edits: 0,
-                inserts: 0,
-                switches: 0,
-                segments: Vec::new(),
-                feats: [0.0; NUM_FEATURES],
-                score: 0.0,
-            });
+        let mut feats = [0.0f32; NUM_FEATURES];
+        feats[0] = lm;
+        for k in 0..6 {
+            feats[1 + k] = ch_vec[k];
+        }
+        feats[7] = edits as f32;
+        feats[8] = switches as f32;
+        feats[9] = broken as f32;
+        if out_mode == Mode::Korean && !prev_ko.is_empty() && !text.is_empty() {
+            let mut wb_key = String::with_capacity(prev_ko.len() + 1 + text.len());
+            wb_key.push_str(prev_ko);
+            wb_key.push(' ');
+            wb_key.push_str(&text);
+            feats[10] = self.word_bi.get(&wb_key).copied().unwrap_or(0.0);
+        }
+        feats[11] = if out_mode == Mode::Korean {
+            ctx_bias
+        } else {
+            -ctx_bias
+        };
+        if text == keep_text && edits == 0 {
+            feats[12] = 1.0;
+        }
+        if out_mode == mode {
+            feats[13] = 1.0;
         }
 
-        for i in 0..n {
-            if beams[i].is_empty() {
+        let mut score = self.dot(&feats);
+        // 온라인 개인화 점수 반영 (0-edit 단일 구간)
+        if edits == 0 && switches == 0 && obs_keys.len() >= 2 {
+            score += if out_mode == Mode::Korean {
+                pers_ko * 4.0
+            } else {
+                -pers_ko * 4.0
+            };
+        }
+
+        Hypothesis {
+            text,
+            mode: out_mode,
+            edits,
+            switches,
+            feats,
+            score,
+        }
+    }
+
+    fn decode_kbest(
+        &self,
+        keys: &str,
+        mode: Mode,
+        prev_words: &[PrevWord],
+        app_profile: AppProfile,
+        k: usize,
+    ) -> Vec<Hypothesis> {
+        let kb = keys.as_bytes();
+        if kb.is_empty() || !kb.iter().all(|b| b.is_ascii_alphabetic()) {
+            return Vec::new();
+        }
+
+        let (raw_ko, raw_viol) = keys_to_hangul(keys);
+        let keep_text: &str = if mode == Mode::Korean { &raw_ko } else { keys };
+        let ctx_bias = self.context_bias(prev_words, app_profile);
+        let prev_ko = prev_words
+            .iter()
+            .rev()
+            .find(|pw| pw.mode == Mode::Korean)
+            .map(|pw| pw.text.as_str())
+            .unwrap_or("");
+        let pers_ko = self.personal.word_bias(keys);
+
+        let mut best_by_text: FastMap<String, Hypothesis> =
+            FastMap::with_capacity_and_hasher(64, Default::default());
+
+        let mut add_hyp = |h: Hypothesis| {
+            let replace = match best_by_text.get(&h.text) {
+                Some(prev) => h.score > prev.score,
+                None => true,
+            };
+            if replace {
+                best_by_text.insert(h.text.clone(), h);
+            }
+        };
+
+        // 1) 0-edit 단일 KO / 단일 EN (초성 채팅체 포함)
+        let low = keys.to_ascii_lowercase();
+        if let Some(slang) = self.choseong_keys.get(&low) {
+            add_hyp(self.score_candidate(
+                &[(0, keys, slang.as_str())],
+                0,
+                [0.0; 6],
+                keys,
+                mode,
+                keep_text,
+                ctx_bias,
+                prev_ko,
+                pers_ko,
+            ));
+        }
+        add_hyp(self.score_candidate(
+            &[(0, keys, &raw_ko)],
+            0,
+            [0.0; 6],
+            keys,
+            mode,
+            keep_text,
+            ctx_bias,
+            prev_ko,
+            pers_ko,
+        ));
+        add_hyp(self.score_candidate(
+            &[(1, keys, keys)],
+            0,
+            [0.0; 6],
+            keys,
+            mode,
+            keep_text,
+            ctx_bias,
+            prev_ko,
+            pers_ko,
+        ));
+
+        // 2) SymSpell 1-Delete 어휘 역색인 후보 (긴 단어 오타 + 선행 낱자모 + 형태소 1-edit)
+        let kl = low.as_bytes();
+        let mut cand_ids: FastSet<u32> = FastSet::with_capacity_and_hasher(128, Default::default());
+        let h0 = hash_bytes(kl);
+        if let Some(v) = self.sym_exact.get(&h0) {
+            cand_ids.extend(v.iter().copied());
+        }
+        if let Some(v) = self.sym_del1.get(&h0) {
+            cand_ids.extend(v.iter().copied());
+        }
+        for i in 0..kl.len() {
+            if i > 0 && kl[i] == kl[i - 1] {
                 continue;
             }
-            let raw_beam = std::mem::take(&mut beams[i]);
-            let cur_beam = if i > 0 { self.prune_beam(raw_beam) } else { raw_beam };
+            let hd = hash_del1(kl, i);
+            if let Some(v) = self.sym_exact.get(&hd) {
+                cand_ids.extend(v.iter().copied());
+            }
+            if let Some(v) = self.sym_del1.get(&hd) {
+                cand_ids.extend(v.iter().copied());
+            }
+        }
+        let mut sorted_ids: Vec<u32> = cand_ids.into_iter().collect();
+        // sym_words는 이미 빈도(logp) 내림차순이므로 wid 오름차순 == 빈도 내림차순!
+        sorted_ids.sort_unstable();
+        sorted_ids.truncate(60);
 
-            let obs_b = kb[i];
-            let prev_obs = if i > 0 { Some(kb[i - 1]) } else { None };
-            let next_obs = if i + 1 < n { Some(kb[i + 1]) } else { None };
-            let dt_ms: Option<u32> = None;
+        for wid in sorted_ids {
+            let (w, wk, _) = &self.sym_words[wid as usize];
+            if wk == keys {
+                continue;
+            }
+            if let Some((ed, ch_vec)) = align_physical_edits(kb, wk.as_bytes(), &self.channel, 2) {
+                add_hyp(self.score_candidate(
+                    &[(0, wk.as_str(), w.as_str())],
+                    ed,
+                    ch_vec,
+                    keys,
+                    mode,
+                    keep_text,
+                    ctx_bias,
+                    prev_ko,
+                    pers_ko,
+                ));
+            }
+        }
 
-            let mut expanded = Vec::with_capacity(cur_beam.len() * 2);
-            if i >= 2 && n >= 4 {
-                for st in &cur_beam {
-                    if st.switches < 2 && st.seg_len >= 2 {
-                        if let Some(closed) = self.close_segment(st, false) {
-                            let mut feats = closed.feats;
-                            feats[13] += 1.0;
-                            expanded.push(BeamState {
-                                lang: 1 - st.lang,
-                                seg_keys: [0; 32],
-                                seg_len: 0,
-                                last3: [0; 3],
-                                last3_len: 0,
-                                prev_syll: '\0',
-                                last_syll: '^',
-                                hst: HangulStage::default(),
-                                edits: closed.edits,
-                                inserts: closed.inserts,
-                                switches: closed.switches + 1,
-                                segments: closed.segments,
-                                feats,
-                                score: self.dot(&feats),
-                            });
+        // 끝 2키 음절 반복 제거 (믿은게게 -> 믿은게, 형태소 포함 O(1))
+        if kb.len() >= 6 && kb[kb.len() - 2..] == kb[kb.len() - 4..kb.len() - 2] {
+            let nk = &keys[..kb.len() - 2];
+            let (rk, rv) = keys_to_hangul(nk);
+            if rv.is_empty() {
+                let (_, lp_base) =
+                    self.channel
+                        .delete_cost(kb[kb.len() - 2], Some(kb[kb.len() - 2]), None, None);
+                let mut ch_vec = [0.0f32; 6];
+                ch_vec[5] = lp_base * 1.15;
+                add_hyp(self.score_candidate(
+                    &[(0, nk, &rk)],
+                    1,
+                    ch_vec,
+                    keys,
+                    mode,
+                    keep_text,
+                    ctx_bias,
+                    prev_ko,
+                    pers_ko,
+                ));
+            }
+        }
+
+        // 형태소(사전 어간 + 조사/어미 1-edit, 예: 업데이트도미 -> 업데이트됨)
+        let raw_chars = raw_ko.chars().count();
+        if raw_chars >= 3 {
+            for suf_len in [2usize, 1] {
+                let split_byte = raw_ko
+                    .char_indices()
+                    .nth(raw_chars - suf_len)
+                    .map(|(idx, _)| idx)
+                    .unwrap_or(raw_ko.len());
+                let stem = &raw_ko[..split_byte];
+                if self.ko_word_logp.contains_key(stem) {
+                    let stem_k = text_to_keys(stem);
+                    if keys.starts_with(&stem_k) {
+                        let tail_obs = &kb[stem_k.len()..];
+                        for (suf, suf_k) in &self.ko_suffix_keys {
+                            let sb = suf_k.as_bytes();
+                            if tail_obs.len().abs_diff(sb.len()) <= 2 && tail_obs != sb {
+                                if let Some((ed, ch_vec)) =
+                                    align_physical_edits(tail_obs, sb, &self.channel, 1)
+                                {
+                                    let full_k = format!("{stem_k}{suf_k}");
+                                    let full_w = format!("{stem}{suf}");
+                                    add_hyp(self.score_candidate(
+                                        &[(0, &full_k, &full_w)],
+                                        ed,
+                                        ch_vec,
+                                        keys,
+                                        mode,
+                                        keep_text,
+                                        ctx_bias,
+                                        prev_ko,
+                                        pers_ko,
+                                    ));
+                                }
+                            }
                         }
                     }
                 }
             }
-            expanded.extend(cur_beam);
+        }
 
-            for st in &expanded {
-                // 1) 동일 (Identity)
-                beams[i + 1].push(self.emit_key(st, obs_b, None, 0.0, 0, 0));
-
-                if st.lang != 0 || st.edits >= max_edits {
-                    continue;
+        // 3) 로컬 물리 1-edit (깨진 OOV 한글 복구)
+        if !raw_viol.is_empty() || kb.len() <= 8 {
+            let n = kb.len();
+            let mut positions: Vec<usize> = if n <= 8 {
+                (0..n).collect()
+            } else {
+                let mut ps = Vec::new();
+                for &v in &raw_viol {
+                    for d in [-1isize, 0, 1] {
+                        let idx = (v as isize + d).clamp(0, (n - 1) as isize) as usize;
+                        if !ps.contains(&idx) {
+                            ps.push(idx);
+                        }
+                    }
                 }
+                ps
+            };
+            positions.sort_unstable();
 
-                // 2) Shift 토글
-                if let Some(sp) = shift_pair(obs_b) {
-                    let sc = self.channel.shift_cost(obs_b, dt_ms);
-                    beams[i + 1].push(self.emit_key(st, sp, Some(6), sc, 1, 0));
+            let mut seen_local: FastSet<String> = FastSet::default();
+            seen_local.insert(keys.to_string());
+
+            for i in positions {
+                let c = kb[i];
+                // Shift 토글
+                if let Some(sp) = shift_pair(c) {
+                    let mut nb = kb.to_vec();
+                    nb[i] = sp;
+                    if let Ok(nk) = String::from_utf8(nb) {
+                        if seen_local.insert(nk.clone()) {
+                            let (rk, rv) = keys_to_hangul(&nk);
+                            if rv.is_empty() {
+                                let mut ch = [0.0f32; 6];
+                                ch[0] = self.channel.shift_cost(c, None);
+                                add_hyp(self.score_candidate(
+                                    &[(0, &nk, &rk)],
+                                    1,
+                                    ch,
+                                    keys,
+                                    mode,
+                                    keep_text,
+                                    ctx_bias,
+                                    prev_ko,
+                                    pers_ko,
+                                ));
+                            }
+                        }
+                    }
                 }
-
-                // 3) 인접 키 치환
-                for &(nbr, delta_lp) in self.channel.neighbors_of(obs_b) {
-                    let sc = self.channel.sub_cost(delta_lp);
-                    beams[i + 1].push(self.emit_key(st, nbr, Some(8), sc, 1, 0));
+                // 인접 키 치환
+                for &(nbr, dlp) in self.channel.neighbors_of(c) {
+                    let mut nb = kb.to_vec();
+                    nb[i] = nbr;
+                    if let Ok(nk) = String::from_utf8(nb) {
+                        if seen_local.insert(nk.clone()) {
+                            let (rk, rv) = keys_to_hangul(&nk);
+                            if rv.is_empty() {
+                                let mut ch = [0.0f32; 6];
+                                ch[2] = self.channel.sub_cost(dlp);
+                                add_hyp(self.score_candidate(
+                                    &[(0, &nk, &rk)],
+                                    1,
+                                    ch,
+                                    keys,
+                                    mode,
+                                    keep_text,
+                                    ctx_bias,
+                                    prev_ko,
+                                    pers_ko,
+                                ));
+                            }
+                        }
+                    }
                 }
-
-                // 4) 삭제 (관측 키 건너뜀)
-                let (is_dtap, dc) = self.channel.delete_cost(obs_b, prev_obs, next_obs, dt_ms);
-                let mut feats_del = st.feats;
-                feats_del[if is_dtap { 11 } else { 9 }] += dc;
-                feats_del[12] += 1.0;
-                beams[i + 1].push(BeamState {
-                    lang: st.lang,
-                    seg_keys: st.seg_keys,
-                    seg_len: st.seg_len,
-                    last3: st.last3,
-                    last3_len: st.last3_len,
-                    prev_syll: st.prev_syll,
-                    last_syll: st.last_syll,
-                    hst: st.hst,
-                    edits: st.edits + 1,
-                    inserts: st.inserts,
-                    switches: st.switches,
-                    segments: st.segments.clone(),
-                    feats: feats_del,
-                    score: self.dot(&feats_del),
-                });
-
-                // 4-b) 2키/음절 반복 삭제 (예: 믿은게게 -> 믿은게, rprp -> rp)
-                let sl = st.seg_len as usize;
-                if i + 2 <= n
-                    && sl >= 4
-                    && st.seg_keys[sl - 2] == kb[i]
-                    && st.seg_keys[sl - 1] == kb[i + 1]
-                {
-                    let mut feats_dup = st.feats;
-                    feats_dup[11] += -7.0;
-                    feats_dup[12] += 1.0;
-                    beams[i + 2].push(BeamState {
-                        lang: st.lang,
-                        seg_keys: st.seg_keys,
-                        seg_len: st.seg_len,
-                        last3: st.last3,
-                        last3_len: st.last3_len,
-                        prev_syll: st.prev_syll,
-                        last_syll: st.last_syll,
-                        hst: st.hst,
-                        edits: st.edits + 1,
-                        inserts: st.inserts,
-                        switches: st.switches,
-                        segments: st.segments.clone(),
-                        feats: feats_dup,
-                        score: self.dot(&feats_dup),
-                    });
+                // 삭제 / 중복 연타
+                if n >= 3 {
+                    let mut nb = Vec::with_capacity(n - 1);
+                    nb.extend_from_slice(&kb[..i]);
+                    nb.extend_from_slice(&kb[i + 1..]);
+                    if let Ok(nk) = String::from_utf8(nb) {
+                        if seen_local.insert(nk.clone()) {
+                            let (rk, rv) = keys_to_hangul(&nk);
+                            if rv.is_empty() {
+                                let prev_c = if i > 0 { Some(kb[i - 1]) } else { None };
+                                let next_c = if i + 1 < n { Some(kb[i + 1]) } else { None };
+                                let (is_dtap, lp) =
+                                    self.channel.delete_cost(c, prev_c, next_c, None);
+                                let mut ch = [0.0f32; 6];
+                                if is_dtap {
+                                    ch[5] = lp;
+                                } else {
+                                    ch[3] = lp;
+                                }
+                                add_hyp(self.score_candidate(
+                                    &[(0, &nk, &rk)],
+                                    1,
+                                    ch,
+                                    keys,
+                                    mode,
+                                    keep_text,
+                                    ctx_bias,
+                                    prev_ko,
+                                    pers_ko,
+                                ));
+                            }
+                        }
+                    }
                 }
+                // 도치
+                if i + 1 < n && kb[i] != kb[i + 1] {
+                    let mut nb = kb.to_vec();
+                    nb.swap(i, i + 1);
+                    if let Ok(nk) = String::from_utf8(nb) {
+                        if seen_local.insert(nk.clone()) {
+                            let (rk, rv) = keys_to_hangul(&nk);
+                            if rv.is_empty() {
+                                let mut ch = [0.0f32; 6];
+                                ch[1] = self.channel.transpose_cost(kb[i], kb[i + 1], None);
+                                add_hyp(self.score_candidate(
+                                    &[(0, &nk, &rk)],
+                                    1,
+                                    ch,
+                                    keys,
+                                    mode,
+                                    keep_text,
+                                    ctx_bias,
+                                    prev_ko,
+                                    pers_ko,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
-                // 5) 도치 (키 2개 소비, 순서 교환) + Shift 지연 (rK -> Rk)
-                if let Some(nb) = next_obs {
-                    if obs_b != nb {
-                        let tc = self.channel.transpose_cost(obs_b, nb, dt_ms);
-                        let s1 = self.emit_key(st, nb, Some(7), tc, 1, 0);
-                        let s2 = self.emit_key(&s1, obs_b, None, 0.0, 0, 0);
-                        beams[i + 2].push(s2);
+        // 4) 2구간 혼합어 (EN+KO, KO+EN — 최대 1회 전환으로 3구간 기형 오분절 원천 차단)
+        let n = kb.len();
+        if (3..=24).contains(&n) {
+            for split in 2..(n - 1) {
+                let left = &keys[..split];
+                let right = &keys[split..];
 
-                        if obs_b.is_ascii_uppercase() != nb.is_ascii_uppercase() {
-                            if let (Some(sp1), Some(sp2)) = (shift_pair(obs_b), shift_pair(nb)) {
-                                let sdc = self.channel.shift_cost(obs_b, dt_ms) - 0.8;
-                                let sd1 = self.emit_key(st, sp1, Some(6), sdc, 1, 0);
-                                let sd2 = self.emit_key(&sd1, sp2, None, 0.0, 0, 0);
-                                beams[i + 2].push(sd2);
+                // 4-a) EN + KO
+                if is_clean_en_case(left) {
+                    let l_low = left.to_ascii_lowercase();
+                    let l_upper =
+                        left.len() >= 2 && left.bytes().all(|b| b.is_ascii_uppercase());
+                    let l_known_en = self.en_word_logp.contains_key(&l_low) || l_upper;
+                    let l_ko_broken = !keys_to_hangul(left).1.is_empty();
+                    let l_has_vowel = l_low
+                        .bytes()
+                        .any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'));
+                    if l_known_en || (left.len() >= 3 && l_ko_broken && l_has_vowel) {
+                        let (r_ko, r_viol) = keys_to_hangul(right);
+                        if r_viol.is_empty()
+                            && (self.ko_suffixes.contains(&r_ko)
+                                || (r_ko.chars().count() >= 2
+                                    && self.morph_ko_vocab_logp(&r_ko) > -14.5))
+                        {
+                            add_hyp(self.score_candidate(
+                                &[(1, left, left), (0, right, &r_ko)],
+                                0,
+                                [0.0; 6],
+                                keys,
+                                mode,
+                                keep_text,
+                                ctx_bias,
+                                prev_ko,
+                                pers_ko,
+                            ));
+                        }
+                        // EN + 조사 1-edit (commit햇다 -> commit했다, git으ㅗㄹ -> git으로)
+                        let rb = right.as_bytes();
+                        for (suf, suf_k) in &self.ko_suffix_keys {
+                            let sb = suf_k.as_bytes();
+                            if rb.len().abs_diff(sb.len()) <= 1 && rb != sb {
+                                if let Some((ed, ch_vec)) =
+                                    align_physical_edits(rb, sb, &self.channel, 1)
+                                {
+                                    add_hyp(self.score_candidate(
+                                        &[(1, left, left), (0, suf_k.as_str(), suf.as_str())],
+                                        ed,
+                                        ch_vec,
+                                        keys,
+                                        mode,
+                                        keep_text,
+                                        ctx_bias,
+                                        prev_ko,
+                                        pers_ko,
+                                    ));
+                                }
                             }
                         }
                     }
                 }
 
-                // 6) 삽입 (누락 복원: 1차 편집에서만 자모 조합 상태별 제한 탐색)
-                if st.inserts == 0 && st.edits == 0 && n >= 4 {
-                    let pool = match st.hst.stage {
-                        1 => KO_VOWEL_KEYS,
-                        0 => KO_CONSONANT_KEYS,
-                        _ => KO_COMMON_JONG_KEYS,
-                    };
-                    let ic = self.channel.insert_cost();
-                    for &ch in pool {
-                        let s_ins = self.emit_key(st, ch, Some(10), ic, 1, 1);
-                        beams[i + 1].push(self.emit_key(&s_ins, obs_b, None, 0.0, 0, 0));
+                // 4-b) KO + EN (이거git, 대대대댄dance)
+                if right.len() >= 3 && is_clean_en_case(right) {
+                    let r_low = right.to_ascii_lowercase();
+                    let r_upper = right.bytes().all(|b| b.is_ascii_uppercase());
+                    if self.en_word_logp.contains_key(&r_low) || r_upper {
+                        let (l_ko, l_viol) = keys_to_hangul(left);
+                        if l_viol.is_empty() && l_ko.chars().count() >= 2 {
+                            add_hyp(self.score_candidate(
+                                &[(0, left, &l_ko), (1, right, right)],
+                                0,
+                                [0.0; 6],
+                                keys,
+                                mode,
+                                keep_text,
+                                ctx_bias,
+                                prev_ko,
+                                pers_ko,
+                            ));
+                        }
                     }
                 }
             }
         }
 
-        // 종료: 모든 분절 닫기 + 최종 문맥/Keep/개인화 특징 합산
-        // 서로 다른 최종 텍스트 기준 최고 점수 후보 맵 -> Top1-Top2 확신도 마진(Lever 3) 계산
-        let prev_ko_text = ctx
-            .prev_words
-            .last()
-            .filter(|pw| pw.mode == Mode::Korean)
-            .map(|pw| pw.text.as_str())
-            .unwrap_or("");
-        let mut by_text: FastMap<String, (f32, Mode, SuggestionReason, [f32; NUM_FEATURES], bool)> =
-            FastMap::with_capacity_and_hasher(32, Default::default());
+        let mut hyps: Vec<Hypothesis> = best_by_text.into_values().collect();
+        hyps.sort_by(|a, b| b.score.total_cmp(&a.score));
+        hyps.truncate(k);
+        hyps
+    }
 
-        let final_states = std::mem::take(&mut beams[n]);
-        for st in final_states {
-            let Some(closed) = self.close_segment(&st, true) else { continue };
-            if closed.segments.is_empty() {
-                continue;
-            }
-            let rendered: String = closed.segments.iter().map(|(_, t)| t.as_str()).collect();
-            let last_lang = closed.segments.last().unwrap().0;
-            let out_mode = if last_lang == 0 { Mode::Korean } else { Mode::English };
+    fn keys_string(ks: &[KeyStroke]) -> String {
+        ks.iter().map(|k| k.to_char()).collect()
+    }
+}
 
-            let mut feats = closed.feats;
-            feats[16] = if out_mode == Mode::Korean { ctx_b } else { -ctx_b };
-            let (wb_s, bs_s) = self.word_context_scores(prev_ko_text, &rendered, out_mode);
-            feats[26] = wb_s;
-            feats[27] = bs_s;
-            let is_keep = rendered == default_text && out_mode == ctx.mode;
-            if is_keep {
-                feats[17] = 1.0;
-                if n <= 3 {
-                    feats[18] = 1.0;
-                }
-            }
-            if out_mode == ctx.mode {
-                feats[19] = 1.0;
-            }
-            // 음절 축소 페널티는 실제 키 삭제(ch_del/ch_dtap)에만 적용 (도치 '업데이트도미->업데이트됨' 제외)
-            let has_key_del = feats[9] < 0.0 || feats[11] < 0.0;
-            if has_key_del && rendered.chars().count() < orig_syll_len {
-                let shrink = (orig_syll_len - rendered.chars().count()) as f32;
-                feats[21] = shrink;
-            }
-            if closed.edits > 0 && orig_is_clean_ko {
-                feats[22] = 1.0;
-            }
+impl Advisor for OrotAdvisor {
+    fn on_key(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
+        if ctx.manual_switch || ctx.keys.len() < 4 || ctx.keys.len() > 24 {
+            return None;
+        }
+        let keys = Self::keys_string(ctx.keys);
+        if !keys.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return None;
+        }
+        let (raw_ko, raw_viol) = keys_to_hangul(&keys);
+        let low = keys.to_ascii_lowercase();
 
-            let p_add = if out_mode == Mode::Korean { p_bias } else { -p_bias };
-            let score = self.dot(&feats) + p_add;
-            let reason = if is_keep {
-                SuggestionReason::AutoLangSwitch
-            } else if closed.segments.len() > 1 {
-                SuggestionReason::MixedLang
-            } else if closed.edits > 0 {
-                SuggestionReason::TypoCorrection
-            } else if feats[5] > 0.0 {
-                SuggestionReason::Choseong
-            } else {
-                SuggestionReason::AutoLangSwitch
-            };
-
-            match by_text.get_mut(&rendered) {
-                Some(prev) => {
-                    if score > prev.0 {
-                        *prev = (score, out_mode, reason, feats, is_keep);
-                    }
-                }
-                None => {
-                    by_text.insert(rendered, (score, out_mode, reason, feats, is_keep));
-                }
+        // KO 모드에서 4키 이상 한글 조합이 깨지고 영어 LM이 압도적이면 즉시 전환
+        if ctx.mode == Mode::Korean && !raw_viol.is_empty() {
+            let ko_lp = self.raw_key_logp(keys.as_bytes(), 0);
+            let en_lp = self.raw_key_logp(keys.as_bytes(), 1);
+            let pers = self.personal.word_bias(&keys);
+            if en_lp - ko_lp - pers > self.mid_margin && !self.choseong_keys.contains_key(&low) {
+                return Some(Suggestion {
+                    text: keys,
+                    mode: Mode::English,
+                    reason: SuggestionReason::AutoLangSwitch,
+                    score: en_lp - ko_lp,
+                    breakdown: ScoreBreakdown {
+                        lm_score: en_lp - ko_lp,
+                        personal_score: -pers,
+                        detail: "MidWord(KO->EN)".to_string(),
+                        ..Default::default()
+                    },
+                });
             }
         }
-
-        // Keep 기준선이 격자에서 빠졌을 경우 명시 추가
-        if !by_text.contains_key(&default_text) {
-            let mut kf = [0.0f32; NUM_FEATURES];
-            let lid = if ctx.mode == Mode::Korean { 0 } else { 1 };
-            kf[0] = self.raw_key_logp(&kb, lid, true, true);
-            if ctx.mode == Mode::Korean {
-                kf[15] = ko_viol.len() as f32;
-                if ko_viol.is_empty() {
-                    let mut p2 = '\0';
-                    let mut ps = '^';
-                    for ch in ko_default.chars() {
-                        kf[1] += self.step_syll_logp(p2, ps, ch);
-                        p2 = ps;
-                        ps = ch;
-                    }
-                    kf[1] += self.step_syll_logp(p2, ps, '$');
-                    let (w_lp, is_m) = self.morph_ko_vocab_logp(&ko_default);
-                    if let Some(wl) = w_lp {
-                        kf[2] = (3.2 + 0.22 * wl).max(0.3) * if is_m { 0.85 } else { 1.0 };
-                    }
-                }
-            } else {
-                let low_k = keys_str.to_ascii_lowercase();
-                let is_up_k = keys_str.len() >= 2 && keys_str.bytes().all(|b| b.is_ascii_uppercase());
-                if n >= 3
-                    && !is_up_k
-                    && !low_k.bytes().any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'))
-                {
-                    kf[29] = 1.0;
-                }
-                if let Some(&wl) = self.en_word_logp.get(&low_k) {
-                    if wl > -11.5 {
-                        kf[3] = (3.5 + 0.25 * wl).max(0.5);
-                    }
-                }
-            }
-            kf[14] = 1.0;
-            kf[16] = if ctx.mode == Mode::Korean { ctx_b } else { -ctx_b };
-            let (wb_k, bs_k) = self.word_context_scores(prev_ko_text, &default_text, ctx.mode);
-            kf[26] = wb_k;
-            kf[27] = bs_k;
-            kf[17] = 1.0;
-            if n <= 3 {
-                kf[18] = 1.0;
-            }
-            kf[19] = 1.0;
-            let p_add = if ctx.mode == Mode::Korean { p_bias } else { -p_bias };
-            let k_score = self.dot(&kf) + p_add;
-            by_text.insert(
-                default_text.clone(),
-                (k_score, ctx.mode, SuggestionReason::AutoLangSwitch, kf, true),
-            );
-        }
-
-        // 상위 2개 후보 추출 (Top1, Top2)
-        let mut top1: Option<(String, f32, Mode, SuggestionReason, [f32; NUM_FEATURES], bool)> = None;
-        let mut top2_score = f32::NEG_INFINITY;
-        let mut top2_is_keep = false;
-        for (txt, (sc, md, rsn, ft, is_k)) in by_text {
-            if top1.as_ref().map_or(true, |t| sc > t.1) {
-                if let Some(prev_t1) = top1 {
-                    top2_score = prev_t1.1;
-                    top2_is_keep = prev_t1.5;
-                }
-                top1 = Some((txt, sc, md, rsn, ft, is_k));
-            } else if sc > top2_score {
-                top2_score = sc;
-                top2_is_keep = is_k;
+        // EN 모드에서 4키 이상 한글 완성형 + 사전 단어이고 영어 OOV이면 즉시 전환
+        if ctx.mode == Mode::English
+            && raw_viol.is_empty()
+            && !self.en_word_logp.contains_key(&low)
+            && self.ko_word_logp.contains_key(&raw_ko)
+        {
+            let ko_lp = self.ko_syll_seq_logp(&raw_ko);
+            let en_lp = self.raw_key_logp(keys.as_bytes(), 1);
+            let pers = self.personal.word_bias(&keys);
+            if ko_lp - en_lp + pers > self.mid_margin {
+                return Some(Suggestion {
+                    text: raw_ko,
+                    mode: Mode::Korean,
+                    reason: SuggestionReason::AutoLangSwitch,
+                    score: ko_lp - en_lp,
+                    breakdown: ScoreBreakdown {
+                        lm_score: ko_lp - en_lp,
+                        personal_score: pers,
+                        detail: "MidWord(EN->KO)".to_string(),
+                        ..Default::default()
+                    },
+                });
             }
         }
+        None
+    }
 
-        let (text, score, mode, reason, feats, is_keep_flag) = top1?;
-        if is_keep_flag || (text == default_text && mode == ctx.mode) {
+    fn on_word_end(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
+        if ctx.keys.len() < 2 || ctx.keys.len() > 24 {
+            return None;
+        }
+        let keys = Self::keys_string(ctx.keys);
+        if !keys.bytes().all(|b| b.is_ascii_alphabetic()) {
             return None;
         }
 
-        // Lever 3: Top1-Top2 확신도 마진 게이트 (오타 교정이 애매한 50:50 추측이면 Keep 유지)
-        if reason == SuggestionReason::TypoCorrection && top2_score.is_finite() {
-            let gap = score - top2_score;
-            let min_gap = if top2_is_keep { 2.5 } else { 4.0 };
-            if gap < min_gap {
+        let (raw_ko, raw_viol) = keys_to_hangul(&keys);
+        let low = keys.to_ascii_lowercase();
+        let pers_ko = self.personal.word_bias(&keys);
+
+        // Fast Path: 이미 사전에 등록된 깨짐 없는 정상 단어이고 개인화 반대 신호가 없으면 즉시 Keep
+        if !ctx.manual_switch && pers_ko.abs() < 0.5 {
+            if ctx.mode == Mode::Korean
+                && raw_viol.is_empty()
+                && self.ko_word_logp.contains_key(&raw_ko)
+            {
+                return None;
+            }
+            if ctx.mode == Mode::English
+                && (self.en_word_logp.contains_key(&low)
+                    || (keys.len() >= 2 && keys.bytes().all(|b| b.is_ascii_uppercase())))
+                && !self.choseong_keys.contains_key(&low)
+            {
                 return None;
             }
         }
 
+        let keep_text: &str = if ctx.mode == Mode::Korean {
+            &raw_ko
+        } else {
+            &keys
+        };
+
+        let hyps = self.decode_kbest(&keys, ctx.mode, ctx.prev_words, ctx.app_profile, 5);
+        let top = hyps.first()?;
+        if top.text == keep_text {
+            return None;
+        }
+
+        // 신뢰도 마진 게이트 (오탐 방지)
+        if top.edits > 0 {
+            if raw_viol.is_empty() {
+                if let Some(keep_h) = hyps.iter().find(|h| h.text == keep_text) {
+                    if top.score - keep_h.score < 7.0 {
+                        return None;
+                    }
+                }
+            } else if hyps.len() >= 2
+                && hyps[1].text != keep_text
+                && (top.score - hyps[1].score) < 2.0
+            {
+                return None;
+            }
+        }
+
+        let reason = if top.edits > 0 && top.switches == 0 {
+            SuggestionReason::TypoCorrection
+        } else if top.switches > 0 {
+            SuggestionReason::MixedLang
+        } else if self.choseong_keys.contains_key(&low) && top.mode == Mode::Korean {
+            SuggestionReason::Choseong
+        } else {
+            SuggestionReason::AutoLangSwitch
+        };
+
+        let lm_score = self.weights[0] * top.feats[0];
+        let ch_score = (1..=6).map(|i| self.weights[i] * top.feats[i]).sum::<f32>()
+            + self.weights[7] * top.feats[7];
+        let ctx_score = self.weights[10] * top.feats[10] + self.weights[11] * top.feats[11];
+
         Some(Suggestion {
-            text,
-            mode,
+            text: top.text.clone(),
+            mode: top.mode,
             reason,
-            score,
+            score: top.score,
             breakdown: ScoreBreakdown {
-                lm_score: feats[0] * self.weights[0] + feats[1] * self.weights[1],
-                channel_score: feats[6] * self.weights[6]
-                    + feats[7] * self.weights[7]
-                    + feats[8] * self.weights[8]
-                    + feats[9] * self.weights[9]
-                    + feats[10] * self.weights[10]
-                    + feats[11] * self.weights[11],
-                context_score: feats[16] * self.weights[16],
-                lexical_score: feats[2] * self.weights[2] + feats[3] * self.weights[3],
-                personal_score: if mode == Mode::Korean { p_bias } else { -p_bias },
-                detail: format!("BeamLattice(edits={},segs={})", feats[12] as i32, feats[14] as i32),
+                lm_score,
+                channel_score: ch_score,
+                context_score: ctx_score,
+                lexical_score: 0.0,
+                personal_score: if top.mode == Mode::Korean {
+                    pers_ko * 4.0
+                } else {
+                    -pers_ko * 4.0
+                },
+                detail: format!("OrotV4(edits={},segs={})", top.edits, top.switches + 1),
             },
         })
     }

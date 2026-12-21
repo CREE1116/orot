@@ -11,19 +11,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "ml" / "models" / "orot_v2_full.json"
-WEIGHTS = ROOT / "ml" / "models" / "orot_v2_weights.json"
+WEIGHTS = ROOT / "ml" / "models" / "orot_v4_weights.json"
 DST = ROOT / "models" / "orot_v2.dat"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export Orot model (.orot)")
     parser.add_argument("--name", default="orot", help="Model name stored in [META]")
-    parser.add_argument("--version", default=None, help="Model version stored in [META] (e.g. v3.1)")
+    parser.add_argument("--version", default=None, help="Model version stored in [META] (e.g. v4.0)")
+    parser.add_argument("--weights", default=None, help="Weights JSON path (default: ml/models/orot_v4_weights.json)")
     parser.add_argument("--out", default=None, help="Output path (default: models/orot_v2.dat)")
     args = parser.parse_args()
 
     data = json.loads(SRC.read_text(encoding="utf-8"))
-    w_data = json.loads(WEIGHTS.read_text(encoding="utf-8"))
+    w_path = Path(args.weights) if args.weights else WEIGHTS
+    w_data = json.loads(w_path.read_text(encoding="utf-8"))
     dst = Path(args.out) if args.out else DST
     dst.parent.mkdir(parents=True, exist_ok=True)
     lines: list[str] = []
