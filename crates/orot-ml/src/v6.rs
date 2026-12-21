@@ -1263,11 +1263,6 @@ impl Advisor for V6Decoder {
         if final_tok == keep_tok {
             return None;
         }
-        // 사용자가 직접 한영키를 누른 직후에는 언어 모드 뒤집기 금지 (오타 수정만 허용)
-        if ctx.manual_switch && res.final_mode != ctx.mode {
-            return None;
-        }
-
         // 마지막 어절의 구간 수 확인
         let mut last_word_segs = 0usize;
         for (k, _) in res.segments.iter().rev() {
@@ -1275,6 +1270,11 @@ impl Advisor for V6Decoder {
                 break;
             }
             last_word_segs += 1;
+        }
+        // 사용자가 직접 한영키를 누른 직후에는 단순 언어 뒤집기(1구간)만 금지
+        // (섞어쓰기 'git에서'/'pr을' 및 오타 수정은 허용)
+        if ctx.manual_switch && last_word_segs <= 1 && res.final_mode != ctx.mode {
+            return None;
         }
         let reason = if last_word_segs > 1 {
             SuggestionReason::MixedLang

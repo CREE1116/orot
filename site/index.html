@@ -624,7 +624,7 @@ brew install --cask orot</pre>
       wasmLoading = (async () => {
         try {
           playStatus.textContent = lang === 'ko' ? '모델 불러오는 중…' : 'Loading model…';
-          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm?v=6'), fetch('assets/model.orot?v=6')]);
+          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm?v=62'), fetch('assets/model.orot?v=62')]);
           const { instance } = await WebAssembly.instantiate(await wasmRes.arrayBuffer(), {});
           wasm = instance.exports;
           const model = new Uint8Array(await modelRes.arrayBuffer());
@@ -783,7 +783,11 @@ brew install --cask orot</pre>
     }
 
     function toggleMode() {
-      const pending = playInput.value;
+      let pending = playInput.value;
+      if (mobileFlushedPrefix && pending.startsWith(mobileFlushedPrefix)) {
+        pending = pending.slice(mobileFlushedPrefix.length);
+      }
+      mobileFlushedPrefix = '';
       if (pending) {
         playInput.value = '';
         flushMobileBuffer(pending);
@@ -796,6 +800,7 @@ brew install --cask orot</pre>
 
     function clearPlay() {
       committedText = '';
+      mobileFlushedPrefix = '';
       playCommitted.textContent = '';
       playPreedit.textContent = '';
       playInput.value = '';
@@ -871,22 +876,59 @@ brew install --cask orot</pre>
       }
     });
 
-    playInput.addEventListener('input', () => {
-      if (performance.now() - lastKeydownAt < 70) {
+    let mobileFlushedPrefix = '';
+    let mobileComposing = false;
+
+    playInput.addEventListener('compositionstart', () => { mobileComposing = true; });
+    playInput.addEventListener('compositionend', () => {
+      mobileComposing = false;
+      if (!isMobileUA && performance.now() - lastKeydownAt < 70) {
         playInput.value = '';
+        mobileFlushedPrefix = '';
         return;
       }
-      const val = playInput.value;
-      const match = val.match(/^([\s\S]*?[ \n])([\s\S]*)$/);
-      if (match) {
-        const toFlush = match[1];
-        const rest = match[2];
+      // 조합이 끝난 시점에 이미 플러시된 접두사를 안전하게 정리
+      if (mobileFlushedPrefix && playInput.value.startsWith(mobileFlushedPrefix)) {
+        const rest = playInput.value.slice(mobileFlushedPrefix.length);
+        mobileFlushedPrefix = '';
         playInput.value = rest;
         playPreedit.textContent = rest;
         syncPlaceholder();
-        flushMobileBuffer(toFlush);
+      }
+    });
+
+    playInput.addEventListener('input', (e) => {
+      if (performance.now() - lastKeydownAt < 70) {
+        playInput.value = '';
+        mobileFlushedPrefix = '';
+        return;
+      }
+      let raw = playInput.value;
+      if (mobileFlushedPrefix && raw.startsWith(mobileFlushedPrefix)) {
+        raw = raw.slice(mobileFlushedPrefix.length);
       } else {
-        playPreedit.textContent = val;
+        mobileFlushedPrefix = '';
+      }
+      const match = raw.match(/^([\s\S]*?[ \n])([\s\S]*)$/);
+      if (match) {
+        const toFlush = match[1];
+        const rest = match[2];
+        const composing = mobileComposing || Boolean(e && e.isComposing);
+        if (!composing || rest === '') {
+          // 조합 중이 아니거나 스페이스 직후 남은 글자가 없을 때만 input.value 초기화
+          playInput.value = rest;
+          mobileFlushedPrefix = '';
+        } else {
+          // 다음 글자(예: '고고 ' 직후 'ㅂ'/q) 조합 중이면 input.value를 건드리지 않아 조합 유실 방지
+          mobileFlushedPrefix += toFlush;
+        }
+        flushMobileBuffer(toFlush);
+        if (rest) {
+          playPreedit.textContent = rest;
+          syncPlaceholder();
+        }
+      } else {
+        playPreedit.textContent = raw;
         syncPlaceholder();
       }
     });
