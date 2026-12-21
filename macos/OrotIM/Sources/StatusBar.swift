@@ -430,8 +430,7 @@ struct OrotSettingsView: View {
                 } else {
                     ForEach(sortedApps, id: \.self) { bid in
                         HStack {
-                            Text(bid)
-                                .font(.system(.callout, design: .monospaced))
+                            Text(appDisplayName(for: bid))
                             Spacer()
                             Button {
                                 store.passthroughBundleIDs.remove(bid)
@@ -440,18 +439,17 @@ struct OrotSettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.borderless)
+                            .help("목록에서 제거")
                         }
                     }
                 }
-                if !store.activeAppBundleID.isEmpty && !store.isActiveAppPassthrough {
-                    Button("현재 앱 등록 (\(store.activeAppName.isEmpty ? store.activeAppBundleID : store.activeAppName))") {
-                        store.passthroughBundleIDs.insert(store.activeAppBundleID)
-                    }
+                Button("앱 추가…") {
+                    pickPassthroughApp()
                 }
             } header: {
-                Text("앱별 영문 즉시 통과")
+                Text("영문 자동 전환 예외 앱")
             } footer: {
-                Text("등록된 앱에서는 영문 모드 입력이 밑줄 조합 없이 즉시 앱으로 전달됩니다.")
+                Text("등록된 앱의 영문 모드에서는 오롯이 한영 자동 전환을 하지 않고 키 입력을 그대로 전달합니다. (터미널·게임·단축키가 많은 앱 권장)")
             }
 
             Section {
@@ -500,5 +498,30 @@ struct OrotSettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 460, height: 500)
+    }
+
+    private func appDisplayName(for bundleID: String) -> String {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+           let bundle = Bundle(url: url),
+           let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String) {
+            return "\(name) (\(bundleID))"
+        }
+        return bundleID
+    }
+
+    private func pickPassthroughApp() {
+        let panel = NSOpenPanel()
+        panel.title = "영문 자동 전환 예외 앱 선택"
+        panel.prompt = "추가"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedFileTypes = ["app"]
+        if panel.runModal() == .OK, let url = panel.url,
+           let bid = Bundle(url: url)?.bundleIdentifier, !bid.isEmpty {
+            store.passthroughBundleIDs.insert(bid)
+        }
     }
 }
