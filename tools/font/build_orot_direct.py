@@ -982,18 +982,17 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
         metrics[name] = (adv, 0)
         cmap[code] = name
 
-    # 5. Compatibility Jamo (ㄱ..ㅎ)
+    # 5. Compatibility Jamo (ㄱ..ㅎ) — locked to exact same cho_{idx} coordinates
+    # so typing ㅇ → 오 → 옷, ㅎ → 하 → 한 never jumps vertically like a real typewriter!
     compat_cho = [
         0x3131, 0x3132, 0x3134, 0x3137, 0x3138, 0x3139, 0x3141, 0x3142, 0x3143,
         0x3145, 0x3146, 0x3147, 0x3148, 0x3149, 0x314A, 0x314B, 0x314C, 0x314D, 0x314E,
     ]
     for idx, code in enumerate(compat_cho):
         name = f"uni{code:04X}"
-        shapes = []
-        draw_consonant(shapes, idx, (80.0, 320.0, 440.0, 680.0), 31.0, is_jong=False)
         glyph_order.append(name)
-        glyf_map[name] = shapes_to_ttglyph(shapes)
-        metrics[name] = (520, 0)
+        glyf_map[name] = make_composite([f"cho_{idx}"])
+        metrics[name] = (490, 0)
         cmap[code] = name
 
     # 6. Verified SIL OFL 1.1 Latin / Digits / Punctuation
@@ -1066,14 +1065,14 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
     fb.setupNameTable({
         "familyName": "Orot Direct",
         "styleName": "Regular",
-        "uniqueFontIdentifier": "OrotDirect-Regular-1.011",
+        "uniqueFontIdentifier": "OrotDirect-Regular-1.012",
         "fullName": "Orot Direct Regular",
-        "version": "Version 1.011",
+        "version": "Version 1.012",
         "psName": "OrotDirect-Regular",
         "copyright": f"Copyright 2026 Orot Project (Latin based on {latin_family}). Licensed under SIL Open Font License 1.1.",
         "licenseDescription": "SIL Open Font License 1.1",
     })
-    fb.font["head"].fontRevision = 1.011
+    fb.font["head"].fontRevision = 1.012
     fb.setupOS2(
         version=4,
         sTypoAscender=ASCENT,
