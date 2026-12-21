@@ -82,6 +82,40 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    var manualMode: Bool {
+        didSet {
+            defaults.set(manualMode, forKey: "opt.manualMode")
+            onMlOptionsChanged?()
+            objectWillChange.send()
+        }
+    }
+
+    /// 자동/수동 전환 단축키: "cmd" (⌘+한/영), "opt" (⌥+한/영), "shift" (⇧+한/영), "doubleTap" (한/영 2연타), "off" (사용 안 함)
+    var manualToggleShortcut: String {
+        didSet {
+            defaults.set(manualToggleShortcut, forKey: "opt.manualToggleShortcut")
+            objectWillChange.send()
+        }
+    }
+
+    var manualToggleShortcutLabel: String {
+        switch manualToggleShortcut {
+        case "cmd": return "⌘+한/영"
+        case "opt": return "⌥+한/영"
+        case "shift": return "⇧+한/영"
+        case "doubleTap": return "한/영 2연타"
+        default: return ""
+        }
+    }
+
+    /// 한/영 키 2연타(자동↔수동 전환) 인식 시간 간격 (ms, 150~600)
+    var langDoubleTapMs: Int {
+        didSet {
+            defaults.set(langDoubleTapMs, forKey: "opt.langDoubleTapMs")
+            objectWillChange.send()
+        }
+    }
+
     var autoLangSwitch: Bool {
         didSet {
             defaults.set(autoLangSwitch, forKey: "opt.autoLangSwitch")
@@ -118,6 +152,12 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    var modelVersion: String = "" {
+        didSet {
+            if oldValue != modelVersion { objectWillChange.send() }
+        }
+    }
+
     var learnedWordCount: Int = 0 {
         didSet {
             if oldValue != learnedWordCount { objectWillChange.send() }
@@ -127,6 +167,13 @@ final class SettingsStore: ObservableObject {
     var autoUpdateCheck: Bool {
         didSet {
             defaults.set(autoUpdateCheck, forKey: "opt.autoUpdateCheck")
+            objectWillChange.send()
+        }
+    }
+
+    var autoModelUpdate: Bool {
+        didSet {
+            defaults.set(autoModelUpdate, forKey: "opt.autoModelUpdate")
             objectWillChange.send()
         }
     }
@@ -141,6 +188,12 @@ final class SettingsStore: ObservableObject {
     var availableUpdateTag: String = "" {
         didSet {
             if oldValue != availableUpdateTag { objectWillChange.send() }
+        }
+    }
+
+    var availableModelTag: String = "" {
+        didSet {
+            if oldValue != availableModelTag { objectWillChange.send() }
         }
     }
 
@@ -179,6 +232,10 @@ final class SettingsStore: ObservableObject {
         self.capsLockDoubleJamo = defaults.object(forKey: "opt.capsLockDoubleJamo") as? Bool ?? true
         self.escToEnglish = defaults.object(forKey: "opt.escToEnglish") as? Bool ?? true
         self.capsLockLongPress = defaults.object(forKey: "opt.capsLockLongPress") as? Bool ?? true
+        self.manualMode = defaults.object(forKey: "opt.manualMode") as? Bool ?? false
+        self.manualToggleShortcut = defaults.string(forKey: "opt.manualToggleShortcut") ?? "cmd"
+        let savedDoubleTap = defaults.object(forKey: "opt.langDoubleTapMs") as? Int ?? 320
+        self.langDoubleTapMs = min(max(savedDoubleTap, 150), 600)
         self.autoLangSwitch = defaults.object(forKey: "opt.autoLangSwitch") as? Bool ?? true
         self.typoCorrection = defaults.object(forKey: "opt.typoCorrection") as? Bool ?? true
         self.electronOneSyllableSafe = defaults.object(forKey: "opt.electronOneSyllableSafe") as? Bool ?? false
@@ -189,6 +246,7 @@ final class SettingsStore: ObservableObject {
         self.menuBarFont = defaults.string(forKey: "opt.menuBarFont") ?? "orotDirect"
         self.onboarded = defaults.bool(forKey: "onboarded")
         self.autoUpdateCheck = defaults.object(forKey: "opt.autoUpdateCheck") as? Bool ?? true
+        self.autoModelUpdate = defaults.object(forKey: "opt.autoModelUpdate") as? Bool ?? true
         self.debugLogEnabled = defaults.object(forKey: "opt.debugLogEnabled") as? Bool ?? false
         self.passthroughBundleIDs = Set(defaults.stringArray(forKey: "opt.passthroughBundleIDs") ?? [])
     }

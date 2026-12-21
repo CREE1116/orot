@@ -1,5 +1,7 @@
+import ApplicationServices
 import Cocoa
 import CoreText
+import InputMethodKit
 import SwiftUI
 
 final class StatusBarController: NSObject {
@@ -9,6 +11,8 @@ final class StatusBarController: NSObject {
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
     private var learnedWindow: NSWindow?
+    private var toastPanel: NSPanel?
+    private var toastHideWork: DispatchWorkItem?
     private let learnedState = LearnedWordsState()
     private let store = SettingsStore.shared
 
@@ -54,6 +58,7 @@ final class StatusBarController: NSObject {
                     ]
                 )
             }
+            btn.alphaValue = self.store.manualMode ? 0.45 : 1.0
             self.rebuildMenu()
         }
     }
@@ -129,7 +134,9 @@ final class StatusBarController: NSObject {
         guard let item = statusItem else { return }
         let menu = NSMenu(title: "오롯")
 
-        let modeTitle = store.isKorean ? "오롯 · 한글" : "오롯 · 영문"
+        let langLabel = store.isKorean ? "한글" : "영문"
+        let autoLabel = store.manualMode ? "수동" : "자동"
+        let modeTitle = "오롯 · \(langLabel) · \(autoLabel)"
         let toggleModeItem = NSMenuItem(title: modeTitle, action: #selector(toggleModeAction), keyEquivalent: "")
         toggleModeItem.target = self
         menu.addItem(toggleModeItem)
@@ -146,8 +153,16 @@ final class StatusBarController: NSObject {
 
         menu.addItem(.separator())
 
-        menu.addItem(makeToggle("자동 한/영 전환", on: store.autoLangSwitch, action: #selector(toggleAutoSwitch)))
-        menu.addItem(makeToggle("두벌식 오타 교정", on: store.typoCorrection, action: #selector(toggleTypo)))
+        let autoMenuTitle = store.manualToggleShortcutLabel.isEmpty
+            ? "자동 모드"
+            : "자동 모드 (\(store.manualToggleShortcutLabel))"
+        menu.addItem(makeToggle(autoMenuTitle, on: !store.manualMode, action: #selector(toggleAutoMode)))
+        let autoSwitchItem = makeToggle("자동 한/영 전환", on: store.autoLangSwitch, action: #selector(toggleAutoSwitch))
+        autoSwitchItem.isEnabled = !store.manualMode
+        menu.addItem(autoSwitchItem)
+        let typoItem = makeToggle("두벌식 오타 교정", on: store.typoCorrection, action: #selector(toggleTypo))
+        typoItem.isEnabled = !store.manualMode
+        menu.addItem(typoItem)
 
         menu.addItem(.separator())
 
@@ -169,9 +184,19 @@ final class StatusBarController: NSObject {
         learnedItem.target = self
         menu.addItem(learnedItem)
 
+        if !store.availableModelTag.isEmpty {
+            let modelUpdateItem = NSMenuItem(
+                title: "● 새 모델 적용 (\(store.availableModelTag))",
+                action: #selector(applyModelUpdate),
+                keyEquivalent: ""
+            )
+            modelUpdateItem.target = self
+            menu.addItem(modelUpdateItem)
+        }
+
         if !store.availableUpdateTag.isEmpty {
             let updateItem = NSMenuItem(
-                title: "● 업데이트 있음 (\(store.availableUpdateTag))",
+                title: "● 앱 업데이트 있음 (\(store.availableUpdateTag))",
                 action: #selector(openAvailableUpdate),
                 keyEquivalent: ""
             )
@@ -209,8 +234,174 @@ final class StatusBarController: NSObject {
         UpdateChecker.shared.check(manual: true)
     }
 
+    @objc private func applyModelUpdate() {
+        UpdateChecker.shared.applyModelUpdateAndNotify()
+    }
+
     @objc private func toggleModeAction() {
         EngineBridge.shared.toggleModeFromMenu()
+    }
+
+    @objc private func toggleAutoMode() {
+        store.manualMode.toggle()
+        updateIcon(korean: store.isKorean)
+    }
+
+    private func axCaretRect() -> NSRect? {
+        let systemWide = AXUIElementCreateSystemWide()
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            systemWide,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedRef
+        ) == .success, let focused = focusedRef else {
+            return nil
+        }
+        let el = focused as! AXUIElement
+
+        var rangeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            el,
+            kAXSelectedTextRangeAttribute as CFString,
+            &rangeRef
+        ) == .success, let rangeVal = rangeRef else {
+            return nil
+        }
+
+        var boundsRef: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+            el,
+            kAXBoundsForRangeParameterizedAttribute as CFString,
+            rangeVal,
+            &boundsRef
+        ) == .success, let boundsVal = boundsRef,
+              CFGetTypeID(boundsVal) == AXValueGetTypeID() else {
+            return nil
+        }
+
+        var axRect = CGRect.zero
+        guard AXValueGetValue(boundsVal as! AXValue, .cgRect, &axRect) else {
+            return nil
+        }
+        guard axRect.height >= 6, axRect.height <= 80,
+              !(axRect.origin.x == 0 && axRect.origin.y == 0) else {
+            return nil
+        }
+
+        // AX 좌표계(주 디스플레이 좌상단 원점) -> AppKit 좌표계(주 디스플레이 좌하단 원점)
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        guard primaryHeight > 0 else { return nil }
+        return NSRect(
+            x: axRect.origin.x,
+            y: primaryHeight - axRect.origin.y - axRect.height,
+            width: axRect.width,
+            height: axRect.height
+        )
+    }
+
+    private func caretAnchorRect(for client: IMKTextInput?) -> NSRect? {
+        if let ax = axCaretRect() {
+            return ax
+        }
+        // 일렉트론/Chromium은 비조합 시 firstRect가 옛날 캐시 좌표를 반환하는 버그가 있어 fallback 생략
+        if store.activeAppProfile == UInt8(OROT_APP_ELECTRON) {
+            return nil
+        }
+        guard let client else { return nil }
+        let sel = client.selectedRange()
+        guard sel.location != NSNotFound else { return nil }
+        var actual = NSRange(location: NSNotFound, length: 0)
+        let rect = client.firstRect(
+            forCharacterRange: NSRange(location: sel.location, length: 0),
+            actualRange: &actual
+        )
+        guard rect.height >= 6, rect.height <= 80,
+              !(rect.origin.x == 0 && rect.origin.y == 0) else {
+            return nil
+        }
+        return rect
+    }
+
+    func showModeToast(manual: Bool, client: IMKTextInput? = nil) {
+        // 입력 포커스가 없거나 유효한 텍스트 커서 좌표를 얻을 수 없으면 캡슐을 띄우지 않는다.
+        guard let anchor = caretAnchorRect(for: client) else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.toastHideWork?.cancel()
+
+            let label = manual ? "수동" : "자동"
+
+            let panel: NSPanel
+            if let existing = self.toastPanel {
+                panel = existing
+            } else {
+                let p = NSPanel(
+                    contentRect: NSRect(x: 0, y: 0, width: 44, height: 22),
+                    styleMask: [.borderless, .nonactivatingPanel],
+                    backing: .buffered,
+                    defer: false
+                )
+                p.isOpaque = false
+                p.backgroundColor = .clear
+                p.hasShadow = true
+                p.ignoresMouseEvents = true
+                p.level = .popUpMenu
+                p.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+                self.toastPanel = p
+                panel = p
+            }
+
+            let content = Text(label)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(manual ? Color(nsColor: .systemGray) : Color.accentColor)
+                )
+
+            let host = NSHostingView(rootView: content)
+            let fit = host.fittingSize
+            host.frame = NSRect(origin: .zero, size: fit)
+            panel.setContentSize(fit)
+            panel.contentView = host
+
+            let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor.origin) })
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
+            var x = anchor.minX
+            var y = anchor.minY - fit.height - 6
+            if let sf = screen?.visibleFrame {
+                if y < sf.minY + 4 {
+                    y = anchor.maxY + 6
+                }
+                x = min(max(x, sf.minX + 4), sf.maxX - fit.width - 4)
+                y = min(max(y, sf.minY + 4), sf.maxY - fit.height - 4)
+            }
+            panel.setFrameOrigin(NSPoint(x: x, y: y))
+
+            panel.alphaValue = 0.0
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.1
+                panel.animator().alphaValue = 1.0
+            }
+
+            let work = DispatchWorkItem { [weak panel] in
+                guard let panel else { return }
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.18
+                    panel.animator().alphaValue = 0.0
+                }, completionHandler: {
+                    if panel.alphaValue <= 0.01 {
+                        panel.orderOut(nil)
+                    }
+                })
+            }
+            self.toastHideWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)
+        }
     }
 
     @objc private func toggleAutoSwitch() {
@@ -292,7 +483,7 @@ final class StatusBarController: NSObject {
         let win = NSWindow(contentViewController: host)
         win.title = "오롯 시작하기"
         win.styleMask = [.titled, .closable]
-        win.setContentSize(NSSize(width: 440, height: 340))
+        win.setContentSize(NSSize(width: 460, height: 380))
         win.center()
         onboardingWindow = win
         win.makeKeyAndOrderFront(nil)
@@ -349,7 +540,7 @@ struct OrotSettingsView: View {
                 HStack {
                     Text("현재 모드")
                     Spacer()
-                    Text(store.isKorean ? "한글 (한)" : "영문 (A)")
+                    Text("\(store.isKorean ? "한글 (한)" : "영문 (A)") · \(store.manualMode ? "수동" : "자동")")
                         .font(.system(.body, design: .rounded).weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -374,6 +565,22 @@ struct OrotSettingsView: View {
                     Spacer()
                     Text(store.activeAppName.isEmpty ? store.profileLabel : "\(store.activeAppName) · \(store.profileLabel)")
                         .foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("손쉬운 사용 권한")
+                    Spacer()
+                    let granted = AXIsProcessTrusted()
+                    Text(granted ? "허용됨" : "미허용")
+                        .foregroundStyle(granted ? .green : .orange)
+                    if !granted {
+                        Button("설정 열기") {
+                            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                            _ = AXIsProcessTrustedWithOptions(opts)
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
                 }
                 Picker("메뉴바 아이콘", selection: Binding(
                     get: { store.menuBarStyle },
@@ -405,10 +612,58 @@ struct OrotSettingsView: View {
             }
 
             Section {
+                Toggle("자동 모드", isOn: Binding(
+                    get: { !store.manualMode },
+                    set: {
+                        store.manualMode = !$0
+                        StatusBarController.shared.updateIcon(korean: store.isKorean)
+                    }
+                ))
+                Picker("자동/수동 전환 단축키", selection: Binding(
+                    get: { store.manualToggleShortcut },
+                    set: {
+                        store.manualToggleShortcut = $0
+                        StatusBarController.shared.rebuildMenu()
+                    }
+                )) {
+                    Text("⌘ + 한/영").tag("cmd")
+                    Text("⌥ + 한/영").tag("opt")
+                    Text("⇧ + 한/영").tag("shift")
+                    Text("한/영 키 2연타").tag("doubleTap")
+                    Text("사용 안 함").tag("off")
+                }
+                if store.manualToggleShortcut == "doubleTap" {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("한/영 키 2연타 인식 속도")
+                            Spacer()
+                            Text("\(store.langDoubleTapMs) ms")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { Double(store.langDoubleTapMs) },
+                                set: { store.langDoubleTapMs = Int($0.rounded()) }
+                            ),
+                            in: 150...600,
+                            step: 10
+                        )
+                        HStack {
+                            Text("빠르게 (150ms)").font(.caption2).foregroundStyle(.tertiary)
+                            Spacer()
+                            Text("느리게 (600ms)").font(.caption2).foregroundStyle(.tertiary)
+                        }
+                    }
+                }
                 Toggle("자동 한/영 전환", isOn: binding({ store.autoLangSwitch }, { store.autoLangSwitch = $0 }))
+                    .disabled(store.manualMode)
                 Toggle("두벌식 오타 교정", isOn: binding({ store.typoCorrection }, { store.typoCorrection = $0 }))
+                    .disabled(store.manualMode)
             } header: {
                 Text("지능형 입력")
+            } footer: {
+                Text("수동 모드에서는 자동 전환과 오타 교정이 모두 꺼지고 한/영 전환만 동작합니다.")
             }
 
             Section {
@@ -462,13 +717,14 @@ struct OrotSettingsView: View {
                         StatusBarController.shared.openLearnedWords()
                     }
                 }
-                Toggle("자동 업데이트 확인 (GitHub Releases)", isOn: binding({ store.autoUpdateCheck }, { store.autoUpdateCheck = $0 }))
+                Toggle("자동 모델 업데이트 (재시작 없이 교체)", isOn: binding({ store.autoModelUpdate }, { store.autoModelUpdate = $0 }))
+                Toggle("앱 업데이트 자동 확인", isOn: binding({ store.autoUpdateCheck }, { store.autoUpdateCheck = $0 }))
                 HStack {
-                    Text(store.availableUpdateTag.isEmpty ? "현재 버전 v\(UpdateChecker.shared.currentAppVersion)" : "새 업데이트 있음: \(store.availableUpdateTag)")
+                    Text(store.availableUpdateTag.isEmpty ? "현재 앱 버전 v\(UpdateChecker.shared.currentAppVersion)" : "새 앱 업데이트: \(store.availableUpdateTag)")
                         .foregroundStyle(store.availableUpdateTag.isEmpty ? Color.primary : Color.orange)
                     Spacer()
-                    if !store.availableUpdateTag.isEmpty && store.availableModelURL != nil {
-                        Button("모델 교체") { UpdateChecker.shared.applyModelUpdateAndNotify() }
+                    if !store.availableModelTag.isEmpty && store.availableModelURL != nil {
+                        Button("모델 교체 (\(store.availableModelTag))") { UpdateChecker.shared.applyModelUpdateAndNotify() }
                     }
                     Button("업데이트 확인") { UpdateChecker.shared.check(manual: true) }
                 }

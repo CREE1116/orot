@@ -65,13 +65,13 @@ final class HIDMapper {
     private var clearWorkItem: DispatchWorkItem?
     private var f19Tap: CFMachPort?
     private var f19RunLoopSource: CFRunLoopSource?
-    private var f19TapHandler: ((Bool, Bool) -> Void)? // (isKeyDown, isRepeat)
+    private var f19TapHandler: ((Bool, Bool, CGEventFlags) -> Void)? // (isKeyDown, isRepeat, flags)
 
     var isF19TapActive: Bool { f19Tap != nil }
 
     /// 터미널(iTerm2 등)처럼 F19를 IMK로 넘기지 않고 가로채는 앱에서도 Caps Lock이 동작하도록
     /// CGEventTap으로 F19만 앱보다 먼저 가로챈다. (손쉬운 사용 권한 미허용 시 기존 IMK 경로 fallback)
-    func startF19Tap(handler: @escaping (Bool, Bool) -> Void) {
+    func startF19Tap(handler: @escaping (Bool, Bool, CGEventFlags) -> Void) {
         f19TapHandler = handler
         guard f19Tap == nil else { return }
         let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
@@ -99,8 +99,9 @@ final class HIDMapper {
                 }
                 let isDown = (type == .keyDown)
                 let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+                let flags = event.flags
                 DispatchQueue.main.async {
-                    mapper.f19TapHandler?(isDown, isRepeat)
+                    mapper.f19TapHandler?(isDown, isRepeat, flags)
                 }
                 return nil
             },

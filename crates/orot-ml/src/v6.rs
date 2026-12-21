@@ -1153,14 +1153,25 @@ impl V6Decoder {
                 tok_end += 1;
             }
             let full_tok = &keys[i..tok_end];
-            if full_tok.len() >= 4
-                && is_clean_en_case(full_tok)
-                && self.en_vocab.contains_key(&full_tok.to_ascii_lowercase())
-            {
-                let has_en = best_labs[i..tok_end].contains(&2);
-                let has_ko = best_labs[i..tok_end].contains(&1);
-                if has_en && has_ko {
+            let has_en = best_labs[i..tok_end].contains(&2);
+            let has_ko = best_labs[i..tok_end].contains(&1);
+            if has_en && has_ko {
+                if full_tok.len() >= 4
+                    && is_clean_en_case(full_tok)
+                    && self.en_vocab.contains_key(&full_tok.to_ascii_lowercase())
+                {
                     segs.push((SegKind::En, full_tok.to_string()));
+                    i = tok_end;
+                    continue;
+                }
+                // 대칭 가드: 공백 없는 단일 어절 전체가 ko_vocab에 등재된 2음절+ 정상 한글 단어
+                // (예: 양손=didths, 양말=didakf)이면 did+손 처럼 EN+KO로 쪼개지 않고 한글 원형 유지
+                let (full_ko, full_viols) = keys_to_hangul(full_tok);
+                if full_viols.is_empty()
+                    && full_ko.chars().count() >= 2
+                    && self.ko_vocab.contains_key(&full_ko)
+                {
+                    segs.push((SegKind::Ko, full_tok.to_string()));
                     i = tok_end;
                     continue;
                 }

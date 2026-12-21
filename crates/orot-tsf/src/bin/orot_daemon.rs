@@ -7,11 +7,13 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use orot_core::{
     Advisor as CoreAdvisor, AdvisorContext as CoreCtx, EngineOutput, Feedback as CoreFeedback,
-    Mode, OrotEngine, Suggestion as CoreSuggestion, SuggestionReason as CoreReason,
+    KeyEvent, Mode, OrotEngine, Suggestion as CoreSuggestion, SuggestionReason as CoreReason,
 };
 use orot_ml::{
     Advisor as MlAdvisor, AdvisorContext as MlCtx, Feedback as MlFeedback, KeyStroke as MlKeyStroke,
@@ -19,10 +21,13 @@ use orot_ml::{
 };
 use orot_tsf::protocol::{decode_request, encode_output, Request};
 
-/// 여러 TSF 세션이 하나의 `V6Decoder`(+ 반복 오탐 증분 가드)를 공유하는 경량 어댑터.
+const LANG_DOUBLE_TAP_WINDOW: Duration = Duration::from_millis(320);
+
+/// 여러 TSF 세션이 하나의 `V6Decoder`(+ 반복 오탐 증분 가드, 수동/자동 모드)를 공유하는 경량 어댑터.
 struct SharedV6Advisor {
     dec: Arc<Mutex<V6Decoder>>,
     personal_path: Option<PathBuf>,
+    manual_mode: Arc<AtomicBool>,
 }
 
 fn to_ml_mode(m: Mode) -> MlMode {
@@ -45,11 +50,18 @@ fn keys_to_string(keys: &[orot_core::KeyStroke]) -> String {
 }
 
 impl CoreAdvisor for SharedV6Advisor {
+    fn wants_english_preedit(&self) -> bool {
+        !self.manual_mode.load(Ordering::Relaxed)
+    }
+
     fn needs_word_preedit(&self) -> bool {
-        true
+        !self.manual_mode.load(Ordering::Relaxed)
     }
 
     fn on_word_end(&mut self, ctx: &CoreCtx) -> Option<CoreSuggestion> {
+        if self.manual_mode.load(Ordering::Relaxed) {
+            return None;
+        }
         let ml_keys: Vec<MlKeyStroke> = ctx
             .keys
             .iter()
@@ -126,70 +138,97 @@ impl CoreAdvisor for SharedV6Advisor {
     }
 }
 
-fn new_engine(dec: &Arc<Mutex<V6Decoder>>, personal_path: &Option<PathBuf>) -> OrotEngine<SharedV6Advisor> {
-    OrotEngine::with_advisor(SharedV6Advisor {
-        dec: Arc::clone(dec),
-        personal_path: personal_path.clone(),
-    })
+struct DaemonState {
+    sessions: HashMap<u32, OrotEngine<SharedV6Advisor>>,
+    dec: Arc<Mutex<V6Decoder>>,
+    personal_path: Option<PathBuf>,
+    manual_mode: Arc<AtomicBool>,
+    last_lang_switch: HashMap<u32, Instant>,
 }
 
-fn dispatch(
-    sessions: &mut HashMap<u32, OrotEngine<SharedV6Advisor>>,
-    dec: &Arc<Mutex<V6Decoder>>,
-    personal_path: &Option<PathBuf>,
-    req: Request,
-) -> EngineOutput {
-    match req {
-        Request::Key { session, event } => sessions
-            .entry(session)
-            .or_insert_with(|| new_engine(dec, personal_path))
-            .handle_key(event),
-        Request::SetMode { session, mode } => sessions
-            .entry(session)
-            .or_insert_with(|| new_engine(dec, personal_path))
-            .set_mode(mode),
-        Request::SetProfile { session, profile } => {
-            let eng = sessions
-                .entry(session)
-                .or_insert_with(|| new_engine(dec, personal_path));
-            eng.set_app_profile(profile);
-            EngineOutput {
-                commit: None,
-                preedit: eng.current_preedit(),
-                mode: eng.mode(),
-                consume_key: false,
-                sync_mode_icon: false,
+impl DaemonState {
+    fn new(dec: Arc<Mutex<V6Decoder>>, personal_path: Option<PathBuf>) -> Self {
+        Self {
+            sessions: HashMap::new(),
+            dec,
+            personal_path,
+            manual_mode: Arc::new(AtomicBool::new(false)),
+            last_lang_switch: HashMap::new(),
+        }
+    }
+
+    fn engine(&mut self, session: u32) -> &mut OrotEngine<SharedV6Advisor> {
+        let dec = &self.dec;
+        let personal_path = &self.personal_path;
+        let manual_mode = &self.manual_mode;
+        self.sessions.entry(session).or_insert_with(|| {
+            OrotEngine::with_advisor(SharedV6Advisor {
+                dec: Arc::clone(dec),
+                personal_path: personal_path.clone(),
+                manual_mode: Arc::clone(manual_mode),
+            })
+        })
+    }
+
+    fn dispatch(&mut self, req: Request) -> EngineOutput {
+        match req {
+            Request::Key { session, event } => {
+                if matches!(event, KeyEvent::LangSwitch) {
+                    let now = Instant::now();
+                    let is_double = self
+                        .last_lang_switch
+                        .get(&session)
+                        .is_some_and(|prev| now.duration_since(*prev) <= LANG_DOUBLE_TAP_WINDOW);
+                    if is_double {
+                        self.last_lang_switch.remove(&session);
+                        self.manual_mode.fetch_xor(true, Ordering::Relaxed);
+                    } else {
+                        self.last_lang_switch.insert(session, now);
+                    }
+                } else {
+                    self.last_lang_switch.remove(&session);
+                }
+                self.engine(session).handle_key(event)
+            }
+            Request::SetMode { session, mode } => {
+                self.last_lang_switch.remove(&session);
+                self.engine(session).set_mode(mode)
+            }
+            Request::SetProfile { session, profile } => {
+                let eng = self.engine(session);
+                eng.set_app_profile(profile);
+                EngineOutput {
+                    commit: None,
+                    preedit: eng.current_preedit(),
+                    mode: eng.mode(),
+                    consume_key: false,
+                    sync_mode_icon: false,
+                }
+            }
+            Request::SyncContext {
+                session,
+                text_before,
+            } => {
+                let eng = self.engine(session);
+                eng.sync_context_before_cursor(&text_before);
+                EngineOutput {
+                    commit: None,
+                    preedit: eng.current_preedit(),
+                    mode: eng.mode(),
+                    consume_key: false,
+                    sync_mode_icon: false,
+                }
+            }
+            Request::ForceCommit { session } => {
+                self.last_lang_switch.remove(&session);
+                self.engine(session).force_commit()
             }
         }
-        Request::SyncContext {
-            session,
-            text_before,
-        } => {
-            let eng = sessions
-                .entry(session)
-                .or_insert_with(|| new_engine(dec, personal_path));
-            eng.sync_context_before_cursor(&text_before);
-            EngineOutput {
-                commit: None,
-                preedit: eng.current_preedit(),
-                mode: eng.mode(),
-                consume_key: false,
-                sync_mode_icon: false,
-            }
-        }
-        Request::ForceCommit { session } => sessions
-            .entry(session)
-            .or_insert_with(|| new_engine(dec, personal_path))
-            .force_commit(),
     }
 }
 
 #[cfg(windows)]
-fn serve_windows_pipe(
-    sessions: &mut HashMap<u32, OrotEngine<SharedV6Advisor>>,
-    dec: &Arc<Mutex<V6Decoder>>,
-    personal_path: &Option<PathBuf>,
-) {
+fn serve_windows_pipe(state: &mut DaemonState) {
     use std::ffi::c_void;
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{BOOL, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE};
@@ -256,7 +295,7 @@ fn serve_windows_pipe(
                 if ReadFile(handle, Some(&mut rbuf), Some(&mut nread), None).is_ok() && nread > 0 {
                     if let Ok(line) = std::str::from_utf8(&rbuf[..nread as usize]) {
                         if let Some(req) = decode_request(line) {
-                            let out = dispatch(sessions, dec, personal_path, req);
+                            let out = state.dispatch(req);
                             let resp = encode_output(&out);
                             let mut nwritten = 0u32;
                             let _ = WriteFile(
@@ -305,11 +344,11 @@ fn main() {
         let _ = decoder.load_personal(p);
     }
     let dec = Arc::new(Mutex::new(decoder));
-    let mut sessions: HashMap<u32, OrotEngine<SharedV6Advisor>> = HashMap::new();
+    let mut state = DaemonState::new(dec, personal_path);
 
     #[cfg(windows)]
     {
-        serve_windows_pipe(&mut sessions, &dec, &personal_path);
+        serve_windows_pipe(&mut state);
     }
 
     #[cfg(not(windows))]
@@ -318,7 +357,7 @@ fn main() {
         let mut stdout = io::stdout();
         for line in stdin.lock().lines().flatten() {
             if let Some(req) = decode_request(&line) {
-                let out = dispatch(&mut sessions, &dec, &personal_path, req);
+                let out = state.dispatch(req);
                 let _ = stdout.write_all(encode_output(&out).as_bytes());
                 let _ = stdout.flush();
             }

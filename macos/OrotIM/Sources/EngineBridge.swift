@@ -14,6 +14,7 @@ final class EngineBridge {
     private let settings = SettingsStore.shared
     private var lastMarkedText: String = ""
     private var needsContextSync: Bool = true
+    private var isInputActive: Bool = false
     private weak var lastClient: (AnyObject & IMKTextInput)?
     private var lastPersonalSave = Date.distantPast
     private let supportDir: URL
@@ -26,6 +27,8 @@ final class EngineBridge {
 
     // Caps Lock 길게 누르기 판정용 (입력기엔 F19 keyUp이 안 올 수 있으므로 실제 키 상태 확인)
     private var capsHoldWork: DispatchWorkItem?
+    // 한/영 키 빠른 2연타(자동↔수동 전환) 판정용
+    private var lastLangSwitchTime: TimeInterval?
 
     private init() {
         let dir = FileManager.default.homeDirectoryForCurrentUser
@@ -68,25 +71,25 @@ final class EngineBridge {
             orot_result_free(res)
         }
         orot_engine_set_esc_to_english(h, settings.escToEnglish)
-        orot_engine_set_ml_options(
-            h,
-            settings.autoLangSwitch,
-            settings.typoCorrection,
-            settings.electronOneSyllableSafe
-        )
+        syncMlOptions()
         settings.onEscToEnglishChanged = { [weak self] enabled in
             guard let self else { return }
             orot_engine_set_esc_to_english(self.handle, enabled)
         }
         settings.onMlOptionsChanged = { [weak self] in
-            guard let self else { return }
-            orot_engine_set_ml_options(
-                self.handle,
-                self.settings.autoLangSwitch,
-                self.settings.typoCorrection,
-                self.settings.electronOneSyllableSafe
-            )
+            self?.syncMlOptions()
         }
+    }
+
+    private func syncMlOptions() {
+        let autoOn = !settings.manualMode && settings.autoLangSwitch
+        let typoOn = !settings.manualMode && settings.typoCorrection
+        orot_engine_set_ml_options(
+            handle,
+            autoOn,
+            typoOn,
+            settings.electronOneSyllableSafe
+        )
     }
 
     deinit {
@@ -109,6 +112,12 @@ final class EngineBridge {
             settings.modelLabel = String(cString: raw)
         } else {
             settings.modelLabel = ""
+        }
+        if loaded, let rawVer = orot_engine_model_version(handle) {
+            defer { orot_string_free(rawVer) }
+            settings.modelVersion = String(cString: rawVer)
+        } else {
+            settings.modelVersion = ""
         }
     }
 
@@ -164,24 +173,35 @@ final class EngineBridge {
         try? FileManager.default.removeItem(at: tmpURL)
         do {
             try FileManager.default.copyItem(at: sourceURL, to: tmpURL)
+        } catch {
+            try? FileManager.default.removeItem(at: tmpURL)
+            return false
+        }
+        // 임시 파일로 먼저 로드·검증한 뒤 성공할 때만 기존 model.orot를 원자적으로 교체한다.
+        guard reloadModel(from: tmpURL) else {
+            try? FileManager.default.removeItem(at: tmpURL)
+            return false
+        }
+        do {
             if FileManager.default.fileExists(atPath: hotSwapModelURL.path) {
                 _ = try FileManager.default.replaceItemAt(hotSwapModelURL, withItemAt: tmpURL)
             } else {
                 try FileManager.default.moveItem(at: tmpURL, to: hotSwapModelURL)
             }
+            lastModelStamp = fileStamp(for: hotSwapModelURL)
+            return true
         } catch {
             try? FileManager.default.removeItem(at: tmpURL)
             return false
         }
-        let ok = reloadModel(from: hotSwapModelURL)
-        if ok {
-            lastModelStamp = fileStamp(for: hotSwapModelURL)
-        }
-        return ok
     }
 
     func activate(client: IMKTextInput?) {
+        isInputActive = true
         if let c = client {
+            if let prev = lastClient, (prev as AnyObject) !== (c as AnyObject), !lastMarkedText.isEmpty {
+                commit(client: prev)
+            }
             lastClient = c
         }
         updateActiveApp(for: client)
@@ -199,6 +219,19 @@ final class EngineBridge {
     }
 
     func deactivate(client: IMKTextInput?) {
+        // 이미 다른 클라이언트가 활성화된 뒤 늦게 도착한 이전 클라이언트의 deactivate는 무시
+        // (앱 전환 직후 첫 글자가 이전 앱의 지연된 deactivate에 의해 증발하는 현상 방지)
+        if let c = client, let active = lastClient, (c as AnyObject) !== (active as AnyObject) {
+            DebugLogger.shared.record(
+                src: "deactivate_stale",
+                app: c.bundleIdentifier() ?? settings.activeAppName,
+                profile: settings.activeAppProfile,
+                mode: orot_engine_get_mode(handle),
+                lastMarked: lastMarkedText,
+                clientOK: true
+            )
+            return
+        }
         DebugLogger.shared.record(
             src: "deactivate",
             app: client?.bundleIdentifier() ?? settings.activeAppName,
@@ -207,6 +240,7 @@ final class EngineBridge {
             lastMarked: lastMarkedText,
             clientOK: (client ?? lastClient) != nil
         )
+        isInputActive = false
         commit(client: client ?? lastClient)
         savePersonal(force: false)
     }
@@ -250,6 +284,7 @@ final class EngineBridge {
     }
 
     func toggleModeFromMenu() {
+        lastLangSwitchTime = nil
         let cur = orot_engine_get_mode(handle)
         let next: UInt8 = (cur == UInt8(OROT_MODE_KOREAN)) ? UInt8(OROT_MODE_ENGLISH) : UInt8(OROT_MODE_KOREAN)
         let res = orot_engine_set_mode(handle, next)
@@ -257,12 +292,17 @@ final class EngineBridge {
     }
 
     func setMode(_ modeID: String, client: IMKTextInput?) {
+        lastLangSwitchTime = nil
         let mode: UInt8 = (modeID == OrotModeID.roman) ? UInt8(OROT_MODE_ENGLISH) : UInt8(OROT_MODE_KOREAN)
         let res = orot_engine_set_mode(handle, mode)
         _ = apply(res, to: client)
     }
 
     func commit(client: IMKTextInput?) {
+        if let c = client, let active = lastClient, (c as AnyObject) !== (active as AnyObject) {
+            return
+        }
+        lastLangSwitchTime = nil
         let target = client ?? lastClient
         let res = orot_engine_force_commit(handle)
         _ = apply(res, to: target)
@@ -311,10 +351,13 @@ final class EngineBridge {
         // 활성 앱 프로파일 갱신
         updateActiveApp(for: client)
 
-        // F19 (Caps Lock 매핑): 짧게 = 한/영, 0.5초 길게 = Caps Lock
+        // F19 (Caps Lock 매핑): 짧게 = 한/영, 빠르게 2번 = 자동/수동 전환, 0.5초 길게 = Caps Lock
         if event.keyCode == KeyCode.f19 {
             return handleCapsLockF19(event, client: client)
         }
+
+        // 한/영 키 외 다른 키가 들어오면 더블탭 판정 초기화
+        lastLangSwitchTime = nil
 
         // Command / Control / Option 단축키는 조합을 먼저 확정하고 앱으로 통과
         let mods = event.modifierFlags.intersection([.command, .control, .option])
@@ -403,35 +446,83 @@ final class EngineBridge {
         return false
     }
 
-    func handleCapsLockFromTap(isKeyDown: Bool, isRepeat: Bool) {
+    func handleCapsLockFromTap(isKeyDown: Bool, isRepeat: Bool, flags: CGEventFlags) {
         if !isKeyDown {
             capsHoldWork?.cancel()
             capsHoldWork = nil
             return
         }
-        _ = handleCapsLockTrigger(isRepeat: isRepeat, client: lastClient)
+        var mods: NSEvent.ModifierFlags = []
+        if flags.contains(.maskCommand) { mods.insert(.command) }
+        if flags.contains(.maskAlternate) { mods.insert(.option) }
+        if flags.contains(.maskShift) { mods.insert(.shift) }
+        if flags.contains(.maskControl) { mods.insert(.control) }
+        _ = handleCapsLockTrigger(isRepeat: isRepeat, client: lastClient, modifiers: mods)
     }
 
     private func handleCapsLockF19(_ event: NSEvent, client: IMKTextInput) -> Bool {
-        handleCapsLockTrigger(isRepeat: event.isARepeat, client: client)
+        handleCapsLockTrigger(isRepeat: event.isARepeat, client: client, modifiers: event.modifierFlags)
     }
 
-    private func handleCapsLockTrigger(isRepeat: Bool, client: IMKTextInput?) -> Bool {
+    private func matchesManualToggleModifier(_ mods: NSEvent.ModifierFlags) -> Bool {
+        let relevant = mods.intersection([.command, .option, .shift, .control])
+        switch settings.manualToggleShortcut {
+        case "cmd": return relevant == .command
+        case "opt": return relevant == .option
+        case "shift": return relevant == .shift
+        default: return false
+        }
+    }
+
+    private func handleCapsLockTrigger(isRepeat: Bool, client: IMKTextInput?, modifiers: NSEvent.ModifierFlags) -> Bool {
         if isRepeat {
             return true
         }
         capsHoldWork?.cancel()
+
+        // 조합키(⌘/⌥/⇧ + 한/영)로 자동↔수동 전환 (언어는 유지하고 즉시 토글)
+        if matchesManualToggleModifier(modifiers) {
+            lastLangSwitchTime = nil
+            capsHoldWork = nil
+            settings.manualMode.toggle()
+            StatusBarController.shared.updateIcon(korean: settings.isKorean)
+            if isInputActive {
+                StatusBarController.shared.showModeToast(manual: settings.manualMode, client: client)
+            }
+            return true
+        }
+
         let capsWas = HIDMapper.shared.capsLock()
 
+        let useDoubleTap = (settings.manualToggleShortcut == "doubleTap")
+        let now = ProcessInfo.processInfo.systemUptime
+        let doubleTapWindow = Double(settings.langDoubleTapMs) / 1000.0
+        let isDoubleTap = useDoubleTap && (lastLangSwitchTime.map { now - $0 <= doubleTapWindow } ?? false)
+
         // 짧은 누름은 즉시 한/영 전환 (체감 지연 0)
+        // 빠르게 2번 누르면 직전 전환이 원래 언어로 되돌아오면서 자동/수동 모드가 전환된다.
         let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_LANG_SWITCH), 0, false)
-        let consumed = apply(res, to: client, src: "caps", key: "F19")
+        let consumed = apply(res, to: client, src: isDoubleTap ? "caps_double" : "caps", key: "F19")
+
+        if isDoubleTap {
+            lastLangSwitchTime = nil
+            capsHoldWork = nil
+            settings.manualMode.toggle()
+            StatusBarController.shared.updateIcon(korean: settings.isKorean)
+            if isInputActive {
+                StatusBarController.shared.showModeToast(manual: settings.manualMode, client: client)
+            }
+            return consumed
+        }
+
+        lastLangSwitchTime = useDoubleTap ? now : nil
 
         // 0.5초 뒤에도 실제로 F19(Caps Lock)가 눌려 있으면 방금 한 한/영 전환을 되돌리고 Caps Lock만 토글
         if settings.capsLockLongPress {
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 guard CGEventSource.keyState(.hidSystemState, key: CGKeyCode(KeyCode.f19)) else { return }
+                self.lastLangSwitchTime = nil
                 let reverted = orot_engine_revert_lang_switch(self.handle)
                 _ = self.apply(reverted, to: client, src: "caps_hold", key: "F19")
                 HIDMapper.shared.capsLock(set: !capsWas)
