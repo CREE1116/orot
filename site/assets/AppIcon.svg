@@ -1,29 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <linearGradient id="chassis" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#20201E"/>
-      <stop offset="100%" stop-color="#0E0E0D"/>
-    </linearGradient>
-    <linearGradient id="capTop" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#272725"/>
-      <stop offset="100%" stop-color="#141413"/>
-    </linearGradient>
-    <linearGradient id="redRibbon" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#E24D33"/>
-      <stop offset="100%" stop-color="#CC3920"/>
-    </linearGradient>
-  </defs>
+  <!-- Matte vintage typewriter-key plastic base (flat, no gloss, no rim) -->
+  <rect width="1024" height="1024" rx="224" fill="#D5CFC0"/>
 
-  <!-- Carbon typewriter keycap base -->
-  <rect width="1024" height="1024" rx="224" fill="url(#chassis)"/>
-  <rect x="14" y="14" width="996" height="996" rx="212" fill="none" stroke="#F4F4F1" stroke-opacity="0.09" stroke-width="8"/>
-  <rect x="64" y="56" width="896" height="868" rx="176" fill="url(#capTop)" stroke="#F4F4F1" stroke-opacity="0.11" stroke-width="6"/>
-
-  <!-- Orot Symbol (Option D: Two-Tone Typewriter Ribbon) -->
-  <!-- Whole circle "O / ㅇ" -->
-  <circle cx="512" cy="396" r="168" fill="none" stroke="#F4F4F1" stroke-width="86"/>
-
-  <!-- Two-tone typewriter ribbon bar: Paper/Carbon + Red Ribbon -->
-  <rect x="234" y="666" width="366" height="84" rx="26" fill="#F4F4F1"/>
-  <rect x="644" y="666" width="146" height="84" rx="26" fill="url(#redRibbon)"/>
+  <!-- Stamped Orot Symbol (Two-Tone Typewriter Ribbon) -->
+  <circle cx="512" cy="404" r="170" fill="none" stroke="#1C1B19" stroke-width="88"/>
+  <rect x="232" y="672" width="368" height="86" rx="26" fill="#1C1B19"/>
+  <rect x="644" y="672" width="148" height="86" rx="26" fill="#C83E26"/>
 </svg>
