@@ -148,7 +148,7 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
     }
 }
 
-#[implement(ITfTextInputProcessorEx, ITfKeyEventSink, ITfCompositionSink)]
+#[implement(ITfTextInputProcessor, ITfTextInputProcessorEx, ITfKeyEventSink, ITfCompositionSink)]
 pub struct OrotTextService {
     session_id: u32,
     client_id: Cell<u32>,
@@ -498,3 +498,29 @@ pub unsafe extern "system" fn DllUnregisterServer() -> HRESULT {
 // 미사용 경고 방지 (추후 앱 컨텍스트 확장 시 사용)
 #[allow(dead_code)]
 fn _unused_types(_: Option<ITfDocumentMgr>, _: Option<BSTR>, _: Option<PWSTR>) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn com_factory_creates_tip_and_ex_and_key_sink() {
+        unsafe {
+            let mut factory_ptr: *mut c_void = std::ptr::null_mut();
+            let hr = DllGetClassObject(&CLSID_OROT_TSF, &IClassFactory::IID, &mut factory_ptr);
+            assert!(hr.is_ok(), "DllGetClassObject failed: {hr:?}");
+            let factory = IClassFactory::from_raw(factory_ptr);
+
+            // Windows TSF가 실제로 요청하는 IID_ITfTextInputProcessor 검증
+            let mut tip_ptr: *mut c_void = std::ptr::null_mut();
+            factory
+                .CreateInstance(None, &ITfTextInputProcessor::IID, &mut tip_ptr)
+                .expect("CreateInstance(ITfTextInputProcessor) must succeed");
+            let tip = ITfTextInputProcessor::from_raw(tip_ptr);
+
+            // ITfTextInputProcessorEx / ITfKeyEventSink QI 검증
+            let _tip_ex: ITfTextInputProcessorEx = tip.cast().expect("QI ITfTextInputProcessorEx");
+            let _sink: ITfKeyEventSink = tip.cast().expect("QI ITfKeyEventSink");
+        }
+    }
+}
