@@ -1,6 +1,6 @@
 @font-face {
   font-family: "Orot Direct";
-  src: url("assets/OrotDirect.woff2?v=1008") format("woff2");
+  src: url("assets/OrotDirect.woff2?v=1009") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -74,6 +74,8 @@ body {
   line-height: 1.65;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  word-break: keep-all;
+  overflow-wrap: break-word;
   overflow-x: clip;
 }
 
@@ -420,7 +422,8 @@ code, pre { font-family: var(--mono); }
 
 .play-render {
   white-space: pre-wrap;
-  word-break: break-all;
+  word-break: keep-all;
+  overflow-wrap: break-word;
   pointer-events: none;
 }
 

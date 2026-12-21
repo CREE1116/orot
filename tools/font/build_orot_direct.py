@@ -32,7 +32,7 @@ from shapely.ops import unary_union
 UPM = 1000
 ASCENT = 860
 DESCENT = -180
-SPACE_ADV = 320
+SPACE_ADV = 250
 
 # Editorial typewriter contrast: horizontal strokes 78% of vertical stems
 H_RATIO = 0.80
@@ -551,9 +551,9 @@ def draw_jongseong(shapes: List[Polygon], j_idx: int, single_box: Box, double_bo
     else:
         x0, y0, x1, y1 = double_box
         xm = (x0 + x1) / 2.0
-        gap = (x1 - x0) * 0.035
-        draw_consonant(shapes, parts[0], (x0, y0, xm - gap, y1), rv * 0.80, is_jong=True)
-        draw_consonant(shapes, parts[1], (xm + gap, y0, x1, y1), rv * 0.80, is_jong=True)
+        gap = (x1 - x0) * 0.022
+        draw_consonant(shapes, parts[0], (x0, y0, xm - gap, y1), rv * 0.93, is_jong=True)
+        draw_consonant(shapes, parts[1], (xm + gap, y0, x1, y1), rv * 0.93, is_jong=True)
 
 
 RIGHT_VOWELS = {0, 1, 2, 3, 4, 5, 6, 7, 20}       # ㅏ ㅐ ㅑ ㅒ ㅓ ㅔ ㅕ ㅖ ㅣ
@@ -562,27 +562,27 @@ MIXED_VOWELS = {9, 10, 11, 14, 15, 16, 19}       # ㅘ ㅙ ㅚ ㅝ ㅞ ㅟ ㅢ
 
 
 VOWEL_ADV = {
-    0: 630,   # ㅏ
-    1: 685,   # ㅐ
-    2: 630,   # ㅑ
-    3: 685,   # ㅒ
-    4: 615,   # ㅓ
-    5: 695,   # ㅔ
-    6: 615,   # ㅕ
-    7: 695,   # ㅖ
-    8: 490,   # ㅗ
-    9: 645,   # ㅘ
-    10: 700,  # ㅙ
-    11: 585,  # ㅚ
-    12: 490,  # ㅛ
-    13: 490,  # ㅜ
-    14: 640,  # ㅝ
-    15: 700,  # ㅞ
-    16: 585,  # ㅟ
-    17: 490,  # ㅠ
-    18: 490,  # ㅡ
-    19: 585,  # ㅢ
-    20: 555,  # ㅣ
+    0: 595,   # ㅏ
+    1: 645,   # ㅐ
+    2: 595,   # ㅑ
+    3: 645,   # ㅒ
+    4: 575,   # ㅓ
+    5: 655,   # ㅔ
+    6: 575,   # ㅕ
+    7: 655,   # ㅖ
+    8: 465,   # ㅗ
+    9: 615,   # ㅘ
+    10: 665,  # ㅙ
+    11: 545,  # ㅚ
+    12: 465,  # ㅛ
+    13: 465,  # ㅜ
+    14: 610,  # ㅝ
+    15: 665,  # ㅞ
+    16: 545,  # ㅟ
+    17: 465,  # ㅠ
+    18: 465,  # ㅡ
+    19: 545,  # ㅢ
+    20: 515,  # ㅣ
 }
 
 
@@ -882,8 +882,8 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
     # B slot (under ㅗ/ㅜ/ㅡ): deeper drop & subtle leftward offset vs right-shifted vowel bar
     # R slot (under ㅏ/ㅓ/ㅣ): crisp left-under-choseong anchor
     jong_slots = {
-        "B": ((24.0, -92.0, 360.0, 196.0), (10.0, -92.0, 434.0, 196.0)),
-        "R": ((42.0, -68.0, 382.0, 222.0), (22.0, -68.0, 444.0, 222.0)),
+        "B": ((24.0, -92.0, 360.0, 196.0), (6.0, -96.0, 488.0, 208.0)),
+        "R": ((42.0, -68.0, 382.0, 222.0), (16.0, -94.0, 504.0, 198.0)),
     }
     for slot, (s_box, d_box) in jong_slots.items():
         for j in range(1, 28):
@@ -914,9 +914,9 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
         if j > 0:
             is_double_jong = len(JONG_MAP[j]) > 1
             if j_slot == "B":
-                adv = max(adv, 515 if is_double_jong else 490)
+                adv = max(adv, 535 if is_double_jong else 468)
             else:
-                adv = max(adv, 635 if is_double_jong else 585)
+                adv = max(adv, 595 if is_double_jong else 540)
 
         name = f"uni{code:04X}"
         glyph_order.append(name)
@@ -975,14 +975,14 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
     fb.setupNameTable({
         "familyName": "Orot Direct",
         "styleName": "Regular",
-        "uniqueFontIdentifier": "OrotDirect-Regular-1.008",
+        "uniqueFontIdentifier": "OrotDirect-Regular-1.009",
         "fullName": "Orot Direct Regular",
-        "version": "Version 1.008",
+        "version": "Version 1.009",
         "psName": "OrotDirect-Regular",
         "copyright": f"Copyright 2026 Orot Project (Latin based on {latin_family}). Licensed under SIL Open Font License 1.1.",
         "licenseDescription": "SIL Open Font License 1.1",
     })
-    fb.font["head"].fontRevision = 1.008
+    fb.font["head"].fontRevision = 1.009
     fb.setupOS2(
         version=4,
         sTypoAscender=ASCENT,
