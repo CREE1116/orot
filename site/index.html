@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>오롯 (Orot) — 한/영 전환과 오타 교정, 치던 흐름 그대로.</title>
-  <meta name="description" content="한/영 자동 전환과 두벌식 오타 교정을 100% 로컬 통계 모델로 처리하는 차세대 범용 입력기 (macOS · Windows · Linux)." />
+  <title>오롯 (Orot) — 생각, 오롯이.</title>
+  <meta name="description" content="오롯이 [부사] 모자람이 없이 온전하게. 생각의 흐름을 지키는 100% 로컬 입력기 (macOS · Windows · Linux 예정)." />
   <link rel="icon" type="image/svg+xml" href="assets/AppIcon.svg" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
@@ -49,13 +49,13 @@
             <img src="assets/AppIcon.svg" alt="Orot Icon" />
             <div>
               <div class="ribbon-rule" aria-hidden="true"><span class="carbon"></span><span class="red"></span></div>
-              <div class="hero-kicker" data-i18n="hero_kicker">100% 로컬 · macOS · Windows · Linux · Rust + 통계 모델</div>
+              <div class="hero-kicker" data-i18n="hero_kicker">100% 로컬 · macOS · Windows · Linux (예정)</div>
             </div>
           </div>
-          <h1 data-i18n="hero_title">생각, <span class="accent">오롯이</span>.<br>오타도 한/영도 알아서.</h1>
+          <h1 data-i18n="hero_title">생각, <span class="accent">오롯</span>이.<br>흐름이 끊기지 않게.</h1>
           <p class="hero-sub" data-i18n="hero_sub">
-            한영 키를 깜빡해도, 급하게 치다 Shift가 밀려도 흐름을 끊지 않습니다.
-            신경망 없이 마이크로초 단위로 판단하는 범용 로컬 입력기.
+            <strong>오롯이</strong> <span style="opacity:.6;font-size:.9em;">[부사]</span> 모자람이 없이 온전하게.<br>
+            생각의 흐름을 지키는 100% 로컬 입력기.
           </p>
           <div class="hero-cta">
             <button type="button" class="btn btn-ribbon" onclick="focusPlayground()" data-i18n="cta_try">지금 직접 쳐보기</button>
@@ -101,15 +101,10 @@
               <div class="play-field" id="play-field" role="textbox" aria-label="Orot live typing">
                 <textarea id="play-input" class="play-native-input" rows="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="done" aria-label="Orot live typing input"></textarea>
                 <div class="play-render" aria-hidden="true"><span id="play-committed"></span><span class="preedit" id="play-preedit"></span><span class="caret"></span></div>
-                <span class="play-placeholder" id="play-placeholder">여기를 클릭하고 영문/한글 그대로 쳐보세요 (dkssud, gotek, prdmf, githubdptj)</span>
+                <span class="play-placeholder" id="play-placeholder">여기를 클릭하고 마음 가는 대로 쳐보세요.</span>
               </div>
               <div class="sheet-meta">
                 <div class="keys-row">
-                  <button type="button" class="keycap" onclick="typeSample('dkssud ')">dkssud → 안녕</button>
-                  <button type="button" class="keycap" onclick="typeSample('gotek ')">gotek → 했다</button>
-                  <button type="button" class="keycap" onclick="typeSample('githubdptj ')">githubdptj → github에서</button>
-                  <button type="button" class="keycap" onclick="typeSample('prdmf ')">prdmf → pr을</button>
-                  <button type="button" class="keycap" onclick="typeSample('flsnrtm ')">flsnrtm → 리눅스</button>
                   <button type="button" class="keycap" id="mode-toggle" onclick="toggleMode()">한/영 (Caps)</button>
                 </div>
                 <div style="display:flex;align-items:center;gap:14px;">
@@ -125,19 +120,19 @@
         <div class="stat-row">
           <div class="stat-card">
             <div class="stat-val"><span class="accent">&lt; 20</span> µs</div>
-            <div class="stat-lbl" data-i18n="st_lat">단어 끝 추론 지연시간</div>
+            <div class="stat-lbl" data-i18n="st_lat">눈 깜짝할 새, 단어 끝 추론</div>
           </div>
           <div class="stat-card">
             <div class="stat-val">0.13%</div>
-            <div class="stat-lbl" data-i18n="st_fp">정상 단어 오탐 억제 최우선</div>
+            <div class="stat-lbl" data-i18n="st_fp">원문을 지키는 보수적 판단</div>
           </div>
           <div class="stat-card">
-            <div class="stat-val">LangPack</div>
-            <div class="stat-lbl" data-i18n="st_lp">언어 팩 병렬 스위칭 아키텍처</div>
+            <div class="stat-val">macOS · Win</div>
+            <div class="stat-lbl" data-i18n="st_lp">하나의 코어 · Linux 예정</div>
           </div>
           <div class="stat-card">
             <div class="stat-val">0 byte</div>
-            <div class="stat-lbl" data-i18n="st_priv">외부 전송 없음 · 100% 로컬</div>
+            <div class="stat-lbl" data-i18n="st_priv">외부 전송 없는 100% 로컬</div>
           </div>
         </div>
       </div>
@@ -149,10 +144,9 @@
         <div class="sec-head">
           <div class="sec-num">01 / Core Engine</div>
           <div>
-            <h2 data-i18n="core_title">한/영 전환과 오타, 하나의 확률판에서.</h2>
+            <h2 data-i18n="core_title">생각의 속도 그대로.</h2>
             <p data-i18n="core_sub">
-              신경망 대신 물리 키보드 기하학 채널과 통계 언어모델을 결합했습니다.
-              확신이 충분할 때만 조용히 고치고, 애매하면 절대 원문을 건드리지 않습니다.
+              확신이 설 때만 조용히 고칩니다. 애매한 문장은 끝내 건드리지 않습니다.
             </p>
           </div>
         </div>
@@ -161,20 +155,20 @@
           <div class="pillar-card">
             <div>
               <div class="pillar-tag">01 · Auto Language Switch</div>
-              <h3 data-i18n="p1_t">모드를 잊고 치는 한/영 전환</h3>
-              <p data-i18n="p1_d">현재 입력 모드를 맹신하지 않고 누른 물리 키열과 문맥을 함께 봅니다. 초성 채팅체(ㅋㅋ, ㅇㅇ, ㄹㅇ)도 자연스럽게 지킵니다.</p>
+              <h3 data-i18n="p1_t">모드를 잊어도 괜찮습니다</h3>
+              <p data-i18n="p1_d">눌린 키의 결을 읽어 한/영을 스스로 가릅니다. ㅋㅋ, ㅇㅇ 같은 짧은 호흡도 그대로 남깁니다.</p>
             </div>
-            <button type="button" class="pillar-demo" onclick="tryInPlayground('dkssud fantastic ')" title="직접 쳐보기에서 실행">
-              <span class="raw">dkssud fantastic</span>
-              <span class="out">안녕 fantastic</span>
+            <button type="button" class="pillar-demo" onclick="tryInPlayground('tordrkr flow ')" title="직접 쳐보기에서 실행">
+              <span class="raw">tordrkr flow</span>
+              <span class="out">생각 flow</span>
             </button>
           </div>
 
           <div class="pillar-card">
             <div>
               <div class="pillar-tag">02 · Dubeolsik Typo Care</div>
-              <h3 data-i18n="p2_t">두벌식 빈발 오타 자동 보정</h3>
-              <p data-i18n="p2_d">Shift 누락(햇다→했다), 양손 도치, 인접 키 오타, 더블탭을 키보드 물리 거리와 어휘 확률로 판별해 단어 끝에서 정리합니다.</p>
+              <h3 data-i18n="p2_t">급한 손끝의 오타까지</h3>
+              <p data-i18n="p2_d">밀린 Shift(햇다→했다), 어긋난 타건, 인접 키 실수를 단어 끝에서 조용히 다듬습니다.</p>
             </div>
             <button type="button" class="pillar-demo" onclick="tryInPlayground('gotek ')" title="직접 쳐보기에서 실행">
               <span class="raw">햇다 (gotek)</span>
@@ -185,8 +179,8 @@
           <div class="pillar-card">
             <div>
               <div class="pillar-tag">03 · Seamless Mixed Words</div>
-              <h3 data-i18n="p3_t">영어 + 조사 한 번에 이어 치기</h3>
-              <p data-i18n="p3_d">pr을, github에서, slack으로처럼 업무·일상 대화에서 자주 쓰는 한영 혼합어를 한영 키 한 번 안 누르고 그대로 칩니다.</p>
+              <h3 data-i18n="p3_t">섞어 써도 한 호흡으로</h3>
+              <p data-i18n="p3_d">pr을, github에서, slack으로. 한영 키 한 번 누르지 않고 일상의 문장을 이어갑니다.</p>
             </div>
             <button type="button" class="pillar-demo" onclick="tryInPlayground('prdmf githubdptj ')" title="직접 쳐보기에서 실행">
               <span class="raw">prdmf · githubdptj</span>
@@ -203,10 +197,9 @@
         <div class="sec-head">
           <div class="sec-num">02 / Universal IME</div>
           <div>
-            <h2 data-i18n="os_title">OS를 가리지 않는 하나의 코어.</h2>
+            <h2 data-i18n="os_title">어느 책상 위에서나, 같은 감각으로.</h2>
             <p data-i18n="os_sub">
-              Pure-std Rust 코어(`orot-core` · `orot-ml`) 위에 각 OS 입력기 셸을 얹는 구조로,
-              macOS·Windows·Linux 어디서나 같은 타이핑 감각과 `.orot` 모델을 공유합니다.
+              하나의 Rust 코어와 `.orot` 모델 위에서 macOS와 Windows가 같은 리듬으로 움직입니다. Linux도 곧 이어집니다.
             </p>
           </div>
         </div>
@@ -217,21 +210,21 @@
               <span class="os-name">macOS</span>
               <span class="os-badge live" data-i18n="os_live">사용 가능</span>
             </div>
-            <p data-i18n="os_mac_d">InputMethodKit 셸(`OrotIM`). Homebrew Cask와 DMG로 지금 바로 설치할 수 있습니다.</p>
+            <p data-i18n="os_mac_d">InputMethodKit 네이티브 입력기(`OrotIM`). Homebrew와 DMG로 바로 설치합니다.</p>
           </div>
-          <div class="os-card">
+          <div class="os-card ready">
             <div class="os-top">
               <span class="os-name">Windows</span>
-              <span class="os-badge" data-i18n="os_soon">준비 중</span>
+              <span class="os-badge live" data-i18n="os_win_live">사용 가능</span>
             </div>
-            <p data-i18n="os_win_d">TSF(Text Services Framework) 셸에 동일한 Rust 코어와 `.orot` 랭팩을 그대로 연동합니다.</p>
+            <p data-i18n="os_win_d">TSF(Text Services Framework) 네이티브 입력기. 설치 파일(`.exe`) 하나로 바로 시작합니다.</p>
           </div>
           <div class="os-card">
             <div class="os-top">
               <span class="os-name">Linux</span>
-              <span class="os-badge" data-i18n="os_soon">준비 중</span>
+              <span class="os-badge" data-i18n="os_soon">예정</span>
             </div>
-            <p data-i18n="os_lin_d">IBus / Fcitx5 브리지로 데스크톱 환경과 터미널에서 동일한 오타·한영 엔진을 제공합니다.</p>
+            <p data-i18n="os_lin_d">IBus · Fcitx5 브리지로 데스크톱과 터미널에 같은 오타·한영 엔진을 준비 중입니다.</p>
           </div>
         </div>
 
@@ -239,29 +232,29 @@
           <div class="spec-row">
             <div class="spec-key"><span>01</span>Personal</div>
             <div class="spec-val">
-              <h3 data-i18n="f1_t">내 실수만 조용히 배우는 온라인 개인화</h3>
-              <p data-i18n="f1_d">자동 변환 직후 ⌫로 지우거나 한/영 키로 되돌리면 반대 편향이 즉시 기록돼 같은 오탐을 반복하지 않습니다.</p>
+              <h3 data-i18n="f1_t">되돌린 자리에서 조용히 배웁니다</h3>
+              <p data-i18n="f1_d">자동 변환을 ⌫나 한/영 키로 되돌리면 그 즉시 기억합니다. 한 번 바로잡은 단어는 다시 건드리지 않습니다.</p>
             </div>
           </div>
           <div class="spec-row">
             <div class="spec-key"><span>02</span>.orot Hot-Swap</div>
             <div class="spec-val">
-              <h3 data-i18n="f2_t">앱 재설치 없이 모델·랭팩 교체</h3>
-              <p data-i18n="f2_d">단일 `.orot` 파일만 교체하면 새 어휘·가중치가 즉시 반영되고, 개인 학습 기록은 그대로 보존됩니다.</p>
+              <h3 data-i18n="f2_t">모델만 바꿔 새 어휘를 채웁니다</h3>
+              <p data-i18n="f2_d">앱을 다시 깔지 않아도 단일 `.orot` 파일만으로 어휘와 가중치를 바꿉니다. 내 학습 기록은 그대로 남습니다.</p>
             </div>
           </div>
           <div class="spec-row">
-            <div class="spec-key"><span>03</span>` · ESC</div>
+            <div class="spec-key"><span>03</span>Key Details</div>
             <div class="spec-val">
-              <h3 data-i18n="f3_t">개발자 친화 키 디테일</h3>
-              <p data-i18n="f3_d">한글 모드에서도 ₩ 대신 백틱(`) 입력, Vim·터미널을 위한 ESC 즉시 영문 복귀, 짧은 탭 한/영 전환을 지원합니다.</p>
+              <h3 data-i18n="f3_t">손에 익은 키 디테일</h3>
+              <p data-i18n="f3_d">한글 모드 백틱(`), ESC 영문 복귀, 짧은 탭 한/영 전환 등 치는 손의 습관을 헤아립니다. (일부 키 옵션은 macOS 우선 지원)</p>
             </div>
           </div>
           <div class="spec-row">
-            <div class="spec-key"><span>04</span>Bonus · Electron</div>
+            <div class="spec-key"><span>04</span>macOS · Electron</div>
             <div class="spec-val">
-              <h3 data-i18n="f4_t">부가기능: 디스코드·슬랙·노션 끝 글자 깨짐 완화</h3>
-              <p data-i18n="f4_d">macOS 일렉트론 앱에서 스페이스/엔터가 넘어가기 전 조합을 동기 확정해 끝 글자 중복(“들어갈게요요”)과 자음 분리를 줄여줍니다.</p>
+              <h3 data-i18n="f4_t">macOS 일렉트론 끝 글자 깨짐 완화</h3>
+              <p data-i18n="f4_d">디스코드·슬랙·노션에서 스페이스와 엔터 직전 조합을 동기 확정해 끝 글자 중복(“들어갈게요요”)과 자음 분리를 줄입니다.</p>
             </div>
           </div>
         </div>
@@ -274,10 +267,10 @@
         <div class="font-spotlight">
           <div>
             <div class="sp-kicker">Orot Typeface · OrotGong · OrotClover · SIL OFL 1.1</div>
-            <h2 class="sp-title" data-i18n="sp_title">이 페이지의 서체가<br>마음에 드셨나요?</h2>
+            <h2 class="sp-title" data-i18n="sp_title">글자에도 호흡이<br>있습니다.</h2>
             <p class="sp-desc" data-i18n="sp_desc">
-              본명조(Noto Serif KR)를 바탕으로 만든 공한영 3벌식(OrotGong)·클로버 4벌식(OrotClover) 타자기 명조와 직결 고딕(OrotDirect)까지.
-              한글 완성형 11,172자 전체를 31 KB 웹폰트에 담아 무료로 공개합니다.
+              네모에 가두지 않은 공한영 3벌식(OrotGong)과 클로버 4벌식(OrotClover), 직결 고딕(OrotDirect).
+              완성형 한글 11,172자 전체를 31 KB 웹폰트에 담아 무료로 나눕니다.
             </p>
             <div class="hero-cta">
               <a class="btn btn-light" href="font.html" data-i18n="sp_cta">오롯 서체 구경하기 →</a>
@@ -287,8 +280,8 @@
           </div>
           <div class="sp-preview">
             <div class="sp-sample">
-              오롯이 우리 글씨로<br>
-              Google<span class="red">에서</span> 찾은 <span class="red">값</span>
+              생각, 오롯이<br>
+              종이 위에서 <span class="red">숨</span>을 쉬다
             </div>
             <div class="sp-meta">OrotGong 31.4 KB · OrotClover 41.3 KB · Noto Serif KR (OFL 1.1)</div>
           </div>
@@ -302,22 +295,49 @@
         <div class="sec-head">
           <div class="sec-num">04 / Install</div>
           <div>
-            <h2 data-i18n="inst_title">설치</h2>
-            <p data-i18n="inst_sub">현재 macOS용 Homebrew와 DMG를 제공하며, Windows·Linux 버전은 같은 Rust 코어로 준비 중입니다.</p>
+            <h2 data-i18n="inst_title">지금 책상 위에 놓기</h2>
+            <p data-i18n="inst_sub">macOS와 Windows를 바로 지원합니다. Linux는 같은 Rust 코어 위에서 준비 중입니다.</p>
           </div>
         </div>
         <div class="install-sheet">
-          <div class="cmd-wrap">
-            <pre id="install-cmd"><span class="dim"># Homebrew (macOS)</span>
+          <div class="sheet-tabs" role="tablist" style="margin-bottom:18px;">
+            <button type="button" class="sheet-tab active" data-os="mac" onclick="switchInstallOS('mac')">macOS</button>
+            <button type="button" class="sheet-tab" data-os="win" onclick="switchInstallOS('win')">Windows</button>
+            <button type="button" class="sheet-tab" data-os="lin" onclick="switchInstallOS('lin')" data-i18n="tab_linux">Linux (예정)</button>
+          </div>
+
+          <div id="inst-mac">
+            <div class="cmd-wrap">
+              <pre id="install-cmd"><span class="dim"># Homebrew (macOS)</span>
 brew tap CREE1116/orot https://github.com/CREE1116/orot
 brew install --cask orot</pre>
-            <button type="button" class="btn btn-outline btn-sm" id="copy-btn" onclick="copyInstall()" data-i18n="btn_copy">복사</button>
+              <button type="button" class="btn btn-outline btn-sm" id="copy-btn" onclick="copyInstall()" data-i18n="btn_copy">복사</button>
+            </div>
+            <ol class="steps-ol">
+              <li data-i18n="s1">1. 시스템 설정 → 키보드 → 입력 소스 → 편집 → [+] → 한국어 → '오롯' 추가.</li>
+              <li data-i18n="s2">2. 'Caps Lock 키로 ABC 입력 소스 전환'을 끄고 입력 소스를 오롯으로 선택.</li>
+              <li data-i18n="s3">3. 메뉴바 한 / A에서 설정, 예외 단어, 모델(.orot) 교체, 업데이트 확인.</li>
+            </ol>
           </div>
-          <ol class="steps-ol">
-            <li data-i18n="s1">1. 시스템 설정 → 키보드 → 입력 소스 → 편집 → [+] → 한국어 → '오롯' 추가.</li>
-            <li data-i18n="s2">2. 'Caps Lock 키로 ABC 입력 소스 전환'을 끄고 입력 소스를 오롯으로 선택.</li>
-            <li data-i18n="s3">3. 메뉴바 한 / A에서 설정, 배운 단어, 모델(.orot) 교체, 업데이트 확인.</li>
-          </ol>
+
+          <div id="inst-win" style="display:none;">
+            <div class="hero-cta" style="margin:0 0 18px;">
+              <a class="btn btn-ribbon" href="https://github.com/CREE1116/orot/releases/latest" target="_blank" rel="noreferrer" data-i18n="win_dl_exe">Windows 설치 파일 (.exe) 받기</a>
+              <a class="btn btn-outline" href="https://github.com/CREE1116/orot/releases/latest" target="_blank" rel="noreferrer" data-i18n="win_dl_zip">수동 ZIP 패키지</a>
+            </div>
+            <ol class="steps-ol">
+              <li data-i18n="w1">1. 최신 릴리즈에서 OrotIM-windows-x64-setup.exe를 실행해 설치합니다. (TSF 등록 + 데몬 자동 시작)</li>
+              <li data-i18n="w2">2. 작업 표시줄 언어 표시기 또는 Win + Space로 '오롯 (Orot)'을 선택합니다.</li>
+              <li data-i18n="w3">3. 수동 ZIP은 압축 해제 후 install.bat을 관리자 권한으로 실행하세요.</li>
+            </ol>
+          </div>
+
+          <div id="inst-lin" style="display:none;">
+            <p class="meta-note" style="margin:0 0 14px;font-size:14px;line-height:1.7;" data-i18n="l1">
+              동일한 Pure-std Rust 코어(`orot-core` · `orot-ml`)와 `.orot` 모델을 공유하는 IBus / Fcitx5 브리지를 준비 중입니다.
+            </p>
+            <a class="btn btn-outline btn-sm" href="https://github.com/CREE1116/orot/blob/master/docs/ARCHITECTURE.md" target="_blank" rel="noreferrer" data-i18n="l_doc">포팅 아키텍처 보기 →</a>
+          </div>
         </div>
 
         <details class="dev-drawer">
@@ -327,7 +347,7 @@ brew install --cask orot</pre>
               Pure-std Rust 코어(orot-core), 비신경망 통계·확률 추론 엔진(orot-ml), LangPack 아키텍처, SIL OFL 1.1 Orot 서체(Gong · Clover · Direct).
             </div>
             <div class="dev-links">
-              <a href="https://github.com/CREE1116/orot/releases/latest" target="_blank" rel="noreferrer">DMG 다운로드</a>
+              <a href="https://github.com/CREE1116/orot/releases/latest" target="_blank" rel="noreferrer">최신 릴리즈 (macOS · Windows)</a>
               <a href="font.html">Orot 서체 페이지</a>
               <a href="https://github.com/CREE1116/orot/blob/master/docs/ARCHITECTURE.md" target="_blank" rel="noreferrer">ARCHITECTURE.md</a>
               <a href="https://github.com/CREE1116/orot/blob/master/docs/OROT_FORMAT.md" target="_blank" rel="noreferrer">OROT_FORMAT.md</a>
@@ -352,15 +372,17 @@ brew install --cask orot</pre>
     const PRESETS = {
       switch: {
         mode: '한',
-        keys: ['d','k','s','s','u','d','Space','f','a','n','t','a','s','t','i','c','Space'],
+        keys: ['t','o','r','d','r','k','r','Space','d','h','f','h','t','d','l','Space','f','l','o','w','Space'],
         frames: [
-          ['d','',''], ['dk','',''], ['dks','',''], ['dkss','',''], ['dkssu','',''], ['dkssud','',''],
-          ['','안녕 ','한글 자동 전환'], ['안녕 ','f',''], ['안녕 ','fa',''], ['안녕 ','fan',''],
-          ['안녕 ','fant',''], ['안녕 ','fanta',''], ['안녕 ','fantas',''], ['안녕 ','fantast',''],
-          ['안녕 ','fantasti',''], ['안녕 ','fantastic',''], ['안녕 ','fantastic ','자연스러운 한/영 전환']
+          ['t','',''], ['to','',''], ['tor','',''], ['tord','',''], ['tordr','',''], ['tordrk','',''], ['tordrkr','',''],
+          ['','생각 ','한글 자동 전환'],
+          ['생각 ','d',''], ['생각 ','dh',''], ['생각 ','dhf',''], ['생각 ','dhfh',''], ['생각 ','dhfht',''], ['생각 ','dhfhtd',''], ['생각 ','dhfhtdl',''],
+          ['생각 ','오롯이 ','한글 자동 전환'],
+          ['생각 오롯이 ','f',''], ['생각 오롯이 ','fl',''], ['생각 오롯이 ','flo',''], ['생각 오롯이 ','flow',''],
+          ['생각 오롯이 ','flow ','자연스러운 한/영 전환']
         ],
-        captionKo: '영문 상태든 한글 상태든 신경 쓰지 않고 쳐도 문맥을 보고 자연스럽게 바뀝니다.',
-        captionEn: 'Keep typing without switching modes — Orot resolves Korean and English smoothly.'
+        captionKo: '모드를 잊은 채 쳐도, 글의 결을 읽어 한/영을 알아서 이어줍니다.',
+        captionEn: 'Forget the mode key — Orot reads your keystrokes and keeps Korean and English in one flow.'
       },
       typo: {
         mode: '한',
@@ -369,8 +391,8 @@ brew install --cask orot</pre>
           ['ㅎ','',''], ['해','',''], ['햇','',''], ['햇ㄷ','',''], ['햇다','',''],
           ['','했다 ','햇다 → 했다 보정']
         ],
-        captionKo: '급하게 치다 Shift를 덜 눌러도 스페이스 시점에 조용히 바로잡아 줍니다.',
-        captionEn: 'Common Dubeolsik Shift misses are quietly corrected at word commit.'
+        captionKo: '급한 손끝에 밀린 Shift도, 문장이 끝나는 자리에 조용히 바로잡습니다.',
+        captionEn: 'Missed Shifts and rapid-typing slips settle quietly into place at the word boundary.'
       },
       mixed: {
         mode: '한',
@@ -382,8 +404,8 @@ brew install --cask orot</pre>
           ['pr을 ','히소ㅠ에','',''], ['pr을 ','히소ㅠ엣','',''], ['pr을 ','히소ㅠ에서','',''],
           ['pr을 ','github에서 ','영어 + 조사']
         ],
-        captionKo: 'pr을, github에서 같은 개발 대화의 섞어쓰기도 한영 키 없이 한 번에 이어집니다.',
-        captionEn: 'Mixed Korean-English words like pr을 and github에서 work in one unbroken flow.'
+        captionKo: 'pr을, github에서. 섞어 쓰는 일상의 문장도 한영 키 없이 한 호흡으로.',
+        captionEn: 'pr을, github에서 — everyday mixed words stay in a single unbroken breath.'
       }
     };
 
@@ -392,9 +414,9 @@ brew install --cask orot</pre>
         nav_ime: '입력기',
         nav_font: '서체',
         nav_install: '설치',
-        hero_kicker: '100% 로컬 · macOS · Windows · Linux · Rust + 통계 모델',
-        hero_title: '생각, <span class="accent">오롯이</span>.<br>오타도 한/영도 알아서.',
-        hero_sub: '한영 키를 깜빡해도, 급하게 치다 Shift가 밀려도 흐름을 끊지 않습니다. 신경망 없이 마이크로초 단위로 판단하는 범용 로컬 입력기.',
+        hero_kicker: '100% 로컬 · macOS · Windows · Linux (예정)',
+        hero_title: '생각, <span class="accent">오롯</span>이.<br>흐름이 끊기지 않게.',
+        hero_sub: '<strong>오롯이</strong> <span style="opacity:.6;font-size:.9em;">[부사]</span> 모자람이 없이 온전하게.<br>생각의 흐름을 지키는 100% 로컬 입력기.',
         cta_try: '지금 직접 쳐보기',
         cta_install: '설치하기',
         cta_font: '오롯 서체 보기 →',
@@ -406,43 +428,52 @@ brew install --cask orot</pre>
         btn_clear: '지우기',
         btn_copy: '복사',
         play_hint: '실제 Rust → WebAssembly 오롯 엔진과 통계 모델이 브라우저 안에서 그대로 돌아갑니다.',
-        st_lat: '단어 끝 추론 지연시간',
-        st_fp: '정상 단어 오탐 억제 최우선',
-        st_lp: '언어 팩 병렬 스위칭 아키텍처',
-        st_priv: '외부 전송 없음 · 100% 로컬',
-        core_title: '한/영 전환과 오타, 하나의 확률판에서.',
-        core_sub: '신경망 대신 물리 키보드 기하학 채널과 통계 언어모델을 결합했습니다. 확신이 충분할 때만 조용히 고치고, 애매하면 절대 원문을 건드리지 않습니다.',
-        p1_t: '모드를 잊고 치는 한/영 전환',
-        p1_d: '현재 입력 모드를 맹신하지 않고 누른 물리 키열과 문맥을 함께 봅니다. 초성 채팅체(ㅋㅋ, ㅇㅇ, ㄹㅇ)도 자연스럽게 지킵니다.',
-        p2_t: '두벌식 빈발 오타 자동 보정',
-        p2_d: 'Shift 누락(햇다→했다), 양손 도치, 인접 키 오타, 더블탭을 키보드 물리 거리와 어휘 확률로 판별해 단어 끝에서 정리합니다.',
-        p3_t: '영어 + 조사 한 번에 이어 치기',
-        p3_d: 'pr을, github에서, slack으로처럼 업무·일상 대화에서 자주 쓰는 한영 혼합어를 한영 키 한 번 안 누르고 그대로 칩니다.',
-        os_title: 'OS를 가리지 않는 하나의 코어.',
-        os_sub: 'Pure-std Rust 코어 위에 각 OS 입력기 셸을 얹는 구조로, macOS·Windows·Linux 어디서나 같은 타이핑 감각과 .orot 모델을 공유합니다.',
+        st_lat: '눈 깜짝할 새, 단어 끝 추론',
+        st_fp: '원문을 지키는 보수적 판단',
+        st_lp: '하나의 코어 · Linux 예정',
+        st_priv: '외부 전송 없는 100% 로컬',
+        core_title: '생각의 속도 그대로.',
+        core_sub: '확신이 설 때만 조용히 고칩니다. 애매한 문장은 끝내 건드리지 않습니다.',
+        p1_t: '모드를 잊어도 괜찮습니다',
+        p1_d: '눌린 키의 결을 읽어 한/영을 스스로 가릅니다. ㅋㅋ, ㅇㅇ 같은 짧은 호흡도 그대로 남깁니다.',
+        p2_t: '급한 손끝의 오타까지',
+        p2_d: '밀린 Shift(햇다→했다), 어긋난 타건, 인접 키 실수를 단어 끝에서 조용히 다듬습니다.',
+        p3_t: '섞어 써도 한 호흡으로',
+        p3_d: 'pr을, github에서, slack으로. 한영 키 한 번 누르지 않고 일상의 문장을 이어갑니다.',
+        os_title: '어느 책상 위에서나, 같은 감각으로.',
+        os_sub: '하나의 Rust 코어와 .orot 모델 위에서 macOS와 Windows가 같은 리듬으로 움직입니다. Linux도 곧 이어집니다.',
         os_live: '사용 가능',
-        os_soon: '준비 중',
-        os_mac_d: 'InputMethodKit 셸(OrotIM). Homebrew Cask와 DMG로 지금 바로 설치할 수 있습니다.',
-        os_win_d: 'TSF(Text Services Framework) 셸에 동일한 Rust 코어와 .orot 랭팩을 그대로 연동합니다.',
-        os_lin_d: 'IBus / Fcitx5 브리지로 데스크톱 환경과 터미널에서 동일한 오타·한영 엔진을 제공합니다.',
-        f1_t: '내 실수만 조용히 배우는 온라인 개인화',
-        f1_d: '자동 변환 직후 ⌫로 지우거나 한/영 키로 되돌리면 반대 편향이 즉시 기록돼 같은 오탐을 반복하지 않습니다.',
-        f2_t: '앱 재설치 없이 모델·랭팩 교체',
-        f2_d: '단일 .orot 파일만 교체하면 새 어휘·가중치가 즉시 반영되고, 개인 학습 기록은 그대로 보존됩니다.',
-        f3_t: '개발자 친화 키 디테일',
-        f3_d: '한글 모드에서도 ₩ 대신 백틱(`) 입력, Vim·터미널을 위한 ESC 즉시 영문 복귀, 짧은 탭 한/영 전환을 지원합니다.',
-        f4_t: '부가기능: 디스코드·슬랙·노션 끝 글자 깨짐 완화',
-        f4_d: 'macOS 일렉트론 앱에서 스페이스/엔터가 넘어가기 전 조합을 동기 확정해 끝 글자 중복(“들어갈게요요”)과 자음 분리를 줄여줍니다.',
-        sp_title: '이 페이지의 서체가<br>마음에 드셨나요?',
-        sp_desc: '본명조(Noto Serif KR)를 바탕으로 만든 공한영 3벌식(OrotGong)·클로버 4벌식(OrotClover) 타자기 명조와 직결 고딕(OrotDirect)까지. 한글 완성형 11,172자 전체를 31 KB 웹폰트에 담아 무료로 공개합니다.',
+        os_win_live: '사용 가능',
+        os_soon: '예정',
+        os_mac_d: 'InputMethodKit 네이티브 입력기(OrotIM). Homebrew와 DMG로 바로 설치합니다.',
+        os_win_d: 'TSF(Text Services Framework) 네이티브 입력기. 설치 파일(.exe) 하나로 바로 시작합니다.',
+        os_lin_d: 'IBus · Fcitx5 브리지로 데스크톱과 터미널에 같은 오타·한영 엔진을 준비 중입니다.',
+        f1_t: '되돌린 자리에서 조용히 배웁니다',
+        f1_d: '자동 변환을 ⌫나 한/영 키로 되돌리면 그 즉시 기억합니다. 한 번 바로잡은 단어는 다시 건드리지 않습니다.',
+        f2_t: '모델만 바꿔 새 어휘를 채웁니다',
+        f2_d: '앱을 다시 깔지 않아도 단일 .orot 파일만으로 어휘와 가중치를 바꿉니다. 내 학습 기록은 그대로 남습니다.',
+        f3_t: '손에 익은 키 디테일',
+        f3_d: '한글 모드 백틱(`), ESC 영문 복귀, 짧은 탭 한/영 전환 등 치는 손의 습관을 헤아립니다. (일부 키 옵션은 macOS 우선 지원)',
+        f4_t: 'macOS 일렉트론 끝 글자 깨짐 완화',
+        f4_d: '디스코드·슬랙·노션에서 스페이스와 엔터 직전 조합을 동기 확정해 끝 글자 중복(“들어갈게요요”)과 자음 분리를 줄입니다.',
+        sp_title: '글자에도 호흡이<br>있습니다.',
+        sp_desc: '네모에 가두지 않은 공한영 3벌식(OrotGong)과 클로버 4벌식(OrotClover), 직결 고딕(OrotDirect). 완성형 한글 11,172자 전체를 31 KB 웹폰트에 담아 무료로 나눕니다.',
         sp_cta: '오롯 서체 구경하기 →',
         sp_dl: 'OrotGong TTF',
         sp_dl_clover: 'OrotClover TTF',
-        inst_title: '설치',
-        inst_sub: '현재 macOS용 Homebrew와 DMG를 제공하며, Windows·Linux 버전은 같은 Rust 코어로 준비 중입니다.',
+        inst_title: '지금 책상 위에 놓기',
+        inst_sub: 'macOS와 Windows를 바로 지원합니다. Linux는 같은 Rust 코어 위에서 준비 중입니다.',
+        tab_linux: 'Linux (예정)',
         s1: "1. 시스템 설정 → 키보드 → 입력 소스 → 편집 → [+] → 한국어 → '오롯' 추가.",
         s2: "2. 'Caps Lock 키로 ABC 입력 소스 전환'을 끄고 입력 소스를 오롯으로 선택.",
-        s3: '3. 메뉴바 한 / A에서 설정, 배운 단어, 모델(.orot) 교체, 업데이트 확인.',
+        s3: '3. 메뉴바 한 / A에서 설정, 예외 단어, 모델(.orot) 교체, 업데이트 확인.',
+        win_dl_exe: 'Windows 설치 파일 (.exe) 받기',
+        win_dl_zip: '수동 ZIP 패키지',
+        w1: '1. 최신 릴리즈에서 OrotIM-windows-x64-setup.exe를 실행해 설치합니다. (TSF 등록 + 데몬 자동 시작)',
+        w2: "2. 작업 표시줄 언어 표시기 또는 Win + Space로 '오롯 (Orot)'을 선택합니다.",
+        w3: '3. 수동 ZIP은 압축 해제 후 install.bat을 관리자 권한으로 실행하세요.',
+        l1: '동일한 Pure-std Rust 코어(orot-core · orot-ml)와 .orot 모델을 공유하는 IBus / Fcitx5 브리지를 준비 중입니다.',
+        l_doc: '포팅 아키텍처 보기 →',
         dev_summary: '기술 문서 & 소스코드',
         dev_desc: 'Pure-std Rust 코어(orot-core), 비신경망 통계·확률 추론 엔진(orot-ml), LangPack 아키텍처, SIL OFL 1.1 Orot 서체(Gong · Clover · Direct).'
       },
@@ -450,9 +481,9 @@ brew install --cask orot</pre>
         nav_ime: 'IME',
         nav_font: 'Typeface',
         nav_install: 'Install',
-        hero_kicker: '100% Local · macOS · Windows · Linux · Rust + Statistical Engine',
-        hero_title: 'Think, <span class="accent">uninterrupted</span>.<br>Typos &amp; KO/EN handled.',
-        hero_sub: 'Never break flow when you forget to switch languages or miss Shift. A universal local IME deciding in microseconds without neural networks.',
+        hero_kicker: '100% Local · macOS · Windows · Linux (Planned)',
+        hero_title: 'Think, <span class="accent">uninterrupted</span>.<br>Never break your flow.',
+        hero_sub: '<strong>Orot (오롯이)</strong> <span style="opacity:.6;font-size:.9em;">[adv.]</span> Whole, complete, without a missing piece.<br>A 100% local IME that keeps your flow intact.',
         cta_try: 'Try live now',
         cta_install: 'Install',
         cta_font: 'Explore Orot Typefaces →',
@@ -464,47 +495,63 @@ brew install --cask orot</pre>
         btn_clear: 'Clear',
         btn_copy: 'Copy',
         play_hint: 'Runs the real Rust → WebAssembly Orot engine and statistical model directly in your browser.',
-        st_lat: 'Word-end inference latency',
-        st_fp: 'Ultra-low false positive rate',
-        st_lp: 'Parallel LangPack switching',
+        st_lat: 'Word-end inference, in a blink',
+        st_fp: 'Conservative by design',
+        st_lp: 'One Rust core · Linux next',
         st_priv: 'Zero telemetry · 100% local',
-        core_title: 'Language switching &amp; typos on one probability scale.',
-        core_sub: 'Physical keyboard geometry meets statistical language modeling. Orot edits only when confident and leaves valid words untouched.',
-        p1_t: 'Mode-free KO/EN switching',
-        p1_d: 'Judges raw physical keystrokes and context rather than trusting the current mode, while preserving Hangul chat slang (ㅋㅋ, ㅇㅇ).',
-        p2_t: 'Dubeolsik typo care',
-        p2_d: 'Fixes missed Shift (햇다→했다), transpositions, adjacent-key slips, and double-taps cleanly at word boundaries.',
-        p3_t: 'Mixed words in one flow',
+        core_title: 'At the speed of thought.',
+        core_sub: 'Orot edits quietly only when certain, and leaves ambiguous text untouched.',
+        p1_t: 'Forget the language key',
+        p1_d: 'Reads the shape of your keystrokes to resolve Korean and English automatically, while keeping chat slang (ㅋㅋ, ㅇㅇ) intact.',
+        p2_t: 'Catches rapid-typing slips',
+        p2_d: 'Missed Shifts (햇다→했다), transpositions, and adjacent-key slips settle quietly at the word boundary.',
+        p3_t: 'Mixed words in one breath',
         p3_d: 'Type pr을, github에서, and slack으로 smoothly without ever tapping the language switch key.',
-        os_title: 'One Rust core across every OS.',
-        os_sub: 'Built on a pure-std Rust core with thin native shells so macOS, Windows, and Linux share the exact same feel and .orot models.',
+        os_title: 'The same quiet feel on every desk.',
+        os_sub: 'macOS and Windows share the exact same Rust core and .orot model, with Linux on the way.',
         os_live: 'Available',
-        os_soon: 'Coming soon',
-        os_mac_d: 'InputMethodKit shell (OrotIM). Ready today via Homebrew Cask or DMG.',
-        os_win_d: 'TSF (Text Services Framework) shell powered by the same Rust core and .orot LangPacks.',
-        os_lin_d: 'IBus / Fcitx5 bridge bringing the exact same typo & switching engine to Linux.',
-        f1_t: 'Online personalization from your reverts',
-        f1_d: 'Deleting or reverting an auto-edit immediately teaches Orot not to repeat that false positive.',
-        f2_t: 'Hot-swap .orot models & LangPacks',
-        f2_d: 'Drop in a new .orot file without reinstalling—your personal learning stays intact.',
-        f3_t: 'Developer-friendly key details',
-        f3_d: 'Backtick (`) instead of ₩ in Korean mode, ESC to English for Vim/terminals, and zero-delay tap switching.',
-        f4_t: 'Bonus: Electron-safe final syllable commit',
+        os_win_live: 'Available',
+        os_soon: 'Planned',
+        os_mac_d: 'Native InputMethodKit shell (OrotIM). Install today via Homebrew or DMG.',
+        os_win_d: 'Native TSF (Text Services Framework) shell. Ready with a single .exe installer.',
+        os_lin_d: 'IBus / Fcitx5 bridge bringing the exact same engine to Linux desktops and terminals.',
+        f1_t: 'Learns quietly when you revert',
+        f1_d: 'Undoing an auto-edit with ⌫ or the language key teaches Orot immediately, so it will not touch that word again.',
+        f2_t: 'Hot-swap .orot models anytime',
+        f2_d: 'Drop in a new .orot file without reinstalling—your personal exceptions stay right where they are.',
+        f3_t: 'Key details shaped for habit',
+        f3_d: 'Backtick (`) in Korean mode, ESC to English, and instant tap switching (select key options launch on macOS first).',
+        f4_t: 'macOS Electron-safe final commit',
         f4_d: 'Synchronously commits composition before Space/Enter in Discord, Slack, and Notion to prevent duplicated final syllables.',
-        sp_title: 'Like the typeface<br>on this page?',
-        sp_desc: 'Meet OrotGong (3-set) & OrotClover (4-set) editorial typewriter serifs derived from Noto Serif KR, alongside OrotDirect Gothic. All 11,172 Hangul syllables from 31 KB WOFF2, free under SIL OFL 1.1.',
+        sp_title: 'Letters that<br>breathe.',
+        sp_desc: 'Meet OrotGong (3-set) & OrotClover (4-set) non-square typewriter serifs and OrotDirect Gothic. All 11,172 Hangul syllables from 31 KB WOFF2, free under SIL OFL 1.1.',
         sp_cta: 'Explore Orot Typefaces →',
         sp_dl: 'OrotGong TTF',
         sp_dl_clover: 'OrotClover TTF',
-        inst_title: 'Install',
-        inst_sub: 'Available now for macOS via Homebrew or DMG; Windows and Linux shells are in progress on the same Rust core.',
+        inst_title: 'Put Orot on your desk',
+        inst_sub: 'Available now for macOS and Windows; Linux is on the way on the same Rust core.',
+        tab_linux: 'Linux (Planned)',
         s1: '1. System Settings → Keyboard → Input Sources → Edit → [+] → Korean → Orot.',
         s2: '2. Turn off "Use Caps Lock to switch to/from ABC" and select Orot.',
-        s3: '3. Click 한 / A for settings, learned words, .orot hot-swap, and updates.',
+        s3: '3. Click 한 / A for settings, exceptions, .orot hot-swap, and updates.',
+        win_dl_exe: 'Download Windows Installer (.exe)',
+        win_dl_zip: 'Manual ZIP Package',
+        w1: '1. Run OrotIM-windows-x64-setup.exe from the latest release (registers TSF and starts the daemon).',
+        w2: '2. Pick "오롯 (Orot)" from the taskbar language indicator or Win + Space.',
+        w3: '3. For the manual ZIP, extract first and run install.bat as Administrator.',
+        l1: 'IBus / Fcitx5 bridge sharing the same pure-std Rust core (orot-core · orot-ml) and .orot model is in progress.',
+        l_doc: 'Read porting architecture →',
         dev_summary: 'Technical Docs & Source',
         dev_desc: 'Pure-std Rust core (orot-core), non-neural probabilistic engine (orot-ml), LangPack architecture, SIL OFL 1.1 Orot Typeface family (Gong · Clover · Direct).'
       }
     };
+
+    function switchInstallOS(os) {
+      document.querySelectorAll('#install .sheet-tab').forEach(b => b.classList.toggle('active', b.dataset.os === os));
+      document.getElementById('inst-mac').style.display = os === 'mac' ? 'block' : 'none';
+      document.getElementById('inst-win').style.display = os === 'win' ? 'block' : 'none';
+      document.getElementById('inst-lin').style.display = os === 'lin' ? 'block' : 'none';
+    }
 
     function toggleTheme() {
       const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';

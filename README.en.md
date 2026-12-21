@@ -1,92 +1,156 @@
 <div align="center">
 
-<img width="96" alt="Orot" src="site/assets/AppIcon.svg" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.png" />
+  <img alt="Orot (오롯) — Think, uninterrupted." src="docs/assets/banner-light.png" width="100%" />
+</picture>
 
-# Orot (오롯)
+<br />
 
-**Think, uninterrupted.**
-
-[![Website](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
-[![Release](https://img.shields.io/badge/Release-v0.4.0-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
-[![Platform](https://img.shields.io/badge/macOS-Apple_Silicon-1d1d1f?style=for-the-badge&logo=apple&logoColor=white)](#install)
+[![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
+[![Release](https://img.shields.io/badge/Release-v0.6.1-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
+[![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(Planned)-242422?style=for-the-badge)](#platforms)
+[![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot/font.html)
 
 <a href="README.md">한국어</a> · <b>English</b> &nbsp;|&nbsp;
-<a href="#behavior">Behavior</a> ·
+<a href="#at-a-glance">Demo</a> ·
+<a href="#platforms">Platforms</a> ·
 <a href="#install">Install</a> ·
-<a href="#model--personalization--updates">Model & Updates</a> ·
+<a href="#model--personalization--privacy">Model &amp; Privacy</a> ·
+<a href="#orot-typeface">Typeface</a> ·
 <a href="#docs">Docs</a>
 
 </div>
 
 ---
 
-A 100% local macOS Korean/English input method.  
-Handles KO/EN switching, Dubeolsik typo care, and Discord/Electron Korean glitch mitigation inside one Rust engine.
+> **Think, uninterrupted.**  
+> **Orot (오롯이)** *[adv.]* Whole, complete, without a missing piece.  
+> A **100% local** Korean/English IME powered by a single pure-std Rust core (`orot-core` · `orot-ml`), supporting **macOS** and **Windows** today, with **Linux** on the way.
 
-## Behavior
+<br />
 
-| Input | Output | Note |
+## At a Glance
+
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="Orot Demo — Auto KO/EN switching, Dubeolsik typo care, mixed words" width="840" />
+</p>
+
+<p align="center">
+  <sub>Try the real Rust → WebAssembly engine live in your browser → <a href="https://cree1116.github.io/orot/"><b>cree1116.github.io/orot</b></a></sub>
+</p>
+
+### Core Behavior (Shared Across All Platforms)
+
+Orot edits quietly only when confident, and leaves ambiguous text untouched.
+
+| Input | Output | Behavior |
 | :--- | :--- | :--- |
-| `dkssud` in English mode | `안녕` | Auto KO/EN switch |
-| `shiftrk`, `prdmf` | `shift가`, `pr을` | Mixed KO/EN words |
-| `gotek` (missed Shift) | `했다` | Dubeolsik typo fix |
-| `n-gram`, `don't`, `foo_bar` | Kept intact | Connector punctuation stays in token |
-| `shift` → `Caps Lock` → `rk` | `shift가` | Preserves manual prefix and switches from next key |
-| `Caps Lock` on auto-changed word | Reverted | Only flips words Orot auto-changed |
-| `ㅇㅇ`, `ㅋㅋ` | Kept intact | Choseong abbreviations preserved |
-| `안녕` + `Enter` in Discord | `안녕` | Synchronous boundary commit |
+| `tordrkr`, `dkssud` in English mode | `생각`, `안녕` | Auto KO/EN switching |
+| `prdmf`, `githubdptj` without switching | `pr을`, `github에서` | Mixed English + Korean particles |
+| `gotek` (missed Shift) | `했다` | Dubeolsik typo correction |
+| `n-gram`, `don't`, `foo_bar`, URLs | Kept intact | Preserves identifiers, punctuation & URLs |
+| `ㅋㅋ`, `ㅇㅇ`, `ㄹㅇ` | Kept intact | Preserves Hangul chat slang |
+| `⌫` or language key after auto-edit | Reverted + learned | Immediately remembered so it won't repeat |
 
-### Key behavior
+---
 
-- **`Caps Lock`**: Tap = KO/EN switch (0ms) · hold `0.5s` = Caps Lock · while active in Korean = double consonants/vowels (`ㅃㅉㄸㄲㅆㅒㅖ`)
-- **Korean mode `` ` ``**: Outputs `` ` `` instead of `₩` (`Shift` = `~`)
-- **`⌫`**: Jamo-by-jamo on the active syllable, whole syllable before it (`값이` = 3 strokes)
-- **`ESC`**: Switch to English (toggleable)
-- **Single input source**: Keep macOS locked to **Orot**; menu bar shows `한` / `A`
+## Interface & Feel
+
+<p align="center">
+  <img src="docs/assets/ui-showcase.png" alt="Orot UI — macOS Settings, Windows TSF IME, Local Personalization" width="860" />
+</p>
+
+## Platforms
+
+Orot shares one Rust core and `.orot` model across every desktop shell.
+
+| Platform | Status | Native Shell | Installation | Notes |
+| :--- | :---: | :--- | :--- | :--- |
+| **macOS** | ✅ Available | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / Source | Single input source, `한`/`A` menu bar, key details, Electron fix |
+| **Windows** | ✅ Available | TSF (`orot_tsf.dll` + `orot-daemon`) | Installer (`.exe`) / Manual ZIP | Switch via `Win + Space`, auto-start daemon on login |
+| **Linux** | 🚧 Planned | IBus / Fcitx5 bridge | In progress | Shares the same `orot-core` & `model.orot` |
 
 ---
 
 ## Install
 
-### Homebrew (recommended)
+### macOS
+
+#### Homebrew (recommended)
 ```sh
 brew tap CREE1116/orot https://github.com/CREE1116/orot
 brew install --cask orot
 ```
 
-### DMG
-Download `OrotIM-0.4.0-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest) and run `install.command`, or copy `OrotIM.app` into `~/Library/Input Methods/`.
+#### DMG / Build from source
+- **DMG**: Download `OrotIM-0.6.1-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest) and run `install.command`, or copy `OrotIM.app` into `~/Library/Input Methods/`.
+- **From source**:
+  ```sh
+  git clone https://github.com/CREE1116/orot.git && cd orot
+  ./macos/install.sh
+  ```
 
-### Build from source
-```sh
-git clone https://github.com/CREE1116/orot.git
-cd orot
-./macos/install.sh
-```
-
-### Setup
+#### Setup (macOS)
 1. **System Settings → Keyboard → Input Sources → Edit → `+`** → add **Korean → Orot**
 2. Turn off **"Use the Caps Lock key to switch to and from ABC"**
 3. Click `한` / `A` in the menu bar to open **Orot Settings…**
 
-> **Not showing up in System Settings?** Log out and log back in after running `install.sh` / `install.command`.  
-> **Still seeing Electron glitches?** Enable *Electron 1-syllable safe mode* in Settings (trades ML whole-word context for aggressive flushing) or export `diag.tsv`.
+<details>
+<summary><b>macOS-specific key details &amp; troubleshooting</b></summary>
+
+- **`Caps Lock`**: Tap = KO/EN switch (0ms) · hold `0.5s` = Caps Lock · while active in Korean = double consonants/vowels (`ㅃㅉㄸㄲㅆㅒㅖ`)
+- **Korean mode `` ` ``**: Outputs `` ` `` instead of `₩` (`Shift` = `~`)
+- **`⌫`**: Jamo-by-jamo on the active syllable, whole syllable before it
+- **`ESC`**: Switch to English immediately (toggleable for Vim/IDEs)
+- **Electron final-syllable fix**: Synchronously commits composition before Space/Enter in Discord, Slack, and Notion to reduce duplicated final syllables. (Optionally enable *Electron 1-syllable safe mode* in Settings.)
+- **Not appearing in Input Sources?** Log out and log back in after installing to refresh the system cache.
+
+</details>
 
 ---
 
-## Model · Personalization · Updates
+### Windows
 
-- **`.orot` hot-swap**: Drop a new `model.orot` at `~/Library/Application Support/orot/model.orot` or pick one via Settings → `교체…` to reload without restart. Identified by `[META]` (`name`/`version`) inside the file; invalid files safely keep the current model.
-- **On-device personalization**: Stored locally at `~/Library/Application Support/orot/personal.tsv`. Backspacing an auto-changed word feeds the full original key sequence back to reduce repeats. Manage entries via **배운 단어 보기…** (search, delete, reset).
-- **Update alerts**: Checks GitHub Releases 10s after launch and every 6 hours. Lets you hot-swap `model.orot` directly or open the latest DMG.
-- **Privacy**: Keystrokes, learned words, and diagnostics never leave your machine. (Auto update check only queries GitHub Releases and can be toggled off.)
+#### Installer (recommended)
+1. Download and run **`OrotIM-0.6.1-windows-x64-setup.exe`** from the [latest release](https://github.com/CREE1116/orot/releases/latest).  
+   *(Registers the TSF input method and sets `orot-daemon` to start automatically on login.)*
+2. Select **`오롯 (Orot)`** from the taskbar language indicator or press **`Win + Space`**.
+
+#### Manual ZIP
+Extract `OrotIM-*-windows-x64.zip` from the [latest release](https://github.com/CREE1116/orot/releases/latest) and run `install.bat` **as Administrator**. Run `uninstall.bat` to remove.
+
+---
+
+### Linux (Planned)
+
+An **IBus / Fcitx5** bridge sharing the exact same Rust core (`orot-core` · `orot-ml`) and `.orot` model is in progress. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the porting architecture.
+
+---
+
+## Model · Personalization · Privacy
+
+- **`.orot` hot-swap**: Drop in a new `model.orot` without reinstalling the app.
+  - macOS: `~/Library/Application Support/orot/model.orot` (or Settings → `교체…`)
+  - Windows: `%ProgramFiles%\Orot\model.orot`
+- **On-device personalization**: Undoing an auto-edit with `⌫` or the language key records the original key sequence locally (`personal.tsv`) so Orot won't touch that word again.
+- **Privacy (0 byte)**: Keystrokes, learned words, and diagnostic logs never leave your machine. (The optional macOS update checker only queries GitHub Releases and can be turned off.)
+
+---
+
+## Orot Typeface
+
+We also release our non-square Hangul typewriter serif family — **OrotGong** (3-set), **OrotClover** (4-set), and **OrotDirect** (Gothic) — free under **SIL OFL 1.1**, packing all 11,172 Unicode Hangul syllables into a 31 KB WOFF2 webfont.
+
+👉 [Explore Specimens & Download (`cree1116.github.io/orot/font.html`)](https://cree1116.github.io/orot/font.html)
 
 ---
 
 ## Docs
 
-- [Architecture & Porting Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — crate layout, key pipeline, macOS IMK notes, Linux(Fcitx5/IBus) & Windows(TSF) porting
+- [Architecture & Porting Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — crate layout, key pipeline, macOS IMK · Windows TSF · Linux (IBus/Fcitx5) porting
 - [`.orot` Format & FFI Spec (`docs/OROT_FORMAT.md`)](docs/OROT_FORMAT.md) — section schema, atomic hot-swap rules, `orot.h` API
 - [Design (`docs/DESIGN.md`)](docs/DESIGN.md) · [Model (`docs/MODEL.md`)](docs/MODEL.md) · [ML Handoff (`docs/ML_HANDOFF.md`)](docs/ML_HANDOFF.md) · [Font Handoff (`docs/FONT_HANDOFF.md`)](docs/FONT_HANDOFF.md)
 
-**Data**: Word frequency lists in `ark/data` are from [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018, CC-BY-SA 4.0).
+<sub>**Data**: Word frequency lists in `ark/data` are based on [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018, CC-BY-SA 4.0).</sub>

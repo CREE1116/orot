@@ -1,92 +1,156 @@
 <div align="center">
 
-<img width="96" alt="오롯" src="site/assets/AppIcon.svg" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.png" />
+  <img alt="오롯 (Orot) — 생각, 오롯이." src="docs/assets/banner-light.png" width="100%" />
+</picture>
 
-# 오롯
+<br />
 
-**생각, 오롯이.**
-
-[![Website](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
-[![Release](https://img.shields.io/badge/Release-v0.4.0-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
-[![Platform](https://img.shields.io/badge/macOS-Apple_Silicon-1d1d1f?style=for-the-badge&logo=apple&logoColor=white)](#설치)
+[![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
+[![Release](https://img.shields.io/badge/Release-v0.6.1-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
+[![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(예정)-242422?style=for-the-badge)](#지원-플랫폼)
+[![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot/font.html)
 
 <b>한국어</b> · <a href="README.en.md">English</a> &nbsp;|&nbsp;
-<a href="#동작">동작</a> ·
+<a href="#한눈에-보기">시연</a> ·
+<a href="#지원-플랫폼">지원 플랫폼</a> ·
 <a href="#설치">설치</a> ·
-<a href="#모델--개인화--업데이트">모델·개인화</a> ·
+<a href="#모델--개인화--프라이버시">모델·개인화</a> ·
+<a href="#오롯-서체">서체</a> ·
 <a href="#문서">문서</a>
 
 </div>
 
 ---
 
-100% 로컬에서 동작하는 macOS 한국어/영문 입력기입니다.  
-한/영 전환, 두벌식 오타 교정, 디스코드·일렉트론 한글 깨짐 완화를 한 엔진에서 처리합니다.
+> **생각, 오롯이.**  
+> **오롯이** *[부사]* 모자람이 없이 온전하게.  
+> 하나의 Rust 코어(`orot-core` · `orot-ml`) 위에서 **macOS · Windows**를 지원하는 100% 로컬 입력기이며, **Linux**도 같은 엔진으로 준비 중입니다.
 
-## 동작
+<br />
 
-| 입력 | 결과 | 비고 |
+## 한눈에 보기
+
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="오롯 동작 시연 — 한/영 자동 전환, 두벌식 오타 교정, 한영 혼합어" width="840" />
+</p>
+
+<p align="center">
+  <sub>브라우저에서 실제 Rust → WebAssembly 엔진을 바로 쳐볼 수 있습니다 → <a href="https://cree1116.github.io/orot/"><b>cree1116.github.io/orot</b></a></sub>
+</p>
+
+### 핵심 동작 (전 플랫폼 공통)
+
+확신이 설 때만 조용히 고치고, 애매한 문장은 끝내 건드리지 않습니다.
+
+| 입력 | 결과 | 동작 |
 | :--- | :--- | :--- |
-| 영문 상태에서 `dkssud` | `안녕` | 자동 한/영 전환 |
-| 한영 키 없이 `shiftrk`, `prdmf` | `shift가`, `pr을` | 한영 혼합어 |
-| `gotek` (Shift 누락) | `했다` | 두벌식 오타 교정 |
-| `n-gram`, `don't`, `foo_bar` | 그대로 유지 | 연결 문장부호(`-` `'` `_`) 토큰 보존 |
-| `shift` → `Caps Lock` → `rk` | `shift가` | 직접 치던 단어는 보존하고 다음 키부터 전환 |
-| 자동 변환된 단어에서 `Caps Lock` | 원래 언어로 복구 | 오롯이 바꾼 단어만 되돌림 |
-| `ㅇㅇ`, `ㅋㅋ` | 그대로 유지 | 초성 약어 보존 |
-| 디스코드에서 `안녕` + `Enter` | `안녕` | 경계 동기 확정으로 중복·증발 완화 |
+| 영문 상태에서 `tordrkr`, `dkssud` | `생각`, `안녕` | 자동 한/영 전환 |
+| 한영 키 없이 `prdmf`, `githubdptj` | `pr을`, `github에서` | 영어 + 한국어 조사 혼합어 |
+| `gotek` (Shift 누락) | `했다` | 두벌식 빈발 오타 교정 |
+| `n-gram`, `don't`, `foo_bar`, URL | 그대로 유지 | 식별자·연결 문장부호·URL 보존 |
+| `ㅋㅋ`, `ㅇㅇ`, `ㄹㅇ` | 그대로 유지 | 초성 채팅체 보존 |
+| 자동 변환 직후 `⌫` 또는 한/영 키 | 원래대로 복구 + 예외 학습 | 되돌린 단어는 다음부터 건드리지 않음 |
 
-### 키 동작
+---
 
-- **`Caps Lock`**: 짧게 = 한/영 전환(0ms) · `0.5초` 길게 = 대소문자 고정 · 켜진 상태에서 한글 = 쌍자음/쌍모음(`ㅃㅉㄸㄲㅆㅒㅖ`)
-- **한글 모드 `` ` ``**: `₩` 대신 `` ` `` 입력 (`Shift`는 그대로 `~`)
-- **`⌫`**: 마지막 글자는 자모 단위, 이전 글자는 글자 단위 (`값이` 3회)
-- **`ESC`**: 즉시 영문 모드 전환 (설정에서 On/Off)
-- **단일 입력 소스**: 시스템 입력 소스를 **오롯** 하나로 고정하고 메뉴바 `한` / `A`로 상태 표시
+## 실제 화면 & 사용감
+
+<p align="center">
+  <img src="docs/assets/ui-showcase.png" alt="오롯 UI — macOS 설정, Windows TSF 입력기, 로컬 예외 단어 개인화" width="860" />
+</p>
+
+## 지원 플랫폼
+
+오롯은 Pure-std Rust 코어와 단일 `.orot` 모델을 공유하는 **크로스 플랫폼 입력기**입니다.
+
+| 플랫폼 | 상태 | 네이티브 셸 | 설치 방식 | 비고 |
+| :--- | :---: | :--- | :--- | :--- |
+| **macOS** | ✅ 지원 | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / 소스 빌드 | 단일 입력 소스, 메뉴바 `한`/`A`, 키 디테일, 일렉트론 깨짐 완화 |
+| **Windows** | ✅ 지원 | TSF (`orot_tsf.dll` + `orot-daemon`) | 설치 파일 (`.exe`) / 수동 ZIP | `Win + Space` 전환, 로그인 시 데몬 자동 시작 |
+| **Linux** | 🚧 예정 | IBus / Fcitx5 브리지 | 준비 중 | 동일한 `orot-core` · `model.orot` 공유 예정 |
 
 ---
 
 ## 설치
 
-### Homebrew (권장)
+### macOS
+
+#### Homebrew (권장)
 ```sh
 brew tap CREE1116/orot https://github.com/CREE1116/orot
 brew install --cask orot
 ```
 
-### DMG
-[최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 `OrotIM-0.4.0-macos.dmg`를 받아 `install.command`를 실행하거나 `OrotIM.app`을 `~/Library/Input Methods/`로 복사하세요.
+#### DMG / 소스 빌드
+- **DMG**: [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 `OrotIM-0.6.1-macos.dmg`를 받아 `install.command`를 실행하거나 `OrotIM.app`을 `~/Library/Input Methods/`로 복사합니다.
+- **소스 빌드**:
+  ```sh
+  git clone https://github.com/CREE1116/orot.git && cd orot
+  ./macos/install.sh
+  ```
 
-### 소스 빌드
-```sh
-git clone https://github.com/CREE1116/orot.git
-cd orot
-./macos/install.sh
-```
-
-### 초기 설정
+#### 초기 설정 (macOS)
 1. **시스템 설정 → 키보드 → 입력 소스 → 편집 → `+`** → **한국어 → 오롯** 추가
 2. **「Caps Lock 키로 ABC 입력 소스 전환」** 끄기
 3. 메뉴바의 `한` / `A`에서 **오롯 설정…** 열기
 
-> **목록에 오롯이 안 보이면**: `./macos/install.sh`(또는 DMG의 `install.command`) 실행 후 로그아웃·로그인하면 캐시가 갱신됩니다.  
-> **디스코드·일렉트론에서 글자가 여전히 깨지면**: 설정의 `일렉트론 1글자 안전 모드`를 켜거나, `diag.tsv 저장`으로 진단 로그를 확보할 수 있습니다. (단, 1글자 안전 모드를 켜면 모델이 단어 전체를 보지 못해 자동 전환·오타 교정 범위가 줄어듭니다.)
+<details>
+<summary><b>macOS 전용 키 디테일 &amp; 트러블슈팅</b></summary>
+
+- **`Caps Lock`**: 짧게 = 한/영 전환(0ms) · `0.5초` 길게 = 대소문자 고정 · 켜진 상태에서 한글 = 쌍자음/쌍모음(`ㅃㅉㄸㄲㅆㅒㅖ`)
+- **한글 모드 `` ` ``**: `₩` 대신 `` ` `` 입력 (`Shift`는 그대로 `~`)
+- **`⌫`**: 마지막 글자는 자모 단위, 이전 글자는 글자 단위
+- **`ESC`**: 즉시 영문 모드 전환 (Vim/IDE용, 설정에서 On/Off)
+- **일렉트론 끝 글자 깨짐 완화**: 디스코드·슬랙·노션에서 조합을 동기 확정해 끝 글자 중복·자음 분리를 완화합니다. (필요 시 설정에서 `일렉트론 1글자 안전 모드` 사용 가능)
+- **입력 소스 목록에 안 보이면**: 설치 후 로그아웃·로그인하면 시스템 캐시가 갱신됩니다.
+
+</details>
 
 ---
 
-## 모델 · 개인화 · 업데이트
+### Windows
 
-- **`.orot` 모델 핫스왑**: 새 `model.orot`을 `~/Library/Application Support/orot/model.orot`에 덮어쓰거나 메뉴바 → 설정 → `교체…`로 고르면 재시작 없이 즉시 반영됩니다. 파일 내부 `[META]`의 `name`·`version`으로 식별되며, 파싱 실패 시 기존 모델을 유지합니다.
-- **개인화 학습**: 모든 학습 데이터는 `~/Library/Application Support/orot/personal.tsv`에만 로컬 저장됩니다. 자동 변환 단어를 `⌫`로 지우면 원본 키 시퀀스를 기록해 재발을 줄입니다. 메뉴바 **배운 단어 보기…**에서 검색·개별 삭제·초기화할 수 있습니다.
-- **자동 업데이트 감지**: 시작 10초 뒤 + 6시간마다 GitHub Releases를 확인합니다. 새 버전이 있으면 메뉴바와 알림으로 알려주며, `model.orot`만 즉시 교체하거나 DMG를 내려받을 수 있습니다.
-- **프라이버시**: 입력 내용·학습 단어·진단 로그 모두 외부로 전송되지 않습니다. (업데이트 확인 기능은 GitHub Releases API만 조회하며 설정에서 끌 수 있습니다.)
+#### 설치 파일 (권장)
+1. [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 **`OrotIM-0.6.1-windows-x64-setup.exe`**를 내려받아 실행합니다.  
+   *(TSF 입력기 등록과 `orot-daemon` 백그라운드 자동 시작이 함께 설정됩니다.)*
+2. 작업 표시줄 언어 표시기 또는 **`Win + Space`**로 **`오롯 (Orot)`**을 선택합니다.
+
+#### 수동 ZIP 설치
+[최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)의 `OrotIM-*-windows-x64.zip` 압축을 푼 뒤 `install.bat`을 **관리자 권한으로 실행**합니다. 제거는 `uninstall.bat`을 실행하세요.
+
+---
+
+### Linux (예정)
+
+동일한 Rust 코어(`orot-core` · `orot-ml`)와 `.orot` 모델을 사용하는 **IBus / Fcitx5** 브리지를 준비 중입니다. 포팅 구조는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에서 확인할 수 있습니다.
+
+---
+
+## 모델 · 개인화 · 프라이버시
+
+- **`.orot` 모델 핫스왑**: 앱을 다시 설치하지 않아도 새 `model.orot` 파일만 교체하면 어휘와 가중치가 반영됩니다.
+  - macOS: `~/Library/Application Support/orot/model.orot` (또는 메뉴바 → 설정 → `교체…`)
+  - Windows: `%ProgramFiles%\Orot\model.orot`
+- **로컬 개인화 학습**: 자동 변환을 `⌫`나 한/영 키로 되돌리면 원본 키 시퀀스를 로컬(`personal.tsv`)에 기록해 같은 오탐을 반복하지 않습니다.
+- **프라이버시 (0 byte)**: 입력 내용, 학습 단어, 진단 로그는 어떤 경우에도 외부로 전송되지 않습니다. (macOS 자동 업데이트 확인은 GitHub Releases API만 조회하며 설정에서 끌 수 있습니다.)
+
+---
+
+## 오롯 서체
+
+네모에 가두지 않은 공한영 3벌식(**OrotGong**)과 클로버 4벌식(**OrotClover**) 타자기 명조, 직결 고딕(**OrotDirect**)을 **SIL OFL 1.1** 무료 오픈소스로 함께 공개합니다. 완성형 한글 11,172자 전체를 31 KB WOFF2 웹폰트에 담았습니다.
+
+👉 [오롯 서체 시편 & 다운로드 (`cree1116.github.io/orot/font.html`)](https://cree1116.github.io/orot/font.html)
 
 ---
 
 ## 문서
 
-- [아키텍처 · 포팅 가이드 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 크레이트 구조, 키 파이프라인, macOS IMK 트랩, Linux(Fcitx5/IBus)·Windows(TSF) 포팅 기준
+- [아키텍처 · 포팅 가이드 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 크레이트 구조, 키 파이프라인, macOS IMK · Windows TSF · Linux(IBus/Fcitx5) 포팅 기준
 - [`.orot` 포맷 · FFI 명세 (`docs/OROT_FORMAT.md`)](docs/OROT_FORMAT.md) — 섹션 스키마, 핫스왑 검증 규칙, `orot.h` API
 - [설계 문서 (`docs/DESIGN.md`)](docs/DESIGN.md) · [모델 개요 (`docs/MODEL.md`)](docs/MODEL.md) · [ML 핸드오프 (`docs/ML_HANDOFF.md`)](docs/ML_HANDOFF.md) · [서체 핸드오프 (`docs/FONT_HANDOFF.md`)](docs/FONT_HANDOFF.md)
 
-**데이터 출처**: `ark/data` 단어 빈도 목록은 [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018, CC-BY-SA 4.0).
+<sub>**데이터 출처**: `ark/data` 단어 빈도 목록은 [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018, CC-BY-SA 4.0)를 기반으로 합니다.</sub>
