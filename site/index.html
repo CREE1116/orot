@@ -580,7 +580,22 @@ cd orot
       }
     }
 
+    const isMobileUA = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+
+    function flushMobileBuffer(raw) {
+      if (!raw) return;
+      runWhenReady(() => {
+        for (const ch of raw) typeChar(ch);
+      });
+    }
+
     function toggleMode() {
+      const pending = playInput.value;
+      if (pending) {
+        playInput.value = '';
+        flushMobileBuffer(pending);
+      }
       runWhenReady(() => {
         applyResult(feedKey(KIND.LANG, 0, false));
       });
@@ -605,10 +620,11 @@ cd orot
 
     // Desktop physical keyboard handler (checks e.code so Space/letters work even when OS IME is in Korean)
     playInput.addEventListener('keydown', (e) => {
+      if (isMobileUA) return; // Mobile soft keyboards use the native word-buffer path below
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const code = e.code || '';
       const hasPhysicalCode = code !== '' && code !== 'Unidentified';
-      if (!hasPhysicalCode) return; // Mobile soft keyboards emit empty/Unidentified e.code -> handled by beforeinput/input
+      if (!hasPhysicalCode) return;
 
       let action = null;
       if (code === 'Backspace' || e.key === 'Backspace') {
@@ -638,50 +654,48 @@ cd orot
       }
     });
 
-    // Mobile virtual keyboard handler (iOS Safari + Android Chrome)
+    // Mobile virtual keyboard handler:
+    // Let iOS/Android compose the current word natively inside playInput (never breaking Korean IME!),
+    // mirror it into #play-preedit, and feed the completed word + Space/Enter into Orot WASM on word boundary.
     playInput.addEventListener('beforeinput', (e) => {
-      if (performance.now() - lastKeydownAt < 40) {
+      if (performance.now() - lastKeydownAt < 50) {
         e.preventDefault();
         playInput.value = '';
         return;
       }
-      if (e.inputType === 'deleteContentBackward') {
+      if (e.inputType === 'deleteContentBackward' && playInput.value.length === 0) {
         e.preventDefault();
         runWhenReady(() => handleBackspace());
-        playInput.value = '';
       } else if (e.inputType === 'insertLineBreak') {
         e.preventDefault();
-        runWhenReady(() => handleEnter());
+        const cur = playInput.value;
         playInput.value = '';
-      } else if (e.inputType === 'insertText' && e.data) {
-        e.preventDefault();
-        feedText(e.data);
-        playInput.value = '';
+        playPreedit.textContent = '';
+        runWhenReady(() => {
+          for (const ch of cur) typeChar(ch);
+          handleEnter();
+        });
       }
     });
 
-    playInput.addEventListener('input', (e) => {
-      if (performance.now() - lastKeydownAt < 60) {
-        playInput.value = '';
-        return;
-      }
-      if (e.isComposing) return;
-      const val = playInput.value;
-      if (val) {
-        playInput.value = '';
-        feedText(val);
-      }
-    });
-
-    playInput.addEventListener('compositionend', () => {
-      if (performance.now() - lastKeydownAt < 80) {
+    playInput.addEventListener('input', () => {
+      if (performance.now() - lastKeydownAt < 70) {
         playInput.value = '';
         return;
       }
       const val = playInput.value;
-      if (val) {
-        playInput.value = '';
-        feedText(val);
+      // Flush completed word(s) when Space or Enter is typed
+      const match = val.match(/^([\s\S]*?[ \n])([\s\S]*)$/);
+      if (match) {
+        const toFlush = match[1];
+        const rest = match[2];
+        playInput.value = rest;
+        playPreedit.textContent = rest;
+        syncPlaceholder();
+        flushMobileBuffer(toFlush);
+      } else {
+        playPreedit.textContent = val;
+        syncPlaceholder();
       }
     });
 
