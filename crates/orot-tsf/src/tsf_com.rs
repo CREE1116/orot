@@ -95,7 +95,11 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
                     let _ = c.EndComposition(ec);
                     comp = None;
                 } else if let Ok(ias) = self.context.cast::<ITfInsertAtSelection>() {
-                    let _ = ias.InsertTextAtSelection(ec, 0, &wide);
+                    let _ = ias.InsertTextAtSelection(
+                        ec,
+                        windows::Win32::UI::TextServices::INSERT_TEXT_AT_SELECTION_FLAGS(0),
+                        &wide,
+                    );
                 }
             }
 
@@ -253,7 +257,7 @@ impl ITfKeyEventSink_Impl for OrotTextService_Impl {
         let consumed = out.consume_key;
 
         if out.commit.is_some() || !out.preedit.is_empty() || self.composition.borrow().is_some() {
-            let sink: ITfCompositionSink = self.cast()?;
+            let sink: ITfCompositionSink = unsafe { self.cast()? };
             let session_obj = OrotEditSession {
                 context: ctx.clone(),
                 composition: Rc::clone(&self.composition),
