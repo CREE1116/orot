@@ -551,9 +551,9 @@ def draw_jongseong(shapes: List[Polygon], j_idx: int, single_box: Box, double_bo
     else:
         x0, y0, x1, y1 = double_box
         xm = (x0 + x1) / 2.0
-        gap = (x1 - x0) * 0.022
-        draw_consonant(shapes, parts[0], (x0, y0, xm - gap, y1), rv * 0.93, is_jong=True)
-        draw_consonant(shapes, parts[1], (xm + gap, y0, x1, y1), rv * 0.93, is_jong=True)
+        gap = (x1 - x0) * 0.032
+        draw_consonant(shapes, parts[0], (x0, y0, xm - gap, y1), rv * 0.86, is_jong=True)
+        draw_consonant(shapes, parts[1], (xm + gap, y0, x1, y1), rv * 0.86, is_jong=True)
 
 
 RIGHT_VOWELS = {0, 1, 2, 3, 4, 5, 6, 7, 20}       # ㅏ ㅐ ㅑ ㅒ ㅓ ㅔ ㅕ ㅖ ㅣ
@@ -756,13 +756,60 @@ def import_latin_glyphs(
         rec = DecomposingRecordingPen(glyph_set)
         glyph_set[gname].draw(rec)
 
+        # First transform at x=0 to measure ink bounds
         tt_pen = TTGlyphPen(None)
         t_pen = TransformPen(tt_pen, (scale, 0, 0, scale, 0, y_shift))
         rec.replay(t_pen)
         g = tt_pen.glyph()
+        g.recalcBounds(None)
 
         src_adv = src_hmtx[gname][0]
         adv = round(src_adv * scale * 0.94)
+
+        # Tighten monospace punctuation padding so Korean prose punctuation sits naturally!
+        # Closing / trailing punctuation: very tight left sidebearing (no "입력기입니다 ." gap!)
+        if code in (ord('.'), ord(','), ord(';'), ord(':'), ord('!'), ord('?'), ord(')'), ord(']'), ord('}'), 0x2019, 0x201D):
+            if hasattr(g, "xMin") and g.numberOfContours != 0:
+                gw = g.xMax - g.xMin
+                target_lsb = 22 if code in (ord('.'), ord(','), ord(')'), ord(']'), ord('}')) else 38
+                target_rsb = 70 if code in (ord('.'), ord(','), ord(';'), ord(':')) else 55
+                dx = target_lsb - g.xMin
+                tt_pen2 = TTGlyphPen(None)
+                rec.replay(TransformPen(tt_pen2, (scale, 0, 0, scale, dx, y_shift)))
+                g = tt_pen2.glyph()
+                adv = round(target_lsb + gw + target_rsb)
+        # Opening punctuation: tight right sidebearing
+        elif code in (ord('('), ord('['), ord('{'), 0x2018, 0x201C):
+            if hasattr(g, "xMin") and g.numberOfContours != 0:
+                gw = g.xMax - g.xMin
+                target_lsb = 55
+                target_rsb = 24
+                dx = target_lsb - g.xMin
+                tt_pen2 = TTGlyphPen(None)
+                rec.replay(TransformPen(tt_pen2, (scale, 0, 0, scale, dx, y_shift)))
+                g = tt_pen2.glyph()
+                adv = round(target_lsb + gw + target_rsb)
+        # Middle dot (·): compact symmetric sidebearings so "오롯 · 남산" stays cohesive
+        elif code == 0x00B7:
+            if hasattr(g, "xMin") and g.numberOfContours != 0:
+                gw = g.xMax - g.xMin
+                pad = 68
+                dx = pad - g.xMin
+                tt_pen2 = TTGlyphPen(None)
+                rec.replay(TransformPen(tt_pen2, (scale, 0, 0, scale, dx, y_shift)))
+                g = tt_pen2.glyph()
+                adv = round(gw + pad * 2)
+        # Apostrophe / quote / hyphen: slightly trimmer than full mono cell
+        elif code in (ord("'"), ord('"'), ord('-')):
+            if hasattr(g, "xMin") and g.numberOfContours != 0:
+                gw = g.xMax - g.xMin
+                pad = 45
+                dx = pad - g.xMin
+                tt_pen2 = TTGlyphPen(None)
+                rec.replay(TransformPen(tt_pen2, (scale, 0, 0, scale, dx, y_shift)))
+                g = tt_pen2.glyph()
+                adv = round(gw + pad * 2)
+
         result[code] = (g, adv)
 
     return result, family
@@ -882,8 +929,8 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
     # B slot (under ㅗ/ㅜ/ㅡ): deeper drop & subtle leftward offset vs right-shifted vowel bar
     # R slot (under ㅏ/ㅓ/ㅣ): crisp left-under-choseong anchor
     jong_slots = {
-        "B": ((24.0, -92.0, 360.0, 196.0), (6.0, -96.0, 488.0, 208.0)),
-        "R": ((42.0, -68.0, 382.0, 222.0), (16.0, -94.0, 504.0, 198.0)),
+        "B": ((24.0, -92.0, 360.0, 196.0), (4.0, -100.0, 506.0, 210.0)),
+        "R": ((42.0, -68.0, 382.0, 222.0), (14.0, -96.0, 520.0, 198.0)),
     }
     for slot, (s_box, d_box) in jong_slots.items():
         for j in range(1, 28):
@@ -914,9 +961,9 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
         if j > 0:
             is_double_jong = len(JONG_MAP[j]) > 1
             if j_slot == "B":
-                adv = max(adv, 535 if is_double_jong else 468)
+                adv = max(adv, 550 if is_double_jong else 468)
             else:
-                adv = max(adv, 595 if is_double_jong else 540)
+                adv = max(adv, 608 if is_double_jong else 540)
 
         name = f"uni{code:04X}"
         glyph_order.append(name)
@@ -940,7 +987,7 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
 
     # 6. Verified SIL OFL 1.1 Latin / Digits / Punctuation
     chosen_latin = find_latin_font(latin_font_path)
-    latin_glyphs, latin_family = import_latin_glyphs(chosen_latin, target_cap=625.0, y_shift=120.0)
+    latin_glyphs, latin_family = import_latin_glyphs(chosen_latin, target_cap=535.0, y_shift=165.0)
 
     if 0x2192 not in latin_glyphs:
         arr_shapes: List[Polygon] = []
@@ -975,14 +1022,14 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
     fb.setupNameTable({
         "familyName": "Orot Direct",
         "styleName": "Regular",
-        "uniqueFontIdentifier": "OrotDirect-Regular-1.009",
+        "uniqueFontIdentifier": "OrotDirect-Regular-1.010",
         "fullName": "Orot Direct Regular",
-        "version": "Version 1.009",
+        "version": "Version 1.010",
         "psName": "OrotDirect-Regular",
         "copyright": f"Copyright 2026 Orot Project (Latin based on {latin_family}). Licensed under SIL Open Font License 1.1.",
         "licenseDescription": "SIL Open Font License 1.1",
     })
-    fb.font["head"].fontRevision = 1.009
+    fb.font["head"].fontRevision = 1.010
     fb.setupOS2(
         version=4,
         sTypoAscender=ASCENT,
@@ -994,8 +1041,8 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
         usWidthClass=5,
         fsType=0,           # 0 = Installable Embedding (required for Font Book!)
         fsSelection=0x0040, # REGULAR bit (required for Font Book!)
-        sxHeight=472,
-        sCapHeight=625,
+        sxHeight=404,
+        sCapHeight=535,
         achVendID="OROT",
         ulUnicodeRange1=(1 << 0) | (1 << 28),
         ulUnicodeRange2=(1 << (52 - 32)) | (1 << (56 - 32)),
