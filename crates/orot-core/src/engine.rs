@@ -336,6 +336,36 @@ impl<A: Advisor> OrotEngine<A> {
         }
     }
 
+    fn is_url_prefix(keys: &[KeyStroke], punct: char) -> bool {
+        if !(3..=10).contains(&keys.len()) {
+            return false;
+        }
+        let mut buf = [0u8; 10];
+        for (i, k) in keys.iter().enumerate() {
+            if !k.key.is_ascii_alphabetic() {
+                return false;
+            }
+            buf[i] = k.key.to_ascii_lowercase() as u8;
+        }
+        let s = &buf[..keys.len()];
+        match punct {
+            ':' => matches!(
+                s,
+                b"http"
+                    | b"https"
+                    | b"ftp"
+                    | b"ws"
+                    | b"wss"
+                    | b"ssh"
+                    | b"file"
+                    | b"mailto"
+                    | b"localhost"
+            ),
+            '.' => s == b"www",
+            _ => false,
+        }
+    }
+
     /// 문장부호/숫자:
     /// - 단어 연결 부호(`-`, `'`, `_`)는 조합 중이면 토큰을 끊지 않고 이어 붙인다 (`n-gram`, `don't`, `foo_bar`).
     /// - 그 외 문장부호는 조합 중이면 `insertText(확정단어 + ch)`로 원자적 커밋하고 소비한다.
@@ -379,6 +409,29 @@ impl<A: Advisor> OrotEngine<A> {
                 mode: self.mode,
                 consume_key: true,
                 sync_mode_icon: false,
+            };
+        }
+
+        if !force && self.is_composing() && Self::is_url_prefix(&self.raw_keys, ch) {
+            let mut text = String::with_capacity(self.raw_keys.len() + 1);
+            for k in &self.raw_keys {
+                text.push(k.as_english_char());
+            }
+            text.push(ch);
+            self.raw_keys.clear();
+            self.composer.clear();
+            self.override_preedit = None;
+            self.lang_switch_undo = None;
+            self.prev_words.clear();
+            self.mode = Mode::English;
+            self.manual_switch = false;
+            self.raw_passthrough_token = true;
+            return EngineOutput {
+                commit: Some(text),
+                preedit: String::new(),
+                mode: self.mode,
+                consume_key: true,
+                sync_mode_icon: true,
             };
         }
 
@@ -993,5 +1046,29 @@ mod tests {
         eng.sync_context_before_cursor("a b ");
         eng.sync_context_before_cursor("");
         assert!(ctx_texts(&eng).is_empty());
+    }
+
+    #[test]
+    fn url_prefix_switches_to_english_passthrough() {
+        let mut eng = OrotEngine::new();
+        // 한글 모드에서 https://github.com 입력 시 영문 원문으로 자동 전환 및 패스스루
+        type_letters(&mut eng, "https");
+        let colon = eng.handle_key(KeyEvent::Punct(':'));
+        assert_eq!(colon.commit.as_deref(), Some("https:"));
+        assert_eq!(colon.mode, Mode::English);
+        assert!(colon.consume_key);
+
+        let s1 = eng.handle_key(KeyEvent::Punct('/'));
+        assert!(!s1.consume_key);
+        let g = eng.handle_key(KeyEvent::Letter(KeyStroke::new('g', false)));
+        assert!(!g.consume_key, "URL 경로 문자는 영문 원문으로 패스스루");
+
+        // 한글 모드에서 www.naver.com 입력 시 www. 즉시 영문 확정
+        eng.handle_key(KeyEvent::Space);
+        eng.set_mode(Mode::Korean);
+        type_letters(&mut eng, "www");
+        let dot = eng.handle_key(KeyEvent::Punct('.'));
+        assert_eq!(dot.commit.as_deref(), Some("www."));
+        assert_eq!(dot.mode, Mode::English);
     }
 }
