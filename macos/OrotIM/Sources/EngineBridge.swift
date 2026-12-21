@@ -1,3 +1,4 @@
+import Carbon
 import Cocoa
 import InputMethodKit
 
@@ -270,6 +271,7 @@ final class EngineBridge {
     }
 
     private func syncContextFromClient(_ client: IMKTextInput) {
+        guard !IsSecureEventInputEnabled() else { return }
         let sel = client.selectedRange()
         guard sel.location != NSNotFound, sel.location > 0 else { return }
         let len = min(sel.location, 64)
@@ -294,6 +296,17 @@ final class EngineBridge {
         }
 
         guard event.type == .keyDown else { return false }
+
+        // 비밀번호 입력칸(Secure Event Input)에서는 fail-closed:
+        // 조합(setMarkedText)·자동전환·학습을 일절 하지 않고 키를 앱으로 즉시 통과
+        if IsSecureEventInputEnabled() {
+            if !lastMarkedText.isEmpty {
+                let res = orot_engine_force_commit(handle)
+                _ = apply(res, to: nil)
+                lastMarkedText = ""
+            }
+            return false
+        }
 
         // 활성 앱 프로파일 갱신
         updateActiveApp(for: client)
