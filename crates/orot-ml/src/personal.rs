@@ -9,6 +9,9 @@
 //! 모든 계층은 기본 모델을 덮어쓰지 않고 상한이 있는 가산 로그-오즈로만 작용한다.
 
 use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::io::{self, Write};
+use std::path::Path;
 
 use crate::types::{Feedback, Mode};
 
@@ -171,5 +174,107 @@ impl PersonalModel {
             ev.en *= d;
             ev.ko + ev.en >= 0.2
         });
+    }
+
+    pub fn entry_count(&self) -> usize {
+        self.exact.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.exact.clear();
+        self.trigrams.clear();
+        self.recent.clear();
+        self.updates = 0;
+    }
+
+    pub fn remove_exact(&mut self, key: &str) -> bool {
+        let low = key.to_ascii_lowercase();
+        let removed = self.exact.remove(&low).is_some();
+        if removed {
+            self.recent.retain(|(rk, _)| rk != &low);
+        }
+        removed
+    }
+
+    /// 학습된 단어 목록을 TSV(`key\tko\ten`)로 반환 (총 증거량 내림차순).
+    pub fn dump_exact_tsv(&self) -> String {
+        let mut items: Vec<(&String, &Evidence)> = self.exact.iter().collect();
+        items.sort_by(|a, b| {
+            let ta = a.1.ko + a.1.en;
+            let tb = b.1.ko + b.1.en;
+            tb.partial_cmp(&ta)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(b.0))
+        });
+        let mut out = String::new();
+        for (k, ev) in items {
+            out.push_str(&format!("{}\t{:.2}\t{:.2}\n", k, ev.ko, ev.en));
+        }
+        out
+    }
+
+    pub fn save_to_path<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("tsv.tmp");
+        let mut f = fs::File::create(&tmp)?;
+        writeln!(f, "META\t{}", self.updates)?;
+        let mut exact_items: Vec<(&String, &Evidence)> = self.exact.iter().collect();
+        exact_items.sort_by(|a, b| a.0.cmp(b.0));
+        for (k, ev) in exact_items {
+            writeln!(f, "EXACT\t{}\t{:.4}\t{:.4}", k, ev.ko, ev.en)?;
+        }
+        let mut tri_items: Vec<(&String, &Evidence)> = self.trigrams.iter().collect();
+        tri_items.sort_by(|a, b| a.0.cmp(b.0));
+        for (g, ev) in tri_items {
+            writeln!(f, "TRI\t{}\t{:.4}\t{:.4}", g, ev.ko, ev.en)?;
+        }
+        f.flush()?;
+        drop(f);
+        fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    pub fn load_from_path<P: AsRef<Path>>(&mut self, path: P) -> io::Result<usize> {
+        let content = fs::read_to_string(path)?;
+        self.clear();
+        for line in content.lines() {
+            let parts: Vec<&str> = line.split('\t').collect();
+            match parts.as_slice() {
+                ["META", u] => {
+                    if let Ok(val) = u.parse::<u64>() {
+                        self.updates = val;
+                    }
+                }
+                ["EXACT", k, ko, en] => {
+                    if k.len() >= 2 && k.bytes().all(|b| b.is_ascii_alphabetic()) {
+                        if let (Ok(ko_v), Ok(en_v)) = (ko.parse::<f32>(), en.parse::<f32>()) {
+                            if ko_v.is_finite() && en_v.is_finite() && (ko_v > 0.0 || en_v > 0.0) {
+                                self.exact.insert(
+                                    k.to_ascii_lowercase(),
+                                    Evidence { ko: ko_v, en: en_v },
+                                );
+                            }
+                        }
+                    }
+                }
+                ["TRI", g, ko, en] => {
+                    if g.len() == 3 && g.bytes().all(|b| b.is_ascii_alphabetic()) {
+                        if let (Ok(ko_v), Ok(en_v)) = (ko.parse::<f32>(), en.parse::<f32>()) {
+                            if ko_v.is_finite() && en_v.is_finite() && (ko_v > 0.0 || en_v > 0.0) {
+                                self.trigrams.insert(
+                                    g.to_ascii_lowercase(),
+                                    Evidence { ko: ko_v, en: en_v },
+                                );
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(self.exact.len())
     }
 }

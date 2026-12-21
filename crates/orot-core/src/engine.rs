@@ -36,6 +36,8 @@ pub struct OrotEngine<A: Advisor = NoopAdvisor> {
     manual_switch: bool,
     /// 현재 단어가 Advisor에 의해 자동 변환된 상태인지
     auto_changed: Option<(SuggestionReason, Mode)>,
+    /// ⌫로 지우기 시작할 때의 원본 키열 (자동 변환 취소 피드백에 전체 키열을 전달하기 위함)
+    erased_from: Option<Vec<KeyStroke>>,
     /// 문맥용 최근 확정 단어
     prev_words: VecDeque<PrevWord>,
     /// Caps Lock 길게 누르기(0.5초) 시 직전 한/영 전환을 되돌리기 위한 스냅샷
@@ -68,6 +70,7 @@ impl<A: Advisor> OrotEngine<A> {
             override_preedit: None,
             manual_switch: false,
             auto_changed: None,
+            erased_from: None,
             prev_words: VecDeque::with_capacity(MAX_PREV_WORDS),
             lang_switch_undo: None,
             esc_to_english: true,
@@ -215,6 +218,7 @@ impl<A: Advisor> OrotEngine<A> {
 
         self.lang_switch_undo = None;
         self.override_preedit = None;
+        self.erased_from = None;
         self.raw_keys.push(ks);
         if self.mode == Mode::Korean {
             self.composer.push(ks);
@@ -390,19 +394,28 @@ impl<A: Advisor> OrotEngine<A> {
 
         self.lang_switch_undo = None;
         self.override_preedit = None;
+        if self.erased_from.is_none() && !self.raw_keys.is_empty() {
+            self.erased_from = Some(self.raw_keys.clone());
+        }
         match self.mode {
             Mode::Korean => {
                 self.composer.backspace();
                 // raw_keys도 대략 길이를 맞추되, 비었으면 완전히 정리
                 if self.composer.is_empty() {
                     if let Some((reason, orig_mode)) = self.auto_changed.take() {
+                        let orig_keys = self
+                            .erased_from
+                            .take()
+                            .unwrap_or_else(|| self.raw_keys.clone());
+                        self.raw_keys.clear();
                         self.advisor.feedback(Feedback::DeletedAfterAutoChange {
-                            keys: std::mem::take(&mut self.raw_keys),
+                            keys: orig_keys,
                             original_mode: orig_mode,
                             reason,
                         });
                     } else {
                         self.raw_keys.clear();
+                        self.erased_from = None;
                     }
                 } else {
                     self.raw_keys.pop();
@@ -412,11 +425,14 @@ impl<A: Advisor> OrotEngine<A> {
                 self.raw_keys.pop();
                 if self.raw_keys.is_empty() {
                     if let Some((reason, orig_mode)) = self.auto_changed.take() {
+                        let orig_keys = self.erased_from.take().unwrap_or_default();
                         self.advisor.feedback(Feedback::DeletedAfterAutoChange {
-                            keys: Vec::new(),
+                            keys: orig_keys,
                             original_mode: orig_mode,
                             reason,
                         });
+                    } else {
+                        self.erased_from = None;
                     }
                 }
             }
@@ -544,6 +560,7 @@ impl<A: Advisor> OrotEngine<A> {
         let final_text = self.current_preedit();
         let keys = std::mem::take(&mut self.raw_keys);
         let was_auto = self.auto_changed.take().is_some();
+        self.erased_from = None;
         self.composer.clear();
         self.lang_switch_undo = None;
         self.override_preedit = None;
@@ -760,5 +777,53 @@ mod tests {
         let comp = eng.handle_key(KeyEvent::ForcedPunct('`'));
         assert_eq!(comp.commit.as_deref(), Some("가`"));
         assert!(comp.consume_key);
+    }
+
+    #[test]
+    fn deleted_after_auto_change_sends_full_original_keys() {
+        use std::sync::{Arc, Mutex};
+
+        struct RecordingAdvisor {
+            captured: Arc<Mutex<Option<(Vec<KeyStroke>, Mode)>>>,
+        }
+        impl Advisor for RecordingAdvisor {
+            fn on_key(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
+                let s: String = ctx.keys.iter().map(|k| k.as_english_char()).collect();
+                if ctx.mode == Mode::Korean && s == "hello" {
+                    return Some(Suggestion {
+                        text: "hello".to_string(),
+                        mode: Mode::English,
+                        reason: SuggestionReason::AutoLangSwitch,
+                        score: 12.0,
+                    });
+                }
+                None
+            }
+            fn feedback(&mut self, signal: Feedback) {
+                if let Feedback::DeletedAfterAutoChange {
+                    keys,
+                    original_mode,
+                    ..
+                } = signal
+                {
+                    *self.captured.lock().unwrap() = Some((keys, original_mode));
+                }
+            }
+        }
+
+        let captured = Arc::new(Mutex::new(None));
+        let mut eng = OrotEngine::with_advisor(RecordingAdvisor {
+            captured: captured.clone(),
+        });
+        type_letters(&mut eng, "hello");
+        assert_eq!(eng.mode(), Mode::English);
+
+        for _ in 0..5 {
+            eng.handle_key(KeyEvent::Backspace);
+        }
+        let got = captured.lock().unwrap().take().expect("feedback should fire");
+        let s: String = got.0.iter().map(|k| k.as_english_char()).collect();
+        assert_eq!(s, "hello");
+        assert_eq!(got.1, Mode::Korean);
     }
 }

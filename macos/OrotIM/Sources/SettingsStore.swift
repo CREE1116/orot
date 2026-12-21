@@ -86,6 +86,12 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    var learnedWordCount: Int = 0 {
+        didSet {
+            if oldValue != learnedWordCount { objectWillChange.send() }
+        }
+    }
+
     /// 메뉴바 아이콘 스타일: "plain" (글자만), "outline" (얇은 테두리), "badge" (작은 배지)
     var menuBarStyle: String {
         didSet {

@@ -13,6 +13,12 @@ final class EngineBridge {
     private let settings = SettingsStore.shared
     private var lastMarkedText: String = ""
     private weak var lastClient: (AnyObject & IMKTextInput)?
+    private var lastPersonalSave = Date.distantPast
+    private let personalURL: URL = {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/orot", isDirectory: true)
+            .appendingPathComponent("personal.tsv")
+    }()
 
     // Caps Lock 길게 누르기 판정용 (입력기엔 F19 keyUp이 안 올 수 있으므로 실제 키 상태 확인)
     private var capsHoldWork: DispatchWorkItem?
@@ -30,6 +36,10 @@ final class EngineBridge {
         }
         self.handle = h
         settings.modelLoaded = orot_engine_has_model(h)
+        if settings.modelLoaded, FileManager.default.fileExists(atPath: personalURL.path) {
+            personalURL.path.withCString { _ = orot_engine_load_personal(h, $0) }
+        }
+        settings.learnedWordCount = Int(orot_engine_personal_count(h))
         if !settings.isKorean {
             let res = orot_engine_set_mode(h, UInt8(OROT_MODE_ENGLISH))
             orot_result_free(res)
@@ -70,6 +80,45 @@ final class EngineBridge {
 
     func deactivate(client: IMKTextInput?) {
         commit(client: client ?? lastClient)
+        savePersonal(force: false)
+    }
+
+    func savePersonal(force: Bool = true) {
+        guard settings.modelLoaded else { return }
+        if !force && Date().timeIntervalSince(lastPersonalSave) < 20 { return }
+        let dir = personalURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let rc = personalURL.path.withCString { orot_engine_save_personal(handle, $0) }
+        if rc == 0 {
+            lastPersonalSave = Date()
+            settings.learnedWordCount = Int(orot_engine_personal_count(handle))
+        }
+    }
+
+    func listLearnedWords() -> [LearnedWordRow] {
+        guard let raw = orot_engine_dump_personal(handle) else { return [] }
+        defer { orot_string_free(raw) }
+        let tsv = String(cString: raw)
+        var out: [LearnedWordRow] = []
+        for line in tsv.split(separator: "\n") {
+            let parts = line.split(separator: "\t")
+            guard parts.count == 3,
+                  let ko = Double(parts[1]),
+                  let en = Double(parts[2]) else { continue }
+            let key = String(parts[0])
+            out.append(LearnedWordRow(id: key, key: key, ko: ko, en: en))
+        }
+        return out
+    }
+
+    func removeLearnedWord(_ key: String) {
+        _ = key.withCString { orot_engine_remove_personal(handle, $0) }
+        savePersonal(force: true)
+    }
+
+    func clearLearnedWords() {
+        orot_engine_clear_personal(handle)
+        savePersonal(force: true)
     }
 
     func toggleModeFromMenu() {
@@ -89,6 +138,7 @@ final class EngineBridge {
         let target = client ?? lastClient
         let res = orot_engine_force_commit(handle)
         _ = apply(res, to: target)
+        savePersonal(force: false)
     }
 
     func handle(_ event: NSEvent, client: IMKTextInput) -> Bool {

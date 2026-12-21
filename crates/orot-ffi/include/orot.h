@@ -2,6 +2,7 @@
 #define OROT_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -57,6 +58,13 @@ OrotResult orot_engine_revert_lang_switch(OrotEngineHandle *handle);
 void orot_result_free(OrotResult result);
 char *orot_engine_dump_diag(const OrotEngineHandle *handle);
 void orot_string_free(char *s);
+
+int32_t orot_engine_load_personal(OrotEngineHandle *handle, const char *path);
+int32_t orot_engine_save_personal(const OrotEngineHandle *handle, const char *path);
+size_t orot_engine_personal_count(const OrotEngineHandle *handle);
+char *orot_engine_dump_personal(const OrotEngineHandle *handle);
+bool orot_engine_remove_personal(OrotEngineHandle *handle, const char *key);
+void orot_engine_clear_personal(OrotEngineHandle *handle);
 
 #ifdef __cplusplus
 }

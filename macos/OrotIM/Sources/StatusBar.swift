@@ -8,6 +8,8 @@ final class StatusBarController: NSObject {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
+    private var learnedWindow: NSWindow?
+    private let learnedState = LearnedWordsState()
     private let store = SettingsStore.shared
 
     private override init() {
@@ -161,6 +163,14 @@ final class StatusBarController: NSObject {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        let learnedItem = NSMenuItem(
+            title: "배운 단어 보기… (\(store.learnedWordCount))",
+            action: #selector(openLearnedWords),
+            keyEquivalent: ""
+        )
+        learnedItem.target = self
+        menu.addItem(learnedItem)
+
         let onboardingItem = NSMenuItem(title: "처음 설정 안내…", action: #selector(openOnboarding), keyEquivalent: "")
         onboardingItem.target = self
         menu.addItem(onboardingItem)
@@ -264,6 +274,26 @@ final class StatusBarController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    @objc func openLearnedWords() {
+        learnedState.reload()
+        if let win = learnedWindow {
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let view = LearnedWordsView(state: learnedState)
+        let host = NSHostingController(rootView: view)
+        let win = NSWindow(contentViewController: host)
+        win.title = "배운 단어 관리"
+        win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        win.setContentSize(NSSize(width: 480, height: 420))
+        win.center()
+        win.isReleasedWhenClosed = false
+        learnedWindow = win
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     @objc func saveDiag() {
         if let url = EngineBridge.shared.dumpDiagnostics() {
             NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -354,6 +384,15 @@ struct OrotSettingsView: View {
 
             Section {
                 HStack {
+                    Text("개인 학습 단어")
+                    Spacer()
+                    Text("\(store.learnedWordCount)개")
+                        .foregroundStyle(.secondary)
+                    Button("목록 보기…") {
+                        StatusBarController.shared.openLearnedWords()
+                    }
+                }
+                HStack {
                     Text("처음 설정 안내")
                     Spacer()
                     Button("안내 열기") { StatusBarController.shared.openOnboarding() }
@@ -364,7 +403,7 @@ struct OrotSettingsView: View {
                     Button("diag.tsv 저장") { onSaveDiag() }
                 }
             } header: {
-                Text("도움말 · 진단")
+                Text("개인 학습 · 도움말")
             }
         }
         .formStyle(.grouped)

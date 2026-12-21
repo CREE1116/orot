@@ -432,3 +432,94 @@ pub unsafe extern "C" fn orot_string_free(s: *mut c_char) {
         drop(CString::from_raw(s));
     }
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_load_personal(
+    handle: *mut OrotEngineHandle,
+    path: *const c_char,
+) -> i32 {
+    let (Some(h), false) = (handle.as_mut(), path.is_null()) else {
+        return -1;
+    };
+    let Ok(p) = CStr::from_ptr(path).to_str() else {
+        return -1;
+    };
+    let Some(ml) = h.inner.advisor_mut().inner.as_mut() else {
+        return -1;
+    };
+    match ml.load_personal(p) {
+        Ok(n) => n as i32,
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_save_personal(
+    handle: *const OrotEngineHandle,
+    path: *const c_char,
+) -> i32 {
+    let (Some(h), false) = (handle.as_ref(), path.is_null()) else {
+        return -1;
+    };
+    let Ok(p) = CStr::from_ptr(path).to_str() else {
+        return -1;
+    };
+    let Some(ml) = h.inner.advisor().inner.as_ref() else {
+        return -1;
+    };
+    match ml.save_personal(p) {
+        Ok(()) => 0,
+        Err(_) => -1,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_personal_count(handle: *const OrotEngineHandle) -> usize {
+    handle
+        .as_ref()
+        .and_then(|h| h.inner.advisor().inner.as_ref())
+        .map_or(0, |ml| ml.personal_entry_count())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_dump_personal(
+    handle: *const OrotEngineHandle,
+) -> *mut c_char {
+    let Some(ml) = handle
+        .as_ref()
+        .and_then(|h| h.inner.advisor().inner.as_ref())
+    else {
+        return ptr::null_mut();
+    };
+    CString::new(ml.dump_personal_tsv())
+        .map(|c| c.into_raw())
+        .unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_remove_personal(
+    handle: *mut OrotEngineHandle,
+    key: *const c_char,
+) -> bool {
+    let (Some(h), false) = (handle.as_mut(), key.is_null()) else {
+        return false;
+    };
+    let Ok(k) = CStr::from_ptr(key).to_str() else {
+        return false;
+    };
+    h.inner
+        .advisor_mut()
+        .inner
+        .as_mut()
+        .map_or(false, |ml| ml.remove_personal_word(k))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_clear_personal(handle: *mut OrotEngineHandle) {
+    if let Some(ml) = handle
+        .as_mut()
+        .and_then(|h| h.inner.advisor_mut().inner.as_mut())
+    {
+        ml.clear_personal();
+    }
+}

@@ -76,6 +76,7 @@ NotificationCenter.default.addObserver(
     object: nil,
     queue: .main
 ) { _ in
+    EngineBridge.shared.savePersonal(force: true)
     HIDMapper.shared.disableCapsLockMappingNow()
 }
 DispatchQueue.main.async {

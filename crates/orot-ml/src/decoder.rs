@@ -331,6 +331,30 @@ impl OrotAdvisor {
         self.weights = w;
     }
 
+    pub fn load_personal<P: AsRef<Path>>(&mut self, path: P) -> io::Result<usize> {
+        self.personal.load_from_path(path)
+    }
+
+    pub fn save_personal<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
+        self.personal.save_to_path(path)
+    }
+
+    pub fn personal_entry_count(&self) -> usize {
+        self.personal.entry_count()
+    }
+
+    pub fn dump_personal_tsv(&self) -> String {
+        self.personal.dump_exact_tsv()
+    }
+
+    pub fn remove_personal_word(&mut self, key: &str) -> bool {
+        self.personal.remove_exact(key)
+    }
+
+    pub fn clear_personal(&mut self) {
+        self.personal.clear();
+    }
+
     #[inline]
     fn dot(&self, feats: &[f32; NUM_FEATURES]) -> f32 {
         let mut s = 0.0f32;
