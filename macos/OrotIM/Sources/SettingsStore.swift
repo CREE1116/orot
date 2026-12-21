@@ -98,6 +98,22 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    var autoUpdateCheck: Bool {
+        didSet {
+            defaults.set(autoUpdateCheck, forKey: "opt.autoUpdateCheck")
+            objectWillChange.send()
+        }
+    }
+
+    var availableUpdateTag: String = "" {
+        didSet {
+            if oldValue != availableUpdateTag { objectWillChange.send() }
+        }
+    }
+
+    var availableUpdateURL: URL?
+    var availableModelURL: URL?
+
     /// 메뉴바 아이콘 스타일: "plain" (글자만), "outline" (얇은 테두리), "badge" (작은 배지)
     var menuBarStyle: String {
         didSet {
@@ -139,6 +155,7 @@ final class SettingsStore: ObservableObject {
         }
         self.menuBarFont = defaults.string(forKey: "opt.menuBarFont") ?? "orotDirect"
         self.onboarded = defaults.bool(forKey: "onboarded")
+        self.autoUpdateCheck = defaults.object(forKey: "opt.autoUpdateCheck") as? Bool ?? true
     }
 
     var profileLabel: String {

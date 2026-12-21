@@ -30,6 +30,7 @@ swiftc -O \
     "$ROOT/macos/OrotIM/Sources/SettingsStore.swift" \
     "$ROOT/macos/OrotIM/Sources/Onboarding.swift" \
     "$ROOT/macos/OrotIM/Sources/LearnedWordsWindow.swift" \
+    "$ROOT/macos/OrotIM/Sources/UpdateChecker.swift" \
     "$ROOT/macos/OrotIM/Sources/StatusBar.swift" \
     "$ROOT/macos/OrotIM/Sources/EngineBridge.swift" \
     "$ROOT/macos/OrotIM/Sources/main.swift" \
@@ -39,6 +40,7 @@ swiftc -O \
     -framework InputMethodKit \
     -framework Carbon \
     -framework IOKit \
+    -framework UserNotifications \
     -o "$APP/Contents/MacOS/OrotIM"
 
 codesign --force --sign - "$APP"

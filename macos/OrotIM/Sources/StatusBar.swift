@@ -171,6 +171,20 @@ final class StatusBarController: NSObject {
         learnedItem.target = self
         menu.addItem(learnedItem)
 
+        if !store.availableUpdateTag.isEmpty {
+            let updateItem = NSMenuItem(
+                title: "● 새 업데이트 (\(store.availableUpdateTag)) — 열기",
+                action: #selector(openAvailableUpdate),
+                keyEquivalent: ""
+            )
+            updateItem.target = self
+            menu.addItem(updateItem)
+        }
+
+        let checkUpdateItem = NSMenuItem(title: "업데이트 확인…", action: #selector(checkForUpdates), keyEquivalent: "")
+        checkUpdateItem.target = self
+        menu.addItem(checkUpdateItem)
+
         let onboardingItem = NSMenuItem(title: "처음 설정 안내…", action: #selector(openOnboarding), keyEquivalent: "")
         onboardingItem.target = self
         menu.addItem(onboardingItem)
@@ -187,6 +201,14 @@ final class StatusBarController: NSObject {
         item.target = self
         item.state = on ? .on : .off
         return item
+    }
+
+    @objc private func checkForUpdates() {
+        UpdateChecker.shared.check(manual: true)
+    }
+
+    @objc private func openAvailableUpdate() {
+        UpdateChecker.shared.check(manual: true)
     }
 
     @objc private func toggleModeAction() {
@@ -401,6 +423,16 @@ struct OrotSettingsView: View {
                     Button("목록 보기…") {
                         StatusBarController.shared.openLearnedWords()
                     }
+                }
+                Toggle("자동 업데이트 확인 (GitHub Releases)", isOn: binding({ store.autoUpdateCheck }, { store.autoUpdateCheck = $0 }))
+                HStack {
+                    Text(store.availableUpdateTag.isEmpty ? "현재 버전 v\(UpdateChecker.shared.currentAppVersion)" : "새 업데이트 있음: \(store.availableUpdateTag)")
+                        .foregroundStyle(store.availableUpdateTag.isEmpty ? Color.primary : Color.orange)
+                    Spacer()
+                    if !store.availableUpdateTag.isEmpty && store.availableModelURL != nil {
+                        Button("모델 교체") { UpdateChecker.shared.applyModelUpdateAndNotify() }
+                    }
+                    Button("업데이트 확인") { UpdateChecker.shared.check(manual: true) }
                 }
                 HStack {
                     Text("처음 설정 안내")

@@ -82,6 +82,7 @@ NotificationCenter.default.addObserver(
 DispatchQueue.main.async {
     HIDMapper.shared.enableCapsLockMapping()
     StatusBarController.shared.setup()
+    UpdateChecker.shared.start()
     if !SettingsStore.shared.onboarded {
         StatusBarController.shared.openOnboarding()
     }
