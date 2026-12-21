@@ -1,7 +1,7 @@
 #!/bin/sh
 set -euo pipefail
 
-VERSION="${1:-0.3.4}"
+VERSION="${1:-0.6.1}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/build/OrotIM.app"
 STAGE="$ROOT/build/dmg-stage"
@@ -50,12 +50,23 @@ echo "시스템 설정 → 키보드 → 입력 소스에서 '오롯'을 추가�
 EOF
 chmod +x "$STAGE/install.command"
 
+ICON="$ROOT/macos/OrotIM/Resources/AppIcon.icns"
+if [ -f "$ICON" ]; then
+  cp "$ICON" "$STAGE/.VolumeIcon.icns"
+  SetFile -c icnC "$STAGE/.VolumeIcon.icns" 2>/dev/null || true
+  SetFile -a C "$STAGE" 2>/dev/null || true
+fi
+
 hdiutil create \
   -volname "Orot ${VERSION}" \
   -srcfolder "$STAGE" \
   -ov \
   -format UDZO \
   "$DMG"
+
+if [ -f "$ICON" ]; then
+  swift -e "import Cocoa; if let img = NSImage(contentsOfFile: \"$ICON\") { _ = NSWorkspace.shared.setIcon(img, forFile: \"$DMG\", options: []) }" 2>/dev/null || true
+fi
 
 rm -rf "$STAGE"
 shasum -a 256 "$DMG"

@@ -21,6 +21,8 @@ OutputBaseFilename=OrotIM-{#AppVersion}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=Orot.ico
+UninstallDisplayIcon={app}\Orot.ico
 ; TSF DLL은 explorer.exe에도 로드되므로 절대 자동 종료(CloseApplications)를 켜면 안 된다!
 CloseApplications=no
 RestartApplications=no
@@ -33,6 +35,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "..\target\release\orot_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit restartreplace
 Source: "..\target\release\orot-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\models\model.orot"; DestDir: "{app}"; Flags: ignoreversion
+Source: "Orot.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
 ; 모든 사용자 Windows 로그인 시 orot-daemon.exe 자동 시작
