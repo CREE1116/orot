@@ -1,6 +1,13 @@
 @echo off
 setlocal
-echo [Orot v0.6.1] Installing Windows TSF IME...
+echo [Orot v0.6.0] Installing Windows TSF IME...
+
+if not exist "%~dp0orot_tsf.dll" (
+    echo   [ERROR] orot_tsf.dll not found next to install.bat.
+    echo           Please EXTRACT the ZIP archive first, then right-click install.bat and "Run as administrator".
+    pause
+    exit /b 1
+)
 
 set "DST=%ProgramFiles%\Orot"
 if not exist "%DST%" mkdir "%DST%" >nul 2>&1
@@ -14,15 +21,30 @@ taskkill /F /IM orot-daemon.exe >nul 2>&1
 
 if exist "%~dp0model.orot" (
     copy /Y "%~dp0model.orot" "%DST%\model.orot" >nul
+    if errorlevel 1 (
+        echo   [ERROR] Failed to copy model.orot
+        pause
+        exit /b 1
+    )
     echo   Copied model.orot to %DST%\model.orot
 )
 copy /Y "%~dp0orot_tsf.dll" "%DST%\orot_tsf.dll" >nul
+if errorlevel 1 (
+    echo   [ERROR] Failed to copy orot_tsf.dll (in use? Close apps and retry)
+    pause
+    exit /b 1
+)
 copy /Y "%~dp0orot-daemon.exe" "%DST%\orot-daemon.exe" >nul
+if errorlevel 1 (
+    echo   [ERROR] Failed to copy orot-daemon.exe
+    pause
+    exit /b 1
+)
 
-echo   Registering TSF COM DLL...
+echo   Registering TSF COM DLL: %DST%\orot_tsf.dll
 regsvr32 "%DST%\orot_tsf.dll"
 if errorlevel 1 (
-    echo   [ERROR] regsvr32 failed (code %errorlevel%). Please run as Administrator.
+    echo   [ERROR] regsvr32 failed (code %errorlevel%).
     pause
     exit /b 1
 )
