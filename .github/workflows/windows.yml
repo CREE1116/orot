@@ -42,6 +42,10 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "regsvr32 register failed with exit code $($p.ExitCode)" }
           Write-Host "regsvr32 register succeeded (exit 0)!"
 
+          # 실제 레지스트리 CoCreateInstance + TSF ActivateProfile (Win+Space 시뮬레이션) E2E 검증
+          cargo run --release -p orot-tsf --example win_tsf_e2e
+          if ($LASTEXITCODE -ne 0) { throw "win_tsf_e2e failed with $LASTEXITCODE" }
+
           # 실제 Named Pipe 데몬 E2E 테스트 (prdmf + Space -> pr을 )
           $daemon = Start-Process (Resolve-Path target\release\orot-daemon.exe).Path -ArgumentList "`"$((Resolve-Path models\model.orot).Path)`"" -PassThru -WindowStyle Hidden
           Start-Sleep -Seconds 2

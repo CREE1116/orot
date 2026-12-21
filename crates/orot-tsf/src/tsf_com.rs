@@ -528,47 +528,4 @@ mod tests {
             let _sink: ITfKeyEventSink = tip.cast().expect("QI ITfKeyEventSink");
         }
     }
-
-    #[test]
-    fn e2e_tsf_activate_and_type_hangul() {
-        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
-        use windows::Win32::UI::TextServices::CLSID_TF_ThreadMgr;
-
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let tm: ITfThreadMgr =
-                CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)
-                    .expect("CoCreateInstance(CLSID_TF_ThreadMgr)");
-            let tid = tm.Activate().expect("tm.Activate()");
-
-            let tip: ITfTextInputProcessor = OrotTextService::new().into();
-            tip.Activate(&tm, tid).expect("OrotTextService::Activate");
-
-            let doc_mgr = tm.CreateDocumentMgr().expect("CreateDocumentMgr");
-            let mut ec_cookie = 0u32;
-            let mut ctx_opt: Option<ITfContext> = None;
-            doc_mgr
-                .CreateContext(tid, 0, None, &mut ctx_opt, &mut ec_cookie)
-                .expect("CreateContext");
-            let ctx = ctx_opt.expect("ITfContext");
-            doc_mgr.Push(&ctx).expect("Push context");
-
-            let sink: ITfKeyEventSink = tip.cast().expect("cast ITfKeyEventSink");
-            // 'd'(ㅇ, scancode 0x20), 'k'(ㅏ, scancode 0x25), 's'(ㄴ, scancode 0x1F) -> "안"
-            for (vk, sc) in [(0x44usize, 0x20isize), (0x4Busize, 0x25isize), (0x53usize, 0x1Fisize)] {
-                let want = sink
-                    .OnTestKeyDown(&ctx, WPARAM(vk), LPARAM(sc << 16))
-                    .expect("OnTestKeyDown");
-                assert_eq!(want.0, 1, "OnTestKeyDown must want letter key vk={vk:#x}");
-                let eaten = sink
-                    .OnKeyDown(&ctx, WPARAM(vk), LPARAM(sc << 16))
-                    .expect("OnKeyDown");
-                assert_eq!(eaten.0, 1, "OnKeyDown must consume letter key vk={vk:#x}");
-            }
-
-            tip.Deactivate().expect("tip.Deactivate");
-            let _ = tm.Deactivate();
-            CoUninitialize();
-        }
-    }
 }
