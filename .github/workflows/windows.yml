@@ -7,6 +7,7 @@ on:
       - "crates/orot-core/**"
       - "crates/orot-ml/**"
       - "crates/orot-tsf/**"
+      - "windows/**"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
@@ -44,12 +45,23 @@ jobs:
           if ($u.ExitCode -ne 0) { throw "regsvr32 unregister failed with exit code $($u.ExitCode)" }
           Write-Host "regsvr32 unregister succeeded (exit 0)!"
 
+      - name: Build Inno Setup installer (.exe)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          } else {
+            $isccPath = $iscc.Source
+          }
+          & $isccPath windows\orot.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: orot-windows-x64
           path: |
+            target/installer/OrotIM-*-windows-x64-setup.exe
             target/release/orot_tsf.dll
             target/release/orot-daemon.exe
-            windows/install.bat
-            windows/uninstall.bat
