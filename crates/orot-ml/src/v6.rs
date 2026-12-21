@@ -78,40 +78,193 @@ impl Ctx4 {
     }
 }
 
-/// Witten-Bell 키 5-gram (단일 `FastMap<u32, (f32, f32)>`로 ctx_total과 ctx_types 통합).
+const SYM_CARD: usize = 39; // sym_code: 1..=38
+
+#[inline]
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// FNV-1a 64-bit 해시 기반 어휘 사전 (String 힙 할당 0, SIMD HashMap O(1) 조회).
+struct CompactVocab {
+    map: FastMap<u64, f32>,
+}
+
+impl CompactVocab {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            map: FastMap::with_capacity_and_hasher(cap, Default::default()),
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, word: &str, val: f32) {
+        self.map.insert(fnv1a_64(word.as_bytes()), val);
+    }
+
+    #[inline]
+    fn get(&self, word: &str) -> Option<&f32> {
+        self.map.get(&fnv1a_64(word.as_bytes()))
+    }
+
+    #[inline]
+    fn contains_key(&self, word: &str) -> bool {
+        self.map.contains_key(&fnv1a_64(word.as_bytes()))
+    }
+}
+
+/// Witten-Bell 키 5-gram (L1 직렬 1~2-gram + 3~5-gram SIMD FastMap).
 pub struct Key5Lm {
-    grams: FastMap<u32, f32>,
-    ctx_stats: FastMap<u32, (f32, f32)>, // (total_count, unique_types)
+    ctx0: (f32, f32),
+    uni: [f32; SYM_CARD],
+    ctx1: [(f32, f32); SYM_CARD],
+    bi: Vec<f32>,          // SYM_CARD * SYM_CARD (6 KB, L1)
+    ctx2: Vec<(f32, f32)>, // SYM_CARD * SYM_CARD (12 KB, L1)
+    grams35: FastMap<u32, f32>,
+    ctx34: FastMap<u32, (f32, f32)>,
     vocab_size: f32,
 }
 
 impl Key5Lm {
-    fn new(grams: FastMap<u32, f32>, ctx_stats: FastMap<u32, (f32, f32)>, vocab_size: f32) -> Self {
+    fn with_capacity(gram_cap: usize, ctx_cap: usize) -> Self {
         Self {
-            grams,
-            ctx_stats,
-            vocab_size: vocab_size.max(30.0),
+            ctx0: (0.0, 0.0),
+            uni: [0.0; SYM_CARD],
+            ctx1: [(0.0, 0.0); SYM_CARD],
+            bi: vec![0.0; SYM_CARD * SYM_CARD],
+            ctx2: vec![(0.0, 0.0); SYM_CARD * SYM_CARD],
+            grams35: FastMap::with_capacity_and_hasher(gram_cap, Default::default()),
+            ctx34: FastMap::with_capacity_and_hasher(ctx_cap, Default::default()),
+            vocab_size: 30.0,
         }
+    }
+
+    #[inline]
+    fn insert_gram(&mut self, gb: &[u8], val: f32) {
+        let gk = pack_key5(gb);
+        let ck = gk >> 6;
+        if ck == 0 {
+            let c1 = (gk & 0x3F) as usize;
+            if c1 < SYM_CARD {
+                self.uni[c1] = val;
+            }
+            self.ctx0.0 += val;
+            self.ctx0.1 += 1.0;
+        } else if ck < 64 {
+            let c1 = ck as usize;
+            let c2 = (gk & 0x3F) as usize;
+            if c1 < SYM_CARD && c2 < SYM_CARD {
+                self.bi[c1 * SYM_CARD + c2] = val;
+                self.ctx1[c1].0 += val;
+                self.ctx1[c1].1 += 1.0;
+            }
+        } else if ck < (1 << 12) {
+            let c1 = (ck >> 6) as usize;
+            let c2 = (ck & 0x3F) as usize;
+            if c1 < SYM_CARD && c2 < SYM_CARD {
+                let idx = c1 * SYM_CARD + c2;
+                self.ctx2[idx].0 += val;
+                self.ctx2[idx].1 += 1.0;
+            }
+            self.grams35.insert(gk, val);
+        } else {
+            let e = self.ctx34.entry(ck).or_insert((0.0, 0.0));
+            e.0 += val;
+            e.1 += 1.0;
+            self.grams35.insert(gk, val);
+        }
+    }
+
+    fn finish(&mut self, min_vocab: f32) {
+        self.vocab_size = if self.ctx0.1 > 0.0 {
+            (self.ctx0.1 + 1.0).max(30.0)
+        } else {
+            min_vocab.max(30.0)
+        };
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ctx0.0 <= 0.0 && self.grams35.is_empty()
+    }
+
+    #[inline]
+    fn lookup_gram35(&self, g_key: u32) -> f32 {
+        self.grams35.get(&g_key).copied().unwrap_or(0.0)
+    }
+
+    #[inline]
+    fn lookup_ctx34(&self, c_key: u32) -> Option<(f32, f32)> {
+        self.ctx34.get(&c_key).copied()
     }
 
     #[inline]
     fn logp(&self, ch: u8, ctx: Ctx4) -> f32 {
         let mut p = 1.0f32 / self.vocab_size;
-        let mut buf = [0u8; 5];
-        buf[0..4].copy_from_slice(&ctx.0);
-        buf[4] = ch;
-        for k in 0..=4 {
-            let start = 4 - k;
-            let c_key = pack_key5(&buf[start..4]);
-            let Some(&(tot, types)) = self.ctx_stats.get(&c_key) else {
-                break;
-            };
-            if tot <= 0.0 {
-                break;
+        let c4 = sym_code(ch) as usize;
+        // k = 0 (unigram, L1 직렬)
+        if self.ctx0.0 <= 0.0 {
+            return p.max(1e-12).ln();
+        }
+        let cnt0 = if c4 < SYM_CARD { self.uni[c4] } else { 0.0 };
+        p = (cnt0 + self.ctx0.1 * p) / (self.ctx0.0 + self.ctx0.1);
+
+        // k = 1 (bigram, L1 직렬)
+        let c3 = sym_code(ctx.0[3]) as usize;
+        if c3 >= SYM_CARD {
+            return p.max(1e-12).ln();
+        }
+        let (tot1, ty1) = self.ctx1[c3];
+        if tot1 <= 0.0 {
+            return p.max(1e-12).ln();
+        }
+        let cnt1 = if c4 < SYM_CARD {
+            self.bi[c3 * SYM_CARD + c4]
+        } else {
+            0.0
+        };
+        p = (cnt1 + ty1 * p) / (tot1 + ty1);
+
+        // k = 2 (trigram: ctx2는 L1 직렬, gram은 Hot/Cold)
+        let c2 = sym_code(ctx.0[2]) as usize;
+        if c2 >= SYM_CARD {
+            return p.max(1e-12).ln();
+        }
+        let (tot2, ty2) = self.ctx2[c2 * SYM_CARD + c3];
+        if tot2 <= 0.0 {
+            return p.max(1e-12).ln();
+        }
+        let ck2 = ((c2 as u32) << 6) | (c3 as u32);
+        let gk2 = (ck2 << 6) | (c4 as u32);
+        let cnt2 = self.lookup_gram35(gk2);
+        p = (cnt2 + ty2 * p) / (tot2 + ty2);
+
+        // k = 3 (4-gram)
+        let c1 = sym_code(ctx.0[1]);
+        let ck3 = (c1 << 12) | ck2;
+        let Some((tot3, ty3)) = self.lookup_ctx34(ck3) else {
+            return p.max(1e-12).ln();
+        };
+        if tot3 <= 0.0 {
+            return p.max(1e-12).ln();
+        }
+        let gk3 = (ck3 << 6) | (c4 as u32);
+        let cnt3 = self.lookup_gram35(gk3);
+        p = (cnt3 + ty3 * p) / (tot3 + ty3);
+
+        // k = 4 (5-gram)
+        let c0 = sym_code(ctx.0[0]);
+        let ck4 = (c0 << 18) | ck3;
+        if let Some((tot4, ty4)) = self.lookup_ctx34(ck4) {
+            if tot4 > 0.0 {
+                let gk4 = (ck4 << 6) | (c4 as u32);
+                let cnt4 = self.lookup_gram35(gk4);
+                p = (cnt4 + ty4 * p) / (tot4 + ty4);
             }
-            let g_key = pack_key5(&buf[start..5]);
-            let cnt = self.grams.get(&g_key).copied().unwrap_or(0.0);
-            p = (cnt + types * p) / (tot + types);
         }
         p.max(1e-12).ln()
     }
@@ -119,12 +272,10 @@ impl Key5Lm {
     #[inline]
     fn unigram_logp(&self, ch: u8) -> f32 {
         let mut p = 1.0f32 / self.vocab_size;
-        if let Some(&(tot, types)) = self.ctx_stats.get(&0u32) {
-            if tot > 0.0 {
-                let g_key = sym_code(ch);
-                let cnt = self.grams.get(&g_key).copied().unwrap_or(0.0);
-                p = (cnt + types * p) / (tot + types);
-            }
+        if self.ctx0.0 > 0.0 {
+            let c = sym_code(ch) as usize;
+            let cnt = if c < SYM_CARD { self.uni[c] } else { 0.0 };
+            p = (cnt + self.ctx0.1 * p) / (self.ctx0.0 + self.ctx0.1);
         }
         p.max(1e-12).ln()
     }
@@ -261,8 +412,8 @@ pub struct V6Decoder {
     ko_foreign_uni_lp: f32,
     en_foreign_uni_lp: f32,
     syll_lm: SyllableLm,
-    ko_vocab: FastMap<String, f32>,
-    en_vocab: FastMap<String, f32>,
+    ko_vocab: CompactVocab,
+    en_vocab: CompactVocab,
     ko_suffixes: FastSet<String>,
     suf_logp: f32,
     slang_keys: FastMap<String, String>,
@@ -284,7 +435,7 @@ impl V6Decoder {
         Self::load_from_reader(BufReader::new(file))
     }
 
-    pub fn load_from_reader<R: BufRead>(reader: R) -> io::Result<Self> {
+    pub fn load_from_reader<R: BufRead>(mut reader: R) -> io::Result<Self> {
         let mut model_name = String::from("orot");
         let mut model_version = String::from("v6.0");
         let mut s2_weights = DEFAULT_S2_WEIGHTS;
@@ -293,14 +444,8 @@ impl V6Decoder {
         let mut beta = -2.50f32;
         let mut mode_bias = 0.25f32;
 
-        let mut ko_grams: FastMap<u32, f32> =
-            FastMap::with_capacity_and_hasher(180_000, Default::default());
-        let mut ko_ctx_stats: FastMap<u32, (f32, f32)> =
-            FastMap::with_capacity_and_hasher(80_000, Default::default());
-        let mut en_grams: FastMap<u32, f32> =
-            FastMap::with_capacity_and_hasher(120_000, Default::default());
-        let mut en_ctx_stats: FastMap<u32, (f32, f32)> =
-            FastMap::with_capacity_and_hasher(50_000, Default::default());
+        let mut ko_lm = Key5Lm::with_capacity(340_000, 120_000);
+        let mut en_lm = Key5Lm::with_capacity(165_000, 60_000);
 
         let mut syll_uni: FastMap<char, f32> =
             FastMap::with_capacity_and_hasher(2_200, Default::default());
@@ -313,10 +458,8 @@ impl V6Decoder {
         let mut syll_tri_ctx: FastMap<(char, char), f32> =
             FastMap::with_capacity_and_hasher(25_000, Default::default());
 
-        let mut ko_vocab: FastMap<String, f32> =
-            FastMap::with_capacity_and_hasher(170_000, Default::default());
-        let mut en_vocab: FastMap<String, f32> =
-            FastMap::with_capacity_and_hasher(45_000, Default::default());
+        let mut ko_vocab = CompactVocab::with_capacity(175_000);
+        let mut en_vocab = CompactVocab::with_capacity(48_000);
         let mut ko_suffixes: FastSet<String> =
             FastSet::with_capacity_and_hasher(128, Default::default());
         let mut slang_keys: FastMap<String, String> =
@@ -324,14 +467,18 @@ impl V6Decoder {
 
         let mut section = String::new();
         let mut loaded_w: Vec<f32> = Vec::with_capacity(NUM_S2_FEATURES);
+        let mut line_buf = String::with_capacity(128);
 
-        for line_res in reader.lines() {
-            let line = line_res?;
+        while reader.read_line(&mut line_buf)? > 0 {
+            let line = line_buf.trim_end_matches(['\r', '\n']);
             if line.is_empty() {
+                line_buf.clear();
                 continue;
             }
             if line.starts_with('[') && line.ends_with(']') {
-                section = line;
+                section.clear();
+                section.push_str(line);
+                line_buf.clear();
                 continue;
             }
             match section.as_str() {
@@ -376,11 +523,7 @@ impl V6Decoder {
                         if let Ok(val) = v.parse::<f32>() {
                             let gb = g.as_bytes();
                             if !gb.is_empty() && gb.len() <= KEY5_ORDER {
-                                let ck = pack_key5(&gb[..gb.len() - 1]);
-                                let entry = ko_ctx_stats.entry(ck).or_insert((0.0, 0.0));
-                                entry.0 += val;
-                                entry.1 += 1.0;
-                                ko_grams.insert(pack_key5(gb), val);
+                                ko_lm.insert_gram(gb, val);
                             }
                         }
                     }
@@ -390,11 +533,7 @@ impl V6Decoder {
                         if let Ok(val) = v.parse::<f32>() {
                             let gb = g.as_bytes();
                             if !gb.is_empty() && gb.len() <= KEY5_ORDER {
-                                let ck = pack_key5(&gb[..gb.len() - 1]);
-                                let entry = en_ctx_stats.entry(ck).or_insert((0.0, 0.0));
-                                entry.0 += val;
-                                entry.1 += 1.0;
-                                en_grams.insert(pack_key5(gb), val);
+                                en_lm.insert_gram(gb, val);
                             }
                         }
                     }
@@ -431,44 +570,43 @@ impl V6Decoder {
                 "[KO_WORD]" => {
                     if let Some((w, v)) = line.split_once('\t') {
                         if let Ok(val) = v.parse::<f32>() {
-                            ko_vocab.insert(w.to_string(), val);
+                            ko_vocab.insert(w, val);
                         }
                     }
                 }
                 "[EN_WORD]" => {
                     if let Some((w, v)) = line.split_once('\t') {
                         if let Ok(val) = v.parse::<f32>() {
-                            en_vocab.insert(w.to_string(), val);
+                            en_vocab.insert(w, val);
                         }
                     }
                 }
                 "[KO_SUFFIX]" => {
-                    ko_suffixes.insert(line);
+                    ko_suffixes.insert(line.to_string());
                 }
                 "[CHOSEONG]" => {
-                    let k = choseong_to_keys(&line);
+                    let k = choseong_to_keys(line);
                     if !k.is_empty() {
-                        slang_keys.insert(k, line);
+                        slang_keys.insert(k, line.to_string());
                     }
                 }
                 _ => {}
             }
+            line_buf.clear();
         }
 
         if loaded_w.len() == NUM_S2_FEATURES {
             s2_weights.copy_from_slice(&loaded_w);
         }
-        if ko_grams.is_empty() || en_grams.is_empty() {
+        if ko_lm.is_empty() || en_lm.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid orot/2 model: missing KO_KEY5 or EN_KEY5",
             ));
         }
 
-        let ko_v = ko_ctx_stats.get(&0u32).map(|x| x.1 + 1.0).unwrap_or(38.0);
-        let en_v = en_ctx_stats.get(&0u32).map(|x| x.1 + 1.0).unwrap_or(30.0);
-        let ko_lm = Key5Lm::new(ko_grams, ko_ctx_stats, ko_v);
-        let en_lm = Key5Lm::new(en_grams, en_ctx_stats, en_v);
+        ko_lm.finish(38.0);
+        en_lm.finish(30.0);
         let ko_foreign_uni_lp = ko_lm.unigram_logp(b'#');
         let en_foreign_uni_lp = en_lm.unigram_logp(b'#');
         let syll_lm = SyllableLm::build(syll_uni, syll_bi, syll_ctx, syll_tri, syll_tri_ctx);
