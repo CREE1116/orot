@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>오롯 (Orot) — 한/영 신경 쓰지 않고 치는 맥 입력기</title>
-  <meta name="description" content="한/영 전환, 두벌식 오타 완화, 디스코드·일렉트론 한글 깨짐 방어를 한 번에 해결하는 100% 로컬 macOS 입력기." />
+  <title>오롯 (Orot) — 생각, 오롯이.</title>
+  <meta name="description" content="생각, 오롯이. 한/영 전환, 두벌식 오타 교정, 디스코드 한글 깨짐 완화를 한 번에 처리하는 100% 로컬 macOS 입력기." />
   <link rel="icon" type="image/svg+xml" href="assets/AppIcon.svg" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
@@ -46,16 +46,16 @@
             <img src="assets/AppIcon.svg" alt="Orot Icon" />
             <div>
               <div class="ribbon-rule" aria-hidden="true"><span class="carbon"></span><span class="red"></span></div>
-              <div class="hero-kicker" data-i18n="hero_kicker">100% 내 맥 안에서 · 무료 오픈소스</div>
+              <div class="hero-kicker" data-i18n="hero_kicker">100% 로컬 · macOS · v0.4.0</div>
             </div>
           </div>
-          <h1 data-i18n="hero_title">생각을 <span class="accent">오롯이</span> 한 흐름으로.</h1>
+          <h1 data-i18n="hero_title">생각, <span class="accent">오롯이</span>.</h1>
           <p class="hero-sub" data-i18n="hero_sub">
-            한영 키를 깜빡해도, 급하게 치다 Shift를 놓쳐도, 디스코드에서 바로 엔터를 눌러도 흐름이 끊기지 않는 맥 한국어 입력기.
+            한/영 전환, 두벌식 오타 교정, 디스코드 깨짐 완화.
           </p>
           <div class="hero-cta">
-            <a class="btn" href="#install" data-i18n="cta_install">Mac에 설치하기</a>
-            <button type="button" class="btn btn-outline" onclick="switchTab('play')" data-i18n="cta_try">종이 위에서 바로 쳐보기</button>
+            <a class="btn" href="#install" data-i18n="cta_install">설치</a>
+            <button type="button" class="btn btn-outline" onclick="switchTab('play')" data-i18n="cta_try">직접 쳐보기</button>
           </div>
         </div>
 
@@ -121,8 +121,8 @@
         <div class="sec-head">
           <div class="sec-num">01 / Stability</div>
           <div>
-            <h2 data-i18n="disc_title">디스코드에서 엔터를 눌러도<br />끝 글자가 멀쩡하게.</h2>
-            <p data-i18n="disc_sub">슬랙·노션·디스코드에서 빠르게 치고 스페이스나 엔터를 누를 때 마지막 글자가 두 번 찍히거나 사라지는 현상을 입력기 안에서 바로잡습니다.</p>
+            <h2 data-i18n="disc_title">끝 글자, 멀쩡하게.</h2>
+            <p data-i18n="disc_sub">디스코드·슬랙·노션에서 스페이스/엔터 시 조합을 먼저 확정합니다.</p>
           </div>
         </div>
         <div class="compare-grid">
@@ -154,8 +154,8 @@
         <div class="sec-head">
           <div class="sec-num">02 / Details</div>
           <div>
-            <h2 data-i18n="feel_title">매일 손끝에 걸리던 작은 불편까지.</h2>
-            <p data-i18n="feel_sub">익숙한 맥 한글 입력기의 리듬은 남기고, 거슬리던 부분만 조용히 덜어냈습니다.</p>
+            <h2 data-i18n="feel_title">손에 걸리던 것들.</h2>
+            <p data-i18n="feel_sub">익숙한 리듬은 두고 거슬리던 부분만 덜어냈습니다.</p>
           </div>
         </div>
         <div class="spec-list">
@@ -197,35 +197,36 @@
         <div class="sec-head">
           <div class="sec-num">03 / Install</div>
           <div>
-            <h2 data-i18n="inst_title">지금 내 맥에 설치하기</h2>
-            <p data-i18n="inst_sub">외부 서버 전송 없이 100% 내 맥 안에서만 동작합니다.</p>
+            <h2 data-i18n="inst_title">설치</h2>
+            <p data-i18n="inst_sub">Homebrew 또는 DMG. 100% 로컬 동작.</p>
           </div>
         </div>
         <div class="install-sheet">
           <div class="cmd-wrap">
-            <pre id="install-cmd"><span class="dim"># macOS (Apple Silicon)</span>
-git clone https://github.com/CREE1116/orot.git
-cd orot
-./macos/install.sh</pre>
+            <pre id="install-cmd"><span class="dim"># Homebrew (macOS)</span>
+brew tap CREE1116/orot https://github.com/CREE1116/orot
+brew install --cask orot</pre>
             <button type="button" class="btn btn-outline btn-sm" id="copy-btn" onclick="copyInstall()" data-i18n="btn_copy">복사</button>
           </div>
           <ol class="steps-ol">
-            <li data-i18n="s1">1. 시스템 설정 → 키보드 → 입력 소스 → 편집 → [+]에서 '오롯'을 추가합니다.</li>
-            <li data-i18n="s2">2. 'Caps Lock 키로 ABC 입력 소스 전환'을 끄고 입력 소스를 오롯으로 선택합니다.</li>
-            <li data-i18n="s3">3. 메뉴바의 한 / A를 눌러 원하는 기능을 켜고 끌 수 있습니다.</li>
+            <li data-i18n="s1">1. 시스템 설정 → 키보드 → 입력 소스 → 편집 → [+] → 한국어 → '오롯' 추가.</li>
+            <li data-i18n="s2">2. 'Caps Lock 키로 ABC 입력 소스 전환'을 끄고 입력 소스를 오롯으로 선택.</li>
+            <li data-i18n="s3">3. 메뉴바 한 / A에서 설정, 배운 단어, 모델(.orot) 교체, 업데이트 확인.</li>
           </ol>
         </div>
 
         <details class="dev-drawer">
-          <summary data-i18n="dev_summary">개발자 · 설계 문서 보기</summary>
+          <summary data-i18n="dev_summary">기술 문서</summary>
           <div class="dev-body">
             <div data-i18n="dev_desc">
-              오롯은 크로스플랫폼 Rust 코어(orot-core), 비신경망 확률 디코더(orot-ml), 얇은 macOS Swift InputMethodKit 껍데기(OrotIM), 그리고 자체 SIL OFL 1.1 직결식 서체(Orot Direct)로 구성되어 있습니다.
+              Rust 코어(orot-core), 비신경망 확률 디코더(orot-ml v4.0), Swift InputMethodKit 셸(OrotIM), SIL OFL 1.1 Orot Direct 서체.
             </div>
             <div class="dev-links">
+              <a href="https://github.com/CREE1116/orot/releases/latest" target="_blank" rel="noreferrer">DMG 다운로드 (v0.4.0)</a>
+              <a href="https://github.com/CREE1116/orot/blob/master/docs/ARCHITECTURE.md" target="_blank" rel="noreferrer">ARCHITECTURE.md</a>
+              <a href="https://github.com/CREE1116/orot/blob/master/docs/OROT_FORMAT.md" target="_blank" rel="noreferrer">OROT_FORMAT.md</a>
               <a href="https://github.com/CREE1116/orot/blob/master/docs/DESIGN.md" target="_blank" rel="noreferrer">DESIGN.md</a>
               <a href="https://github.com/CREE1116/orot/blob/master/docs/ML_HANDOFF.md" target="_blank" rel="noreferrer">ML_HANDOFF.md</a>
-              <a href="https://github.com/CREE1116/orot/blob/master/docs/FONT_HANDOFF.md" target="_blank" rel="noreferrer">FONT_HANDOFF.md</a>
               <a href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer">GitHub</a>
             </div>
           </div>
@@ -283,81 +284,81 @@ cd orot
     const I18N = {
       ko: {
         nav_install: '설치',
-        hero_kicker: '100% 내 맥 안에서 · 무료 오픈소스',
-        hero_title: '생각을 <span class="accent">오롯이</span> 한 흐름으로.',
-        hero_sub: '한영 키를 깜빡해도, 급하게 치다 Shift를 놓쳐도, 디스코드에서 바로 엔터를 눌러도 흐름이 끊기지 않는 맥 한국어 입력기.',
-        cta_install: 'Mac에 설치하기',
-        cta_try: '종이 위에서 바로 쳐보기',
-        t_switch: '한/영 그대로 치기',
+        hero_kicker: '100% 로컬 · macOS · v0.4.0',
+        hero_title: '생각, <span class="accent">오롯이</span>.',
+        hero_sub: '한/영 전환, 두벌식 오타 교정, 디스코드 깨짐 완화.',
+        cta_install: '설치',
+        cta_try: '직접 쳐보기',
+        t_switch: '한/영 전환',
         t_typo: '두벌식 오타',
         t_mixed: 'pr을 · github에서',
         t_play: '직접 쳐보기',
         btn_replay: '다시 치기',
         btn_clear: '지우기',
         btn_copy: '복사',
-        play_hint: 'Space를 누르면 한/영 전환과 두벌식 보정이 적용됩니다.',
-        disc_title: '디스코드에서 엔터를 눌러도<br />끝 글자가 멀쩡하게.',
-        disc_sub: '슬랙·노션·디스코드에서 빠르게 치고 스페이스나 엔터를 누를 때 마지막 글자가 두 번 찍히거나 사라지는 현상을 입력기 안에서 바로잡습니다.',
+        play_hint: 'Rust → WebAssembly 엔진과 v4.0 모델이 브라우저에서 직접 동작합니다.',
+        disc_title: '끝 글자, 멀쩡하게.',
+        disc_sub: '디스코드·슬랙·노션에서 스페이스/엔터 시 조합을 먼저 확정합니다.',
         bad_label: '기존 입력기',
-        bad_desc: '조합이 끝나기 전에 엔터가 넘어가며 끝 글자가 중복되거나 자음이 분리됩니다.',
+        bad_desc: '조합이 끝나기 전 엔터가 넘어가며 중복·분리가 발생합니다.',
         good_label: '오롯',
-        good_desc: '글자가 완전히 정리된 뒤에만 스페이스와 엔터가 전달돼 깔끔하게 전송됩니다.',
-        feel_title: '매일 손끝에 걸리던 작은 불편까지.',
-        feel_sub: '익숙한 맥 한글 입력기의 리듬은 남기고, 거슬리던 부분만 조용히 덜어냈습니다.',
+        good_desc: '경계 키 전에 동기 확정해 그대로 전송합니다.',
+        feel_title: '손에 걸리던 것들.',
+        feel_sub: '익숙한 리듬은 두고 거슬리던 부분만 덜어냈습니다.',
         f1_t: '짧게 한/영, 0.5초 길게 대소문자',
-        f1_d: '누르는 순간 지연 없이 바뀌고, 0.5초 길게 누르면 Caps Lock만 켜집니다. 켜진 상태에선 한글 쌍자음·쌍모음을 편하게 칠 수 있습니다.',
+        f1_d: '탭 즉시 전환. 길게 누르면 Caps Lock 고정, 한글 모드에서 쌍자음·쌍모음 입력.',
         f2_t: '한글에서도 ₩ 대신 백틱(`)',
-        f2_d: '코드 블록이나 터미널을 칠 때 한글 모드에서 ₩가 찍혀 흐름이 끊기지 않습니다. Shift를 누르면 그대로 ~가 입력됩니다.',
-        f3_t: '입력 소스는 오롯 하나로 고정',
-        f3_d: '느린 시스템 입력 소스 전환 대신 오롯 하나로 고정하고, 메뉴바의 오롯 직결체 한 / A가 즉시 상태를 보여줍니다.',
-        f4_t: '맥 방식 지우기 & ESC 영문 전환',
-        f4_d: '마지막 글자는 자모씩, 앞 글자는 글자째 지워집니다("값이" ⌫ 3번). Vim·터미널을 위해 ESC 한 번이면 바로 영문으로 돌아옵니다.',
-        inst_title: '지금 내 맥에 설치하기',
-        inst_sub: '외부 서버 전송 없이 100% 내 맥 안에서만 동작합니다.',
-        s1: "1. 시스템 설정 → 키보드 → 입력 소스 → 편집 → [+]에서 '오롯'을 추가합니다.",
-        s2: "2. 'Caps Lock 키로 ABC 입력 소스 전환'을 끄고 입력 소스를 오롯으로 선택합니다.",
-        s3: '3. 메뉴바의 한 / A를 눌러 원하는 기능을 켜고 끌 수 있습니다.',
-        dev_summary: '개발자 · 설계 문서 보기',
-        dev_desc: '오롯은 크로스플랫폼 Rust 코어(orot-core), 비신경망 확률 디코더(orot-ml), 얇은 macOS Swift InputMethodKit 껍데기(OrotIM), 그리고 자체 SIL OFL 1.1 직결식 서체(Orot Direct)로 구성되어 있습니다.'
+        f2_d: '마크다운·터미널 입력 유지. Shift는 그대로 ~.',
+        f3_t: '단일 입력 소스 + 메뉴바 한 / A',
+        f3_d: '입력 소스를 오롯 하나로 고정하고 메뉴바에서 즉시 상태 표시.',
+        f4_t: '맥 방식 ⌫ & ESC 영문 전환',
+        f4_d: '마지막 글자는 자모씩, 앞 글자는 글자째 삭제("값이" 3회). ESC로 영문 복귀.',
+        inst_title: '설치',
+        inst_sub: 'Homebrew 또는 DMG. 100% 로컬 동작.',
+        s1: "1. 시스템 설정 → 키보드 → 입력 소스 → 편집 → [+] → 한국어 → '오롯' 추가.",
+        s2: "2. 'Caps Lock 키로 ABC 입력 소스 전환'을 끄고 입력 소스를 오롯으로 선택.",
+        s3: '3. 메뉴바 한 / A에서 설정, 배운 단어, 모델(.orot) 교체, 업데이트 확인.',
+        dev_summary: '기술 문서',
+        dev_desc: 'Rust 코어(orot-core), 비신경망 확률 디코더(orot-ml v4.0), Swift InputMethodKit 셸(OrotIM), SIL OFL 1.1 Orot Direct 서체.'
       },
       en: {
         nav_install: 'Install',
-        hero_kicker: '100% On Your Mac · Free & Open Source',
-        hero_title: 'Thoughts in <span class="accent">one unbroken</span> flow.',
-        hero_sub: 'A quiet macOS Korean/English input method that handles language switching, everyday Dubeolsik slips, and Discord glitches without breaking your rhythm.',
-        cta_install: 'Install on Mac',
-        cta_try: 'Try on the Sheet',
+        hero_kicker: '100% Local · macOS · v0.4.0',
+        hero_title: 'Think, <span class="accent">uninterrupted</span>.',
+        hero_sub: 'Auto KO/EN switching, Dubeolsik typo care, Electron-safe Korean.',
+        cta_install: 'Install',
+        cta_try: 'Try live',
         t_switch: 'Auto KO/EN',
-        t_typo: 'Typo Fix',
+        t_typo: 'Typo fix',
         t_mixed: 'pr을 · github에서',
-        t_play: 'Type Live',
+        t_play: 'Try live',
         btn_replay: 'Replay',
         btn_clear: 'Clear',
         btn_copy: 'Copy',
-        play_hint: 'Press Space to see auto-switch and Dubeolsik correction in action.',
-        disc_title: 'Hit Enter in Discord without<br />losing the last syllable.',
-        disc_sub: 'Eliminates duplicated or split Korean characters on Space and Enter in Discord, Slack, and Notion.',
+        play_hint: 'Runs the real Rust → WebAssembly engine and v4.0 model in your browser.',
+        disc_title: 'No broken final syllable.',
+        disc_sub: 'Synchronous boundary commit before Space/Enter in Discord, Slack, and Notion.',
         bad_label: 'Default IME',
-        bad_desc: 'Enter races with composition, duplicating or splitting the final syllable.',
+        bad_desc: 'Enter races with composition and duplicates or splits the final syllable.',
         good_label: 'Orot',
-        good_desc: 'Commits cleanly before Space or Enter reaches the app.',
-        feel_title: 'Every small daily annoyance, smoothed out.',
+        good_desc: 'Commits cleanly before the boundary key reaches the app.',
+        feel_title: 'Details that matter.',
         feel_sub: 'Familiar macOS feel, minus the friction.',
         f1_t: 'Tap to switch, hold 0.5s for Caps Lock',
-        f1_d: 'Zero-delay switching on tap; real Caps Lock on hold. Types double consonants cleanly when active in Korean.',
-        f2_t: 'Backtick (`) instead of ₩ in Korean',
-        f2_d: 'Write Markdown code blocks and terminal commands without breaking flow. Shift still types ~.',
-        f3_t: 'One locked input source + menubar 한 / A',
-        f3_d: 'Skip slow macOS input source switching and see your mode instantly in the menu bar.',
+        f1_d: 'Zero-delay tap. Hold for real Caps Lock; double consonants/vowels in Korean.',
+        f2_t: 'Backtick (`) instead of ₩',
+        f2_d: 'No broken code blocks or terminals. Shift still types ~.',
+        f3_t: 'Single input source + 한 / A',
+        f3_d: 'Lock macOS to Orot and track mode straight in the menu bar.',
         f4_t: 'Native ⌫ & ESC to English',
-        f4_d: 'Jamo-by-jamo for the active syllable, whole-syllable before it. One ESC tap returns to English.',
-        inst_title: 'Install on your Mac',
-        inst_sub: '100% local, zero cloud uploads.',
-        s1: '1. System Settings → Keyboard → Input Sources → Edit → [+] and add Orot.',
+        f4_d: 'Jamo-by-jamo active deletion, whole syllable before. ESC returns to English.',
+        inst_title: 'Install',
+        inst_sub: 'Homebrew or DMG. 100% local.',
+        s1: '1. System Settings → Keyboard → Input Sources → Edit → [+] → Korean → Orot.',
         s2: '2. Turn off "Use Caps Lock to switch to/from ABC" and select Orot.',
-        s3: '3. Click 한 / A in the menu bar to customize toggles anytime.',
-        dev_summary: 'For Developers · Architecture & Docs',
-        dev_desc: 'Built with a cross-platform Rust core (orot-core), non-neural probabilistic decoder (orot-ml), thin Swift InputMethodKit shell (OrotIM), and our own SIL OFL 1.1 Orot Direct typeface.'
+        s3: '3. Click 한 / A for settings, learned words, .orot hot-swap, and updates.',
+        dev_summary: 'Technical Docs',
+        dev_desc: 'Rust core (orot-core), non-neural probabilistic decoder (orot-ml v4.0), Swift InputMethodKit shell (OrotIM), SIL OFL 1.1 Orot Direct typeface.'
       }
     };
 

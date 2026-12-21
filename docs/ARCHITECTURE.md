@@ -1,0 +1,138 @@
+# 오롯 (Orot) 아키텍처 및 포팅 가이드
+
+이 문서는 현재 구현(`v0.4.0`, 모델 `v4.0`)을 기준으로 저장소 구조, 키 처리 파이프라인, macOS 셸의 특이사항, 그리고 Linux/Windows 포팅 기준을 정리합니다.
+
+---
+
+## 1. 저장소 구조
+
+| 경로 | 역할 |
+| :--- | :--- |
+| `crates/orot-core/` | OS 독립 순수 Rust 입력기 코어. 두벌식 조합기(`composer.rs`), 상태/경계 처리 엔진(`engine.rs`), 키 모델(`key.rs`), `Advisor` 트레이트(`advisor.rs`), 프라이버시 안전 진단 링버퍼(`diag.rs`). |
+| `crates/orot-ml/` | 비신경망 통계/확률 ML 크레이트 (자체 `[workspace]` 포함). 빔 격자 디코더(`decoder.rs`), 한글 자모·음절 헬퍼(`hangul.rs`), 온라인 개인화 학습(`personal.rs`). |
+| `crates/orot-ffi/` | C ABI 정적 라이브러리(`liborot_ffi.a`) 및 헤더(`include/orot.h`). `orot-core::Advisor`와 `orot-ml::OrotAdvisor`를 연결하는 `MlAdvisorBridge` 포함. |
+| `crates/orot-wasm/` | 브라우저 체험판용 WebAssembly 빌드(`site/assets/orot.wasm`). |
+| `macos/OrotIM/` | 얇은 Swift `InputMethodKit` 셸 (`main.swift`, `EngineBridge.swift`, `HID.swift`, `AppDetector.swift`, `SettingsStore.swift`, `StatusBar.swift`, `LearnedWordsWindow.swift`, `Onboarding.swift`, `UpdateChecker.swift`). |
+| `macos/build.sh` | `orot-ffi` 릴리즈 빌드 + `OrotIM.app` 번들 조립 + `swiftc` 링크 + ad-hoc 코드 서명. |
+| `macos/install.sh` | `~/Library/Input Methods/OrotIM.app` 설치 + `lsregister` + `TISRegisterInputSource` + `TextInputMenuAgent` 재시작. |
+| `macos/package_dmg.sh` | `OrotIM-<ver>-macos.dmg` 패키징 (`OrotIM.app`, `install.command`, `설치 안내.txt`) 및 SHA-256 출력. |
+| `Casks/orot.rb` | Homebrew Cask 정의 (`input_method "OrotIM.app"`). |
+| `models/model.orot` | 현재 배포용 통합 모델 (`.orot` 포맷 `orot/1`). |
+| `ml/scripts/` | 학습·리랭커·내보내기 파이프라인 (`train_model.py`, `train_reranker_v4.py`, `export_model.py`). |
+| `site/` | GitHub Pages 정적 사이트 + WASM 체험판 (`.github/workflows/pages.yml`로 자동 배포). |
+
+---
+
+## 2. 키 처리 파이프라인
+
+```text
+OS 키 이벤트
+  └─ Platform Shell (Swift IMK / Fcitx5 / Windows TSF)
+       ├─ Caps Lock 리매핑 (짧게=LangSwitch, 0.5s 길게=대소문자)
+       ├─ 앱 프로파일 감지 (Normal / Electron / Terminal)
+       └─ orot_engine_handle_key(kind, codepoint, shift)
+            └─ OrotEngine (crates/orot-core)
+                 ├─ HangulComposer (두벌식 조합 · 맥 방식 ⌫)
+                 ├─ Advisor::on_key / on_word_end (crates/orot-ml)
+                 │    ├─ 키 n-gram + 음절 uni/bi/tri + 어절/경계 통계
+                 │    ├─ 파라메트릭 오타 채널(op_logp, adj_sub_logp)
+                 │    └─ PersonalModel 편향(word_bias)
+                 └─ OrotResult { commit, preedit, mode, consume_key, sync_mode_icon }
+```
+
+### 조합·확정 원칙
+- **오버레이 창 없음**: 모든 조합은 클라이언트 인라인 `setMarkedText` → `insertText`로만 처리합니다.
+- **연결 문장부호 보존**: `-`, `'`, `_`는 현재 토큰 안에 유지해 `n-gram`, `don't`, `foo_bar`가 끊기지 않습니다.
+- **중간 한/영 전환 규칙**:
+  - 오롯이 **자동으로 변환한 단어**에 대해서만 `LangSwitch`가 단어 전체를 원래 언어로 되돌립니다.
+  - 사용자가 직접 치던 단어 중 `LangSwitch`를 누르면 앞부분은 그대로 확정하고 다음 키부터 새 모드로 입력합니다(`shift` + `Caps Lock` + `rk` → `shift가`).
+- **일렉트론/디스코드 경계 처리**:
+  - `Enter`/`Space` 등 경계 키에서 조합 문자열을 먼저 동기 확정한 뒤 키를 통과시킵니다.
+  - `electronOneSyllableSafe`는 기본값이 `false`입니다. `true`로 켜면 1글자마다 확정해 증발을 강하게 막지만, ML 디코더가 전체 단어를 보지 못하므로 자동 전환·오타 교정 정확도가 떨어집니다.
+
+---
+
+## 3. 온라인 개인화 학습 (`personal.tsv`)
+
+- 저장 위치 (macOS): `~/Library/Application Support/orot/personal.tsv`
+- 원자적 저장: `.tsv.tmp` 작성 후 `rename`으로 교체합니다.
+- 저장 시점: 입력기 비활성화·단어 확정 시 20초 스로틀 저장, 앱 종료·단어 삭제·초기화 시 즉시 저장.
+- 삭제 피드백: 자동 변환된 단어를 사용자가 `⌫`로 지우면 `OrotEngine`이 보관한 `erased_from: Option<Vec<KeyStroke>>`의 **원본 키 시퀀스 전체**를 `PersonalModel`에 전달해 다음번 같은 오변환을 억제합니다.
+- 관리 UI: 메뉴바 `배운 단어 보기…` 또는 설정 창 `목록 보기…`에서 검색, 한/영 편향·점수 확인, 개별 삭제, 전체 초기화가 가능합니다.
+
+---
+
+## 4. macOS 셸 구현 시 핵심 회피 사항
+
+새 플랫폼이나 macOS 셸을 수정할 때 아래 동작을 유지해야 합니다.
+
+1. **단일 입력 소스 고정 (`local.inputmethod.orot.hangul`)**:
+   - 시스템의 영문 입력 소스(`roman`)는 `tsInputModeIsVisibleKey = false`로 숨깁니다.
+   - `OrotController.setValue(_:forTag:client:)`는 반드시 **no-op**으로 유지해야 합니다. 그렇지 않으면 Spotlight 등이 포커스를 바꿀 때 영문 모드를 한글로 덮어씁니다.
+2. **IMK `replacementRange`**:
+   - 항상 `NSRange(location: NSNotFound, length: NSNotFound)`를 사용합니다.
+3. **포커스 전환 시 `nil` 클라이언트 방어**:
+   - `EngineBridge`는 `weak var lastClient`를 유지해 `deactivateServer(nil)` 상황에서도 조합 중 글자를 잃지 않도록 합니다.
+4. **HID Caps Lock 리매핑 해제 조건**:
+   - 메뉴바를 열거나 창을 클릭할 때 `deactivateServer`가 불려도 `TISCopyCurrentKeyboardInputSource()`가 여전히 오롯이면 매핑을 풀지 않습니다.
+
+---
+
+## 5. 업데이트 감지 & 모델 핫스왑
+
+- **자동 업데이트 감지 (`UpdateChecker.swift`)**:
+  - 시작 10초 뒤 + 6시간마다 `https://api.github.com/repos/CREE1116/orot/releases/latest` 조회.
+  - `CFBundleShortVersionString`과 릴리즈 `tag_name`을 semver 비교.
+  - 새 릴리즈 에셋에 `model.orot`이 있으면 재시작 없이 핫스왑으로 즉시 교체할 수 있고, 앱 업데이트는 DMG 다운로드를 엽니다.
+- **로컬 핫스왑 드롭존**:
+  - macOS: `~/Library/Application Support/orot/model.orot`
+  - 로드 우선순위: 드롭존 `model.orot` → 번들 `model.orot` → 번들 `orot_v2.dat`(하위 호환).
+  - `DispatchSource`로 디렉터리 변경을 감시하고 0.3초 디바운스 후 `orot_engine_reload_model`을 호출합니다. 파싱 실패 시 기존 모델을 유지합니다.
+
+---
+
+## 6. Linux / Windows 포팅 가이드
+
+코어(`orot-core`, `orot-ml`, `orot-ffi`)는 OS 의존성이 없으므로 아래 3가지만 플랫폼 셸에 연결하면 됩니다.
+
+### 공통 데이터 경로 규칙
+| OS | 모델 핫스왑 | 개인 학습 |
+| :--- | :--- | :--- |
+| macOS | `~/Library/Application Support/orot/model.orot` | `~/Library/Application Support/orot/personal.tsv` |
+| Linux | `${XDG_DATA_HOME:-~/.local/share}/orot/model.orot` | `${XDG_DATA_HOME:-~/.local/share}/orot/personal.tsv` |
+| Windows | `%APPDATA%\orot\model.orot` | `%APPDATA%\orot\personal.tsv` |
+
+### Linux
+- **권장**: **Fcitx5** 애드온 (Wayland/X11, Electron·Chromium 호환성 우수). 이후 **IBus** 확장.
+- `liborot_ffi.a` 또는 `liborot_ffi.so`를 링크하고 `processKeyEvent`를 `orot_engine_handle_key`에 매핑.
+- `updatePreedit` → `result.preedit`, `commitString` → `result.commit`.
+- 파일 감시는 `inotify`로 `model.orot` 디렉터리를 감시.
+
+### Windows
+- **권장**: **TSF (Text Services Framework)** DLL (`orot-tsf`) + `orot-ffi` 정적 링크.
+- `ITfTextInputProcessor`, `ITfKeyEventSink`, `ITfComposition`으로 인라인 조합 구현.
+- `VK_HANGUL` / `Caps Lock` 리매핑 및 프로세스 이름 기반 앱 프로파일(`Discord.exe`, `chrome.exe`, `Code.exe`, `WindowsTerminal.exe`) 감지.
+- 파일 감시는 `ReadDirectoryChangesW`로 `model.orot` 디렉터리 감시.
+
+---
+
+## 7. 빌드 · 테스트 · 릴리즈
+
+```sh
+# Rust 코어 테스트
+cargo test -p orot-core
+cargo test --manifest-path crates/orot-ml/Cargo.toml
+
+# 웹 체험판 WASM 빌드
+cargo build --release -p orot-wasm --target wasm32-unknown-unknown
+cp target/wasm32-unknown-unknown/release/orot_wasm.wasm site/assets/orot.wasm
+cp models/model.orot site/assets/model.orot
+
+# macOS 빌드 및 로컬 설치
+./macos/install.sh
+
+# DMG 패키징 (SHA-256 출력)
+./macos/package_dmg.sh 0.4.0
+```
+
+새 릴리즈 발행 시 `macos/OrotIM/Resources/Info.plist`의 `CFBundleShortVersionString`, `Casks/orot.rb`의 `version`/`sha256`을 맞춘 뒤 `OrotIM-<ver>-macos.dmg`와 `models/model.orot`을 함께 GitHub Release에 첨부합니다.
