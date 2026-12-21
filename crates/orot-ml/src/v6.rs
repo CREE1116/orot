@@ -174,6 +174,35 @@ fn is_trailing_emo_jamo(ch: char) -> bool {
 }
 
 #[inline]
+fn is_camel_or_pascal(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 4 || !b.iter().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    let mut has_lower = false;
+    let mut has_internal_upper = false;
+    let mut lower_run = 0usize;
+    for (i, &c) in b.iter().enumerate() {
+        if c.is_ascii_lowercase() {
+            has_lower = true;
+            lower_run += 1;
+        } else {
+            if i > 0 {
+                // 예: useState, OrotEngine, getUserInfo, parseJSON
+                if lower_run >= 2 {
+                    has_internal_upper = true;
+                } else if !has_internal_upper {
+                    // 첫 글자 직후 1소문자 뒤 대문자(예: rOot)는 카멜케이스가 아닌 오타로 취급
+                    return false;
+                }
+            }
+            lower_run = 0;
+        }
+    }
+    has_lower && has_internal_upper
+}
+
+#[inline]
 fn is_clean_en_case(s: &str) -> bool {
     let b = s.as_bytes();
     if b.is_empty() {
@@ -182,7 +211,7 @@ fn is_clean_en_case(s: &str) -> bool {
     let all_lower = b.iter().all(|c| c.is_ascii_lowercase());
     let all_upper = b.len() >= 2 && b.iter().all(|c| c.is_ascii_uppercase());
     let title = b[0].is_ascii_uppercase() && b[1..].iter().all(|c| c.is_ascii_lowercase());
-    all_lower || all_upper || title
+    all_lower || all_upper || title || is_camel_or_pascal(s)
 }
 
 #[inline]
@@ -968,14 +997,35 @@ impl V6Decoder {
                 i += 1;
                 continue;
             }
-            let lab = best_labs[i];
-            let mut j = i + 1;
-            while j < n && kb[j] != b' ' && best_labs[j] == lab {
-                j += 1;
+            // 공백 없는 단일 어절 전체가 en_vocab에 등재된 4자+ 정상 영단어(예: cargo, mango, logo)이면
+            // car+해 처럼 EN+KO로 쪼개지 않고 영단어 원형 유지
+            let mut tok_end = i;
+            while tok_end < n && kb[tok_end] != b' ' {
+                tok_end += 1;
             }
-            let kind = if lab == 1 { SegKind::Ko } else { SegKind::En };
-            segs.push((kind, keys[i..j].to_string()));
-            i = j;
+            let full_tok = &keys[i..tok_end];
+            if full_tok.len() >= 4
+                && is_clean_en_case(full_tok)
+                && self.en_vocab.contains_key(&full_tok.to_ascii_lowercase())
+            {
+                let has_en = best_labs[i..tok_end].contains(&2);
+                let has_ko = best_labs[i..tok_end].contains(&1);
+                if has_en && has_ko {
+                    segs.push((SegKind::En, full_tok.to_string()));
+                    i = tok_end;
+                    continue;
+                }
+            }
+            while i < tok_end {
+                let lab = best_labs[i];
+                let mut j = i + 1;
+                while j < tok_end && best_labs[j] == lab {
+                    j += 1;
+                }
+                let kind = if lab == 1 { SegKind::Ko } else { SegKind::En };
+                segs.push((kind, keys[i..j].to_string()));
+                i = j;
+            }
         }
         (segs, best_s)
     }
@@ -1186,6 +1236,7 @@ impl V6Decoder {
                             let is_upper =
                                 b.len() >= 2 && b.iter().all(|c| c.is_ascii_uppercase());
                             if !is_upper
+                                && !is_camel_or_pascal(sk)
                                 && b.len() >= 3
                                 && !self.en_vocab.contains_key(&sk.to_ascii_lowercase())
                             {
@@ -1251,6 +1302,10 @@ impl V6Decoder {
                                     }
                                 }
                                 SegKind::En => {
+                                    if !is_clean_en_case(sk) {
+                                        has_broken = true;
+                                        break;
+                                    }
                                     if self.en_vocab.contains_key(&sk.to_ascii_lowercase()) {
                                         has_known = true;
                                     }
@@ -1347,6 +1402,42 @@ impl Advisor for V6Decoder {
             return None;
         }
         let cur_keys = Self::keys_string(ctx.keys);
+        // snake_case / kebab-case 식별자 처리 (예: user_id, orot_daemon, auto-switch)
+        if cur_keys.contains('_') || cur_keys.contains('-') {
+            if cur_keys
+                .bytes()
+                .all(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'-')
+            {
+                let has_underscore = cur_keys.contains('_');
+                let mut part_cnt = 0usize;
+                let mut en_cnt = 0usize;
+                for part in cur_keys.split(|c| c == '_' || c == '-') {
+                    if part.len() < 2 {
+                        continue;
+                    }
+                    part_cnt += 1;
+                    let r = self.decode_window(part, Some(ctx.mode), false);
+                    if r.final_mode == Mode::English {
+                        en_cnt += 1;
+                    }
+                }
+                let is_en_ident = (part_cnt > 0 && en_cnt == part_cnt)
+                    || (has_underscore && en_cnt >= 1);
+                if is_en_ident && ctx.mode == Mode::Korean && !self.is_guarded(&cur_keys, ctx.mode) {
+                    return Some(Suggestion {
+                        text: cur_keys,
+                        mode: Mode::English,
+                        reason: SuggestionReason::AutoLangSwitch,
+                        score: 1.0,
+                        breakdown: ScoreBreakdown {
+                            detail: "OrotV6(ident)".to_string(),
+                            ..Default::default()
+                        },
+                    });
+                }
+            }
+            return None;
+        }
         if !cur_keys.bytes().all(|b| b.is_ascii_alphabetic() || b == b' ') {
             return None;
         }

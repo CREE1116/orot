@@ -148,17 +148,11 @@ final class StatusBarController: NSObject {
 
         menu.addItem(makeToggle("자동 한/영 전환", on: store.autoLangSwitch, action: #selector(toggleAutoSwitch)))
         menu.addItem(makeToggle("두벌식 오타 교정", on: store.typoCorrection, action: #selector(toggleTypo)))
-        menu.addItem(makeToggle("일렉트론 안전 모드", on: store.electronOneSyllableSafe, action: #selector(toggleElectronSafe)))
-        if !store.activeAppBundleID.isEmpty {
-            let label = store.activeAppName.isEmpty ? "이 앱" : store.activeAppName
-            menu.addItem(makeToggle("\(label) 영문 즉시 통과", on: store.isActiveAppPassthrough, action: #selector(toggleAppPassthrough)))
-        }
 
         menu.addItem(.separator())
 
         menu.addItem(makeToggle("₩ 대신 ` 입력", on: store.backtickInKorean, action: #selector(toggleBacktick)))
         menu.addItem(makeToggle("Caps Lock 쌍자음", on: store.capsLockDoubleJamo, action: #selector(toggleCapsDouble)))
-        menu.addItem(makeToggle("ESC 영문 전환", on: store.escToEnglish, action: #selector(toggleEsc)))
         menu.addItem(makeToggle("Caps Lock 길게 대소문자", on: store.capsLockLongPress, action: #selector(toggleCapsLong)))
 
         menu.addItem(.separator())
@@ -168,7 +162,7 @@ final class StatusBarController: NSObject {
         menu.addItem(settingsItem)
 
         let learnedItem = NSMenuItem(
-            title: "배운 단어… (\(store.learnedWordCount))",
+            title: "예외 단어… (\(store.learnedWordCount))",
             action: #selector(openLearnedWords),
             keyEquivalent: ""
         )
@@ -315,7 +309,7 @@ final class StatusBarController: NSObject {
         let view = LearnedWordsView(state: learnedState)
         let host = NSHostingController(rootView: view)
         let win = NSWindow(contentViewController: host)
-        win.title = "배운 단어 관리"
+        win.title = "자동 변환 예외 단어"
         win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         win.setContentSize(NSSize(width: 480, height: 420))
         win.center()
@@ -413,7 +407,6 @@ struct OrotSettingsView: View {
             Section {
                 Toggle("자동 한/영 전환", isOn: binding({ store.autoLangSwitch }, { store.autoLangSwitch = $0 }))
                 Toggle("두벌식 오타 교정", isOn: binding({ store.typoCorrection }, { store.typoCorrection = $0 }))
-                Toggle("일렉트론 안전 모드", isOn: binding({ store.electronOneSyllableSafe }, { store.electronOneSyllableSafe = $0 }))
             } header: {
                 Text("지능형 입력")
             }
@@ -421,8 +414,8 @@ struct OrotSettingsView: View {
             Section {
                 Toggle("₩ 대신 ` 입력", isOn: binding({ store.backtickInKorean }, { store.backtickInKorean = $0 }))
                 Toggle("Caps Lock 쌍자음", isOn: binding({ store.capsLockDoubleJamo }, { store.capsLockDoubleJamo = $0 }))
-                Toggle("ESC 영문 전환", isOn: binding({ store.escToEnglish }, { store.escToEnglish = $0 }))
                 Toggle("Caps Lock 길게 대소문자", isOn: binding({ store.capsLockLongPress }, { store.capsLockLongPress = $0 }))
+                Toggle("ESC 영문 전환 (Vim/IDE용)", isOn: binding({ store.escToEnglish }, { store.escToEnglish = $0 }))
             } header: {
                 Text("입력 기능")
             } footer: {
@@ -430,12 +423,44 @@ struct OrotSettingsView: View {
             }
 
             Section {
+                let sortedApps = Array(store.passthroughBundleIDs).sorted()
+                if sortedApps.isEmpty {
+                    Text("등록된 앱 없음")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(sortedApps, id: \.self) { bid in
+                        HStack {
+                            Text(bid)
+                                .font(.system(.callout, design: .monospaced))
+                            Spacer()
+                            Button {
+                                store.passthroughBundleIDs.remove(bid)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+                if !store.activeAppBundleID.isEmpty && !store.isActiveAppPassthrough {
+                    Button("현재 앱 등록 (\(store.activeAppName.isEmpty ? store.activeAppBundleID : store.activeAppName))") {
+                        store.passthroughBundleIDs.insert(store.activeAppBundleID)
+                    }
+                }
+            } header: {
+                Text("앱별 영문 즉시 통과")
+            } footer: {
+                Text("등록된 앱에서는 영문 모드 입력이 밑줄 조합 없이 즉시 앱으로 전달됩니다.")
+            }
+
+            Section {
                 HStack {
-                    Text("개인 학습 단어")
+                    Text("자동 변환 예외 단어")
                     Spacer()
                     Text("\(store.learnedWordCount)개")
                         .foregroundStyle(.secondary)
-                    Button("목록 보기…") {
+                    Button("관리…") {
                         StatusBarController.shared.openLearnedWords()
                     }
                 }
@@ -474,6 +499,6 @@ struct OrotSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 420)
+        .frame(width: 460, height: 500)
     }
 }

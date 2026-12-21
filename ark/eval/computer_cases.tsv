@@ -1,0 +1,74 @@
+# 컴퓨터 실사용 다상황 벤치마크 (단독 / 문장 속 / 문장부호 / KO·EN 모드 / 오타 복합)
+# 형식: init_mode	keys	expected	category
+EN	getUserInfo 	getUserInfo 	camelCase
+KO	getUserInfo 	getUserInfo 	camelCase
+KO	dhsmf getUserInfo gkatn 	오늘 getUserInfo 함수 	camelCase_ctx
+EN	useState 	useState 	camelCase
+KO	useState 	useState 	camelCase
+EN	onClick 	onClick 	camelCase
+KO	onClick 	onClick 	camelCase
+EN	handleKeyDown 	handleKeyDown 	camelCase
+KO	handleKeyDown 	handleKeyDown 	camelCase
+EN	setTimeout 	setTimeout 	camelCase
+KO	setTimeout 	setTimeout 	camelCase
+EN	OrotEngine 	OrotEngine 	PascalCase
+KO	OrotEngine 	OrotEngine 	PascalCase
+EN	parseJSON 	parseJSON 	camelCase
+KO	parseJSON 	parseJSON 	camelCase
+EN	useStatefh 	useState로 	camel+조사
+KO	useStatefh 	useState로 	camel+조사
+EN	OrotEnginedptj 	OrotEngine에서 	camel+조사
+KO	OrotEnginedptj 	OrotEngine에서 	camel+조사
+KO	getUserInfodmf ghcnfgo 	getUserInfo을 호출해 	camel+조사
+EN	user_id 	user_id 	snake_case
+KO	user_id 	user_id 	snake_case
+KO	dhsmf user_id qhk 	오늘 user_id 봐 	snake_case_ctx
+EN	orot_daemon 	orot_daemon 	snake_case
+KO	orot_daemon 	orot_daemon 	snake_case
+EN	max_retry_count 	max_retry_count 	snake_case
+KO	max_retry_count 	max_retry_count 	snake_case
+EN	auto-switch 	auto-switch 	kebab-case
+KO	auto-switch 	auto-switch 	kebab-case
+EN	react-router 	react-router 	kebab-case
+KO	react-router 	react-router 	kebab-case
+KO	gksrmf-eksdj 	한글-단어 	ko_hyphen_guard
+EN	README.md 	README.md 	filename
+KO	README.md 	README.md 	filename
+KO	README.md qhkTek 	README.md 봤다 	filename_ctx
+EN	index.html 	index.html 	filename
+KO	index.html 	index.html 	filename
+EN	package.json 	package.json 	filename
+KO	package.json 	package.json 	filename
+EN	v6.rs 	v6.rs 	filename
+KO	v6.rs 	v6.rs 	filename
+EN	src/main.rs 	src/main.rs 	path
+KO	src/main.rs 	src/main.rs 	path
+EN	https://github.com/cree 	https://github.com/cree 	url
+KO	https://github.com/cree 	https://github.com/cree 	url
+KO	dhsmf https://github.com/cree qhk 	오늘 https://github.com/cree 봐 	url_ctx
+EN	www.naver.com 	www.naver.com 	url
+KO	www.naver.com 	www.naver.com 	url
+EN	localhost:3000 	localhost:3000 	url
+KO	localhost:3000 	localhost:3000 	url
+EN	user@gmail.com 	user@gmail.com 	email
+KO	user@gmail.com 	user@gmail.com 	email
+EN	git commit -m 	git commit -m 	cli
+KO	git commit -m 	git commit -m 	cli
+EN	npm run dev 	npm run dev 	cli
+KO	npm run dev 	npm run dev 	cli
+EN	cargo test --release 	cargo test --release 	cli
+KO	cargo test --release 	cargo test --release 	cli
+EN	docker compose up 	docker compose up 	cli
+KO	docker compose up 	docker compose up 	cli
+EN	mango logo bingo 	mango logo bingo 	en_go_guard
+KO	mango logo bingo 	mango logo bingo 	en_go_guard
+KO	gitdptj 	git에서 	mixed
+EN	gitdptj 	git에서 	mixed
+KO	dhsmf gitdptj 	오늘 git에서 	mixed_ctx
+KO	gitdtpj 	git에서 	mixed+typo
+EN	gitdtpj 	git에서 	mixed+typo
+KO	dhsmf gitdtpj 	오늘 git에서 	mixed+typo_ctx
+KO	prdmf dhffuTek 	pr을 올렸다 	mixed
+KO	githubrktj qhkTdj 	github가서 봤어 	mixed
+KO	dkssud, git qhk! 	안녕, git 봐! 	punct_ctx
+EN	hello, dkssud. 	hello, 안녕. 	punct_ctx
