@@ -32,7 +32,7 @@ from shapely.ops import unary_union
 UPM = 1000
 ASCENT = 860
 DESCENT = -180
-SPACE_ADV = 250
+SPACE_ADV = 268
 
 # Editorial typewriter contrast: horizontal strokes 78% of vertical stems
 H_RATIO = 0.80
@@ -567,9 +567,9 @@ def draw_jongseong(shapes: List[Polygon], j_idx: int, single_box: Box, double_bo
     else:
         x0, y0, x1, y1 = double_box
         xm = (x0 + x1) / 2.0
-        gap = (x1 - x0) * 0.032
-        draw_consonant(shapes, parts[0], (x0, y0, xm - gap, y1), rv * 0.86, is_jong=True)
-        draw_consonant(shapes, parts[1], (xm + gap, y0, x1, y1), rv * 0.86, is_jong=True)
+        gap = (x1 - x0) * 0.040
+        draw_consonant(shapes, parts[0], (x0, y0, xm - gap, y1), rv * 0.89, is_jong=True)
+        draw_consonant(shapes, parts[1], (xm + gap, y0, x1, y1), rv * 0.89, is_jong=True)
 
 
 RIGHT_VOWELS = {0, 1, 2, 3, 4, 5, 6, 7, 20}       # ㅏ ㅐ ㅑ ㅒ ㅓ ㅔ ㅕ ㅖ ㅣ
@@ -586,17 +586,17 @@ VOWEL_ADV = {
     5: 655,   # ㅔ
     6: 575,   # ㅕ
     7: 655,   # ㅖ
-    8: 465,   # ㅗ
+    8: 495,   # ㅗ
     9: 615,   # ㅘ
     10: 665,  # ㅙ
     11: 545,  # ㅚ
-    12: 465,  # ㅛ
-    13: 465,  # ㅜ
+    12: 495,  # ㅛ
+    13: 495,  # ㅜ
     14: 610,  # ㅝ
     15: 665,  # ㅞ
     16: 545,  # ㅟ
-    17: 465,  # ㅠ
-    18: 465,  # ㅡ
+    17: 495,  # ㅠ
+    18: 495,  # ㅡ
     19: 545,  # ㅢ
     20: 515,  # ㅣ
 }
@@ -875,9 +875,9 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
     glyf_map[".notdef"] = shapes_to_ttglyph(nd_shapes)
     metrics[".notdef"] = (520, 80)
 
-    rv_cho = 31.5
-    rv_jung = 32.5
-    rv_jong = 29.0
+    rv_cho = 32.5
+    rv_jung = 33.5
+    rv_jong = 32.0
 
     # 1. UNIFIED 1-set Choseong with subtle 1985 mechanical typebar strike rhythm (dx, dy)
     # Prevents large display sizes (72px-160px) from looking laser-aligned / CAD-rigid
@@ -988,9 +988,9 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
         if j > 0:
             is_double_jong = len(JONG_MAP[j]) > 1
             if j_slot == "B":
-                adv = max(adv, 550 if is_double_jong else 468)
+                adv = max(adv, 590 if is_double_jong else 480)
             else:
-                adv = max(adv, 608 if is_double_jong else 540)
+                adv = max(adv, 645 if is_double_jong else 548)
 
         name = f"uni{code:04X}"
         glyph_order.append(name)
@@ -1081,14 +1081,14 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
     fb.setupNameTable({
         "familyName": "Orot Direct",
         "styleName": "Regular",
-        "uniqueFontIdentifier": "OrotDirect-Regular-1.014",
+        "uniqueFontIdentifier": "OrotDirect-Regular-1.015",
         "fullName": "Orot Direct Regular",
-        "version": "Version 1.014",
+        "version": "Version 1.015",
         "psName": "OrotDirect-Regular",
         "copyright": f"Copyright 2026 Orot Project (Latin based on {latin_family}). Licensed under SIL Open Font License 1.1.",
         "licenseDescription": "SIL Open Font License 1.1",
     })
-    fb.font["head"].fontRevision = 1.014
+    fb.font["head"].fontRevision = 1.015
     fb.setupOS2(
         version=4,
         sTypoAscender=ASCENT,
