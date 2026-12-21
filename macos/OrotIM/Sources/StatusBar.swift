@@ -570,8 +570,8 @@ struct OrotSettingsView: View {
                     Text("손쉬운 사용 권한")
                     Spacer()
                     let granted = AXIsProcessTrusted()
-                    Text(granted ? "허용됨" : "미허용")
-                        .foregroundStyle(granted ? .green : .orange)
+                    Text(granted ? "허용됨" : "미사용 (선택)")
+                        .foregroundStyle(granted ? .green : .secondary)
                     if !granted {
                         Button("설정 열기") {
                             let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary

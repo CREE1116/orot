@@ -106,12 +106,12 @@ struct OnboardingView: View {
                     }
                 }
             } else if state.step == 2 {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 11) {
                     HStack {
-                        Text("손쉬운 사용 권한 허용")
+                        Text("선택: 손쉬운 사용 권한")
                             .font(.system(size: 20, weight: .bold, design: .rounded))
                         Spacer()
-                        Text(state.accessibilityGranted ? "허용됨" : "미허용")
+                        Text(state.accessibilityGranted ? "허용됨" : "선택 사항")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -119,23 +119,28 @@ struct OnboardingView: View {
                                 Capsule().fill(
                                     state.accessibilityGranted
                                         ? Color.green.opacity(0.18)
-                                        : Color.orange.opacity(0.18)
+                                        : Color.secondary.opacity(0.16)
                                 )
                             )
-                            .foregroundStyle(state.accessibilityGranted ? .green : .orange)
+                            .foregroundStyle(state.accessibilityGranted ? .green : .secondary)
                     }
-                    Text("권한을 켜 두면 모든 앱과 화면에서 기본 입력기처럼 매끄럽게 동작합니다.")
+                    Text("권한 없이도 대부분의 앱에서 정상 동작합니다. 아래 상황이 불편할 때만 원하시면 켜세요.")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("• 포커스가 없거나 터미널(iTerm2 등)에서도 경고음 없이 한/영 전환")
-                        Text("• ⌘ + 한/영으로 자동/수동 모드 즉시 전환")
-                        Text("• 일렉트론 앱에서도 정확한 커서 위치에 상태 표시")
+                        Text("• 입력칸 밖에서 한/영 키를 눌렀을 때 경고음이 날 때")
+                        Text("• iTerm2 등 일부 터미널에서 Caps Lock 전환이 안 될 때")
+                        Text("• 일렉트론 앱에서 커서 위치에 자동/수동 표시를 쓰고 싶을 때")
                     }
                     .font(.callout)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.secondary.opacity(0.08))
                     .cornerRadius(8)
+
+                    Text("※ 권한을 켜면 macOS 보안 정책상 키 입력 모니터링 안내가 표시될 수 있습니다.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
 
                     HStack(spacing: 8) {
                         Button("권한 요청…") {
