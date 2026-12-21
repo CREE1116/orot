@@ -17,3 +17,11 @@ dependencies = [
 [[package]]
 name = "orot-ml"
 version = "0.1.0"
+
+[[package]]
+name = "orot-wasm"
+version = "0.1.0"
+dependencies = [
+ "orot-core",
+ "orot-ml",
+]

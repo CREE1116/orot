@@ -1,0 +1,11 @@
+[package]
+name = "orot-wasm"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+orot-core = { path = "../orot-core" }
+orot-ml = { path = "../orot-ml" }

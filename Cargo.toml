@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/orot-core",
     "crates/orot-ffi",
+    "crates/orot-wasm",
 ]
 exclude = [
     "crates/orot-ml",

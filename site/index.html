@@ -8,7 +8,15 @@
   <link rel="icon" type="image/svg+xml" href="assets/AppIcon.svg" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('orot-theme'); } catch (e) {}
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body>
 
@@ -20,6 +28,7 @@
       </a>
       <div class="nav-right">
         <a class="nav-link hide-sm" href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer">GitHub</a>
+        <button type="button" class="theme-btn" id="theme-btn" onclick="toggleTheme()" aria-label="Toggle dark mode" title="라이트/다크"></button>
         <div class="lang-toggle" role="group" aria-label="Language">
           <button type="button" id="btn-ko" class="active" onclick="setLang('ko')">한</button>
           <button type="button" id="btn-en" onclick="setLang('en')">EN</button>
@@ -79,29 +88,26 @@
               <p class="meta-note" id="stage-caption" style="margin:12px 0 0;"></p>
             </div>
 
-            <!-- Live Interactive Paper Playground -->
+            <!-- Live Interactive Paper Playground (real Orot engine via WebAssembly) -->
             <div id="play-stage" style="display:none;">
-              <input
-                id="play-input"
-                class="play-input"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="영문 자판으로 dkssud, gotek, shiftrk, prdmf 쳐보세요…"
-              />
+              <div class="play-field" id="play-field" tabindex="0" role="textbox" aria-label="Orot live typing">
+                <span id="play-committed"></span><span class="preedit" id="play-preedit"></span><span class="caret"></span>
+                <span class="play-placeholder" id="play-placeholder">여기를 클릭하고 영문 자판으로 쳐보세요 (dkssud, gotek, shiftrk, prdmf)</span>
+              </div>
               <div class="sheet-meta">
                 <div class="keys-row">
-                  <button type="button" class="keycap" onclick="trySample('dkssud ')">dkssud</button>
-                  <button type="button" class="keycap" onclick="trySample('gotek ')">gotek → 했다</button>
-                  <button type="button" class="keycap" onclick="trySample('shiftrk ')">shiftrk → shift가</button>
-                  <button type="button" class="keycap" onclick="trySample('prdmf ')">prdmf → pr을</button>
+                  <button type="button" class="keycap" onclick="typeSample('dkssud ')">dkssud</button>
+                  <button type="button" class="keycap" onclick="typeSample('gotek ')">gotek → 했다</button>
+                  <button type="button" class="keycap" onclick="typeSample('shiftrk ')">shiftrk → shift가</button>
+                  <button type="button" class="keycap" onclick="typeSample('prdmf ')">prdmf → pr을</button>
+                  <button type="button" class="keycap" id="mode-toggle" onclick="toggleMode()">한/영 (Caps)</button>
                 </div>
                 <div style="display:flex;align-items:center;gap:14px;">
-                  <span class="meta-status" id="play-status">Space로 확정</span>
+                  <span class="meta-status" id="play-status">모델 불러오는 중…</span>
                   <button type="button" class="ghost-btn" onclick="clearPlay()" data-i18n="btn_clear">지우기</button>
                 </div>
               </div>
-              <p class="meta-note" style="margin:12px 0 0;" data-i18n="play_hint">Space를 누르면 한/영 전환과 두벌식 보정이 적용됩니다.</p>
+              <p class="meta-note" style="margin:12px 0 0;" data-i18n="play_hint">실제 오롯 엔진(Rust → WebAssembly)과 학습 모델이 브라우저 안에서 그대로 돌아갑니다.</p>
             </div>
           </div>
         </div>
@@ -235,54 +241,6 @@ cd orot
   </footer>
 
   <script>
-    const CHO = ['ㄱ','ㄲ','ㄴ','ㄷ','ㄸ','ㄹ','ㅁ','ㅂ','ㅃ','ㅅ','ㅆ','ㅇ','ㅈ','ㅉ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ'];
-    const JUNG = ['ㅏ','ㅐ','ㅑ','ㅒ','ㅓ','ㅔ','ㅕ','ㅖ','ㅗ','ㅘ','ㅙ','ㅚ','ㅛ','ㅜ','ㅝ','ㅞ','ㅟ','ㅠ','ㅡ','ㅢ','ㅣ'];
-    const C_MAP = { r:0,R:1,s:2,e:3,E:4,f:5,a:6,q:7,Q:8,t:9,T:10,d:11,w:12,W:13,c:14,z:15,x:16,v:17,g:18 };
-    const V_MAP = { k:0,o:1,i:2,O:3,j:4,p:5,u:6,P:7,h:8,y:12,n:13,b:17,m:18,l:20 };
-    const CHO2JONG = { 0:1,1:2,2:4,3:7,5:8,6:16,7:17,9:19,10:20,11:21,12:22,14:23,15:24,16:25,17:26,18:27 };
-    const JONG2CHO = { 1:0,2:1,4:2,7:3,8:5,16:6,17:7,19:9,20:10,21:11,22:12,23:14,24:15,25:16,26:17,27:18 };
-    const CV = { '8,0':9,'8,1':10,'8,20':11,'13,4':14,'13,5':15,'13,20':16,'18,20':19 };
-    const CJ = { '1,9':3,'4,12':5,'4,18':6,'8,0':9,'8,6':10,'8,7':11,'8,9':12,'8,16':13,'8,17':14,'8,18':15,'17,9':18 };
-    const SJ = { 3:[1,9],5:[4,12],6:[4,18],9:[8,0],10:[8,6],11:[8,7],12:[8,9],13:[8,16],14:[8,17],15:[8,18],18:[17,9] };
-
-    function composeKo(str) {
-      let out = '', cho = -1, jung = -1, jong = 0;
-      const flush = () => {
-        if (cho >= 0 && jung >= 0) out += String.fromCharCode(0xAC00 + cho * 588 + jung * 28 + jong);
-        else if (cho >= 0) out += CHO[cho];
-        else if (jung >= 0) out += JUNG[jung];
-        cho = -1; jung = -1; jong = 0;
-      };
-      for (const ch of str) {
-        if (ch in C_MAP) {
-          const c = C_MAP[ch];
-          if (cho >= 0 && jung >= 0 && jong === 0 && c in CHO2JONG) jong = CHO2JONG[c];
-          else if (cho >= 0 && jung >= 0 && jong > 0 && (`${jong},${c}` in CJ)) jong = CJ[`${jong},${c}`];
-          else { flush(); cho = c; }
-        } else if (ch in V_MAP) {
-          const v = V_MAP[ch];
-          if (cho >= 0 && jung < 0) jung = v;
-          else if (jung >= 0 && jong === 0 && (`${jung},${v}` in CV)) jung = CV[`${jung},${v}`];
-          else if (cho >= 0 && jung >= 0 && jong > 0) {
-            if (jong in SJ) { const [r, nc] = SJ[jong]; jong = r; flush(); cho = nc; jung = v; }
-            else { const nc = JONG2CHO[jong]; jong = 0; flush(); cho = nc; jung = v; }
-          } else { flush(); jung = v; }
-        } else { flush(); out += ch; }
-      }
-      flush();
-      return out;
-    }
-
-    const DEMO_WORDS = {
-      dkssud: { text: '안녕', note: '한글 자동 전환' },
-      gksrmf: { text: '한글', note: '한글 자동 전환' },
-      gotek:  { text: '했다', note: '햇다 → 했다' },
-      shiftrk:{ text: 'shift가', note: '영어 + 조사' },
-      prdmf:  { text: 'pr을', note: '약어 + 조사' },
-      'n-gram':{ text: 'n-gram', note: '연결 부호 유지' },
-      dd:     { text: 'ㅇㅇ', note: '초성 인식' }
-    };
-
     const PRESETS = {
       switch: {
         mode: '한',
@@ -402,6 +360,12 @@ cd orot
       }
     };
 
+    function toggleTheme() {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      try { localStorage.setItem('orot-theme', next); } catch (e) {}
+    }
+
     let lang = 'ko';
     let tab = 'switch';
     let timer = null;
@@ -414,8 +378,9 @@ cd orot
       document.getElementById('play-stage').style.display = isPlay ? 'block' : 'none';
       if (isPlay) {
         clearInterval(timer);
-        document.getElementById('sheet-mode').textContent = '한';
-        document.getElementById('play-input').focus();
+        loadOrot();
+        sheetModeUpdate();
+        document.getElementById('play-field').focus();
       } else {
         replay();
       }
@@ -447,37 +412,138 @@ cd orot
       }, 150);
     }
 
-    const playInput = document.getElementById('play-input');
+    // ---- Real Orot engine (Rust -> WebAssembly) ----
     const playStatus = document.getElementById('play-status');
-    playInput.addEventListener('input', () => {
-      const val = playInput.value;
-      if (val.endsWith(' ')) {
-        const parts = val.slice(0, -1).split(' ');
-        const last = parts[parts.length - 1];
-        const lower = last.toLowerCase();
-        if (DEMO_WORDS[lower]) {
-          parts[parts.length - 1] = DEMO_WORDS[lower].text;
-          playInput.value = parts.join(' ') + ' ';
-          playStatus.textContent = DEMO_WORDS[lower].note;
-        } else if (/^[a-zA-Z]+$/.test(last)) {
-          parts[parts.length - 1] = composeKo(last);
-          playInput.value = parts.join(' ') + ' ';
-          playStatus.textContent = '두벌식 확정';
-        }
-      }
-    });
+    const playCommitted = document.getElementById('play-committed');
+    const playPreedit = document.getElementById('play-preedit');
+    const playPlaceholder = document.getElementById('play-placeholder');
+    const playField = document.getElementById('play-field');
+    const modeToggle = document.getElementById('mode-toggle');
 
-    function trySample(str) {
-      playInput.value = (playInput.value || '') + str;
-      playInput.dispatchEvent(new Event('input'));
-      playInput.focus();
+    let wasm = null;
+    let wasmLoading = null;
+    let committedText = '';
+    let currentMode = 'K';
+    let hasModel = false;
+
+    const KIND = { LETTER: 0, SPACE: 1, ENTER: 2, TAB: 3, BACKSPACE: 4, ESCAPE: 5, LANG: 6, PUNCT: 7, NAV: 8, FORCED: 9 };
+    const decoder = new TextDecoder();
+
+    async function loadOrot() {
+      if (wasmLoading) return wasmLoading;
+      wasmLoading = (async () => {
+        try {
+          playStatus.textContent = lang === 'ko' ? '모델 불러오는 중…' : 'Loading model…';
+          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm'), fetch('assets/orot_v2.dat')]);
+          const { instance } = await WebAssembly.instantiate(await wasmRes.arrayBuffer(), {});
+          wasm = instance.exports;
+          const model = new Uint8Array(await modelRes.arrayBuffer());
+          const ptr = wasm.wasm_alloc(model.length);
+          new Uint8Array(wasm.memory.buffer, ptr, model.length).set(model);
+          const rc = wasm.wasm_init(ptr, model.length);
+          wasm.wasm_free(ptr, model.length);
+          hasModel = rc === 1;
+          playStatus.textContent = hasModel
+            ? (lang === 'ko' ? '실제 오롯 모델 활성' : 'Real Orot model active')
+            : (lang === 'ko' ? '모델 로드 실패' : 'Model load failed');
+        } catch (e) {
+          playStatus.textContent = lang === 'ko' ? '엔진 로드 실패' : 'Engine load failed';
+          console.error(e);
+        }
+      })();
+      return wasmLoading;
+    }
+
+    function readResult(len) {
+      if (!len) return null;
+      const ptr = wasm.wasm_result_ptr();
+      const text = decoder.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
+      const [mode, consume, commit, preedit] = text.split('\t');
+      return { mode, consume: consume === '1', commit: commit || '', preedit: preedit || '' };
+    }
+
+    function applyResult(res) {
+      if (!res) return;
+      currentMode = res.mode;
+      if (res.commit) committedText += res.commit;
+      playCommitted.textContent = committedText;
+      playPreedit.textContent = res.preedit;
+      playPlaceholder.style.display = (committedText || res.preedit) ? 'none' : 'inline';
+      sheetModeUpdate();
+    }
+
+    function sheetModeUpdate() {
+      const label = currentMode === 'K' ? '한' : 'A';
+      document.getElementById('sheet-mode').textContent = label;
+      modeToggle.textContent = currentMode === 'K' ? '한 → A (Caps)' : 'A → 한 (Caps)';
+    }
+
+    function feedKey(kind, cp, shift) {
+      if (!wasm) return null;
+      return readResult(wasm.wasm_handle_key(kind, cp, shift ? 1 : 0));
+    }
+
+    function typeChar(ch) {
+      if (ch === ' ') return applyResult(feedKey(KIND.SPACE, 0, false));
+      if (/^[a-zA-Z]$/.test(ch)) return applyResult(feedKey(KIND.LETTER, ch.toLowerCase().charCodeAt(0), ch !== ch.toLowerCase()));
+      if (/^[-'_]$/.test(ch) || /^[0-9.,!?;:()\/"]$/.test(ch)) return applyResult(feedKey(KIND.PUNCT, ch.charCodeAt(0), false));
+    }
+
+    async function typeSample(str) {
+      await loadOrot();
+      playField.focus();
+      for (const ch of str) {
+        typeChar(ch);
+        await new Promise(r => setTimeout(r, 55));
+      }
+    }
+
+    function toggleMode() {
+      if (!wasm) { loadOrot().then(() => { if (wasm) { applyResult(feedKey(KIND.LANG, 0, false)); playField.focus(); } }); return; }
+      applyResult(feedKey(KIND.LANG, 0, false));
+      playField.focus();
     }
 
     function clearPlay() {
-      playInput.value = '';
-      playStatus.textContent = lang === 'ko' ? 'Space로 확정' : 'Press Space';
-      playInput.focus();
+      committedText = '';
+      playCommitted.textContent = '';
+      playPreedit.textContent = '';
+      playPlaceholder.style.display = 'inline';
+      if (wasm) applyResult(readResult(wasm.wasm_force_commit()));
+      committedText = '';
+      playCommitted.textContent = '';
+      playPreedit.textContent = '';
+      playPlaceholder.style.display = 'inline';
+      playField.focus();
     }
+
+    playField.addEventListener('focus', () => loadOrot());
+    playField.addEventListener('click', () => loadOrot());
+    playField.addEventListener('keydown', (e) => {
+      if (!wasm) { loadOrot(); return; }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      let handled = true;
+      if (e.key === 'Backspace') {
+        const res = readResult(wasm.wasm_handle_key(KIND.BACKSPACE, 0, 0));
+        if (res && res.consume) applyResult(res);
+        else { committedText = committedText.slice(0, -1); playCommitted.textContent = committedText; }
+      } else if (e.key === 'Enter') {
+        applyResult(feedKey(KIND.ENTER, 0, false));
+        committedText += '\n'; playCommitted.textContent = committedText;
+      } else if (e.key === 'Escape') {
+        applyResult(feedKey(KIND.ESCAPE, 0, false));
+      } else if (e.key === 'CapsLock' || e.key === 'HangulMode' || (e.key === ' ' && e.shiftKey)) {
+        applyResult(feedKey(KIND.LANG, 0, false));
+      } else if (/^Key[A-Z]$/.test(e.code)) {
+        const ch = e.code.charAt(3);
+        applyResult(feedKey(KIND.LETTER, ch.toLowerCase().charCodeAt(0), e.shiftKey));
+      } else if (e.key.length === 1) {
+        typeChar(e.key);
+      } else {
+        handled = false;
+      }
+      if (handled) e.preventDefault();
+    });
 
     function copyInstall() {
       const cmd = 'git clone https://github.com/CREE1116/orot.git\ncd orot\n./macos/install.sh';

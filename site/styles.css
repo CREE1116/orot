@@ -24,6 +24,45 @@
   --sheet-shadow: 0 24px 64px -32px rgba(20, 20, 19, 0.16), 0 1px 2px rgba(20, 20, 19, 0.05);
 }
 
+[data-theme="dark"] {
+  --paper: #121211;
+  --sheet: #1b1b19;
+  --ink: #efeee9;
+  --ink-2: #b4b2ab;
+  --ink-3: #85837c;
+  --ribbon: #ef5a3f;
+  --ribbon-soft: rgba(239, 90, 63, 0.14);
+  --rule: rgba(239, 238, 233, 0.11);
+  --rule-strong: rgba(239, 238, 233, 0.24);
+  --sheet-shadow: 0 24px 64px -32px rgba(0, 0, 0, 0.7), 0 1px 2px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
+
+[data-theme="dark"] .nav { background: rgba(18, 18, 17, 0.86); }
+[data-theme="dark"] .btn:hover { background: #fff; }
+[data-theme="dark"] .play-field .preedit,
+[data-theme="dark"] .play-placeholder { color: inherit; }
+[data-theme="dark"] .play-placeholder { color: rgba(239, 238, 233, 0.3); }
+[data-theme="dark"] .brand img[src*="OrotMark"] { filter: invert(1) hue-rotate(180deg) saturate(1.4); }
+
+.theme-btn {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  background: transparent;
+  position: relative;
+}
+.theme-btn::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink);
+  background: linear-gradient(90deg, var(--ink) 50%, transparent 50%);
+}
+.theme-btn:hover { border-color: var(--ink); }
+
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; overflow-x: clip; }
 
@@ -54,7 +93,7 @@ code, pre { font-family: var(--mono); }
   top: 0;
   z-index: 40;
   height: 58px;
-  background: rgba(244, 244, 241, 0.86);
+  background: color-mix(in srgb, var(--paper) 86%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--rule);
@@ -342,6 +381,37 @@ code, pre { font-family: var(--mono); }
 
 .play-input::placeholder {
   color: rgba(20, 20, 19, 0.28);
+}
+
+.play-field {
+  position: relative;
+  min-height: 96px;
+  padding: 6px 2px;
+  font-family: var(--direct);
+  font-size: clamp(24px, 3.4vw, 34px);
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-all;
+  outline: none;
+  cursor: text;
+}
+
+.play-field:focus {
+  box-shadow: 0 2px 0 var(--ribbon);
+}
+
+.play-field .preedit {
+  border-bottom: 2px solid var(--ribbon);
+}
+
+.play-placeholder {
+  position: absolute;
+  left: 2px;
+  top: 6px;
+  color: rgba(20, 20, 19, 0.28);
+  pointer-events: none;
+  font-size: clamp(18px, 2.4vw, 24px);
 }
 
 .sheet-meta {
