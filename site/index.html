@@ -465,7 +465,7 @@ cd orot
       wasmLoading = (async () => {
         try {
           playStatus.textContent = lang === 'ko' ? '모델 불러오는 중…' : 'Loading model…';
-          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm'), fetch('assets/orot_v2.dat')]);
+          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm'), fetch('assets/model.orot')]);
           const { instance } = await WebAssembly.instantiate(await wasmRes.arrayBuffer(), {});
           wasm = instance.exports;
           const model = new Uint8Array(await modelRes.arrayBuffer());

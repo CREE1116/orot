@@ -5,6 +5,7 @@ ml/models/orot_v1.json + ml/models/orot_v2_weights.json
 """
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -15,15 +16,27 @@ DST = ROOT / "models" / "orot_v2.dat"
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Export Orot model (.orot)")
+    parser.add_argument("--name", default="orot", help="Model name stored in [META]")
+    parser.add_argument("--version", default=None, help="Model version stored in [META] (e.g. v3.1)")
+    parser.add_argument("--out", default=None, help="Output path (default: models/orot_v2.dat)")
+    args = parser.parse_args()
+
     data = json.loads(SRC.read_text(encoding="utf-8"))
     w_data = json.loads(WEIGHTS.read_text(encoding="utf-8"))
-    DST.parent.mkdir(parents=True, exist_ok=True)
+    dst = Path(args.out) if args.out else DST
+    dst.parent.mkdir(parents=True, exist_ok=True)
     lines: list[str] = []
 
     meta = data["meta"]
+    version = args.version or meta.get("version") or "v2"
     lines.append("[META]")
+    lines.append("format\torot/1")
+    lines.append(f"name\t{args.name}")
+    lines.append(f"version\t{version}")
     lines.append(f"beta_key\t{meta['beta_key']}")
     lines.append(f"beta_syll\t{meta['beta_syll']}")
+    lines.append(f"beta_syll_tri\t{meta.get('beta_syll_tri', 10.0)}")
 
     lines.append("[WEIGHTS]")
     for name, val in zip(w_data["feature_names"], w_data["weights"]):
@@ -43,6 +56,10 @@ def main() -> None:
 
     lines.append("[SYLL_BI]")
     for k, v in data["syll_bi"].items():
+        lines.append(f"{k}\t{v}")
+
+    lines.append("[SYLL_TRI]")
+    for k, v in data.get("syll_tri", {}).items():
         lines.append(f"{k}\t{v}")
 
     lines.append("[WORD_BI]")
@@ -77,9 +94,10 @@ def main() -> None:
     for k, v in data["channel"]["adj_sub_logp"].items():
         lines.append(f"{k}\t{v}")
 
-    DST.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    size_mb = DST.stat().st_size / (1024 * 1024)
-    print(f"Exported {DST.relative_to(ROOT)} ({size_mb:.2f} MB, {len(lines):,} lines)")
+    dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    size_mb = dst.stat().st_size / (1024 * 1024)
+    label = dst.relative_to(ROOT) if dst.is_relative_to(ROOT) else dst
+    print(f"Exported {label} ({args.name} {version}, {size_mb:.2f} MB, {len(lines):,} lines)")
 
 
 if __name__ == "__main__":

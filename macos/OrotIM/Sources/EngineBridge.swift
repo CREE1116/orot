@@ -14,17 +14,34 @@ final class EngineBridge {
     private var lastMarkedText: String = ""
     private weak var lastClient: (AnyObject & IMKTextInput)?
     private var lastPersonalSave = Date.distantPast
-    private let personalURL: URL = {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/orot", isDirectory: true)
-            .appendingPathComponent("personal.tsv")
-    }()
+    private let supportDir: URL
+    private let personalURL: URL
+    private let hotSwapModelURL: URL
+    private var modelDirWatcher: DispatchSourceFileSystemObject?
+    private var modelDirFD: Int32 = -1
+    private var reloadWork: DispatchWorkItem?
+    private var lastModelStamp: (mtime: Date, size: UInt64)?
 
     // Caps Lock 길게 누르기 판정용 (입력기엔 F19 keyUp이 안 올 수 있으므로 실제 키 상태 확인)
     private var capsHoldWork: DispatchWorkItem?
 
     private init() {
-        let modelPath = Bundle.main.url(forResource: "orot_v2", withExtension: "dat")?.path
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/orot", isDirectory: true)
+        let pURL = dir.appendingPathComponent("personal.tsv")
+        let mURL = dir.appendingPathComponent("model.orot")
+        self.supportDir = dir
+        self.personalURL = pURL
+        self.hotSwapModelURL = mURL
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let modelPath: String?
+        if FileManager.default.fileExists(atPath: mURL.path) {
+            modelPath = mURL.path
+        } else if let bundledOrot = Bundle.main.url(forResource: "model", withExtension: "orot")?.path {
+            modelPath = bundledOrot
+        } else {
+            modelPath = Bundle.main.url(forResource: "orot_v2", withExtension: "dat")?.path
+        }
         let created: OpaquePointer?
         if let modelPath {
             created = modelPath.withCString { orot_engine_new_with_model($0) }
@@ -35,11 +52,15 @@ final class EngineBridge {
             fatalError("Failed to initialize Rust OrotEngine")
         }
         self.handle = h
-        settings.modelLoaded = orot_engine_has_model(h)
+        if modelPath == mURL.path {
+            lastModelStamp = fileStamp(for: mURL)
+        }
+        refreshModelStatus()
         if settings.modelLoaded, FileManager.default.fileExists(atPath: personalURL.path) {
             personalURL.path.withCString { _ = orot_engine_load_personal(h, $0) }
         }
         settings.learnedWordCount = Int(orot_engine_personal_count(h))
+        startWatchingHotSwapModel()
         if !settings.isKorean {
             let res = orot_engine_set_mode(h, UInt8(OROT_MODE_ENGLISH))
             orot_result_free(res)
@@ -67,7 +88,94 @@ final class EngineBridge {
     }
 
     deinit {
+        modelDirWatcher?.cancel()
         orot_engine_free(handle)
+    }
+
+    private func fileStamp(for url: URL) -> (mtime: Date, size: UInt64)? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let mtime = attrs[.modificationDate] as? Date,
+              let size = attrs[.size] as? UInt64 else { return nil }
+        return (mtime, size)
+    }
+
+    private func refreshModelStatus() {
+        let loaded = orot_engine_has_model(handle)
+        settings.modelLoaded = loaded
+        if loaded, let raw = orot_engine_model_label(handle) {
+            defer { orot_string_free(raw) }
+            settings.modelLabel = String(cString: raw)
+        } else {
+            settings.modelLabel = ""
+        }
+    }
+
+    private func startWatchingHotSwapModel() {
+        let fd = open(supportDir.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        modelDirFD = fd
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .rename, .attrib],
+            queue: .main
+        )
+        source.setEventHandler { [weak self] in
+            self?.scheduleHotSwapCheck()
+        }
+        source.setCancelHandler { [weak self] in
+            guard let self, self.modelDirFD >= 0 else { return }
+            close(self.modelDirFD)
+            self.modelDirFD = -1
+        }
+        modelDirWatcher = source
+        source.resume()
+    }
+
+    private func scheduleHotSwapCheck() {
+        reloadWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            guard let stamp = self.fileStamp(for: self.hotSwapModelURL) else { return }
+            if let prev = self.lastModelStamp, prev.mtime == stamp.mtime && prev.size == stamp.size {
+                return
+            }
+            if self.reloadModel(from: self.hotSwapModelURL) {
+                self.lastModelStamp = stamp
+            }
+        }
+        reloadWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    @discardableResult
+    func reloadModel(from url: URL) -> Bool {
+        let rc = url.path.withCString { orot_engine_reload_model(handle, $0) }
+        guard rc == 0 else { return false }
+        refreshModelStatus()
+        settings.learnedWordCount = Int(orot_engine_personal_count(handle))
+        return true
+    }
+
+    func installHotSwapModel(from sourceURL: URL) -> Bool {
+        try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
+        let tmpURL = supportDir.appendingPathComponent(".model.orot.tmp")
+        try? FileManager.default.removeItem(at: tmpURL)
+        do {
+            try FileManager.default.copyItem(at: sourceURL, to: tmpURL)
+            if FileManager.default.fileExists(atPath: hotSwapModelURL.path) {
+                _ = try FileManager.default.replaceItemAt(hotSwapModelURL, withItemAt: tmpURL)
+            } else {
+                try FileManager.default.moveItem(at: tmpURL, to: hotSwapModelURL)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: tmpURL)
+            return false
+        }
+        let ok = reloadModel(from: hotSwapModelURL)
+        if ok {
+            lastModelStamp = fileStamp(for: hotSwapModelURL)
+        }
+        return ok
     }
 
     func activate(client: IMKTextInput?) {

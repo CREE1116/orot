@@ -86,6 +86,12 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    var modelLabel: String = "" {
+        didSet {
+            if oldValue != modelLabel { objectWillChange.send() }
+        }
+    }
+
     var learnedWordCount: Int = 0 {
         didSet {
             if oldValue != learnedWordCount { objectWillChange.send() }

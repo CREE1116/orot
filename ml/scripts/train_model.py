@@ -33,17 +33,56 @@ CHOSEONG_SLANG = [
     "ㅊㅋ", "ㅂㅂ", "ㅃㅇ", "ㅎㅇ", "ㅇㅈ", "ㄹㅇ", "ㅁㅊ",
 ]
 
+KO_SHIFT_KEYS = set("QWERTOP")
+
 KO_SUFFIXES = [
     "은", "는", "이", "가", "을", "를", "의", "에", "에서", "에게", "에게서",
     "에다가", "에다", "로", "으로", "와", "과", "도", "만", "까지", "부터",
     "처럼", "보다", "마다", "조차", "밖에", "뿐", "이나", "나", "이랑", "랑",
     "하고", "이고", "고", "며", "하면서", "해서", "해", "해요", "했다", "했어",
-    "한다", "하면", "입니다", "이에요", "예요", "이다", "다", "요", "네요",
-    "군요", "지요", "죠", "네", "지", "게", "기", "는데", "인데", "인데요",
-    "거든", "든", "지만", "지만요", "까지도", "에서도", "으로는", "으로도",
-    "에서는", "에게는", "한테", "한테서", "께", "께서", "야", "아", "어",
-    "할", "하는", "된", "되는", "된다", "됐다", "됐어", "됨", "함",
+    "했지", "했는데", "했던", "했으면", "했잖아", "한다", "하면", "할게", "할래",
+    "하게", "하니", "하는", "할", "함", "입니다", "이에요", "예요", "이다", "다",
+    "요", "네요", "군요", "지요", "죠", "네", "지", "게", "기", "는데", "인데",
+    "인데요", "인지", "인가", "거든", "든", "지만", "지만요", "까지도", "에서도",
+    "으로는", "으로도", "에서는", "에게는", "한테", "한테서", "께", "께서", "야",
+    "이야", "아", "어", "된", "되는", "된다", "됐다", "됐어", "됨", "되고",
+    "되어", "잖아", "니까", "만큼", "들", "들이", "들을", "들의", "들도", "들에",
 ]
+
+
+def norm_ko_keys(keys: str) -> str:
+    """한글 키 4-gram용 정규화: 쌍자음/ㅒ/ㅖ Shift 키(QWERTOP)는 대문자 보존."""
+    return "".join(c if c in KO_SHIFT_KEYS else c.lower() for c in keys)
+
+
+def add_key_ngrams(gram_counts: dict[str, float], keys: str, weight: float, preserve_ko_shift: bool = False) -> None:
+    normed = norm_ko_keys(keys) if preserve_ko_shift else keys.lower()
+    seq = "^" + normed + "$"
+    L = len(seq)
+    for i in range(1, L):
+        for n in range(1, 5):
+            if i + 1 < n:
+                break
+            gram = seq[i + 1 - n : i + 1]
+            gram_counts[gram] = gram_counts.get(gram, 0.0) + weight
+
+
+def add_syllable_ngrams(
+    uni: dict[str, float],
+    bi: dict[str, float],
+    tri: dict[str, float],
+    word: str,
+    weight: float,
+) -> None:
+    seq = "^" + word + "$"
+    for i in range(1, len(seq)):
+        s = seq[i]
+        uni[s] = uni.get(s, 0.0) + weight
+        bg = seq[i - 1 : i + 1]
+        bi[bg] = bi.get(bg, 0.0) + weight
+        if i >= 2:
+            tg = seq[i - 2 : i + 1]
+            tri[tg] = tri.get(tg, 0.0) + weight
 
 
 def word_hash(w: str) -> int:
@@ -55,26 +94,6 @@ def word_hash(w: str) -> int:
 
 def sent_bucket(s: str) -> int:
     return int(hashlib.sha256(s.encode("utf-8")).hexdigest()[:8], 16) % 10
-
-
-def add_key_ngrams(gram_counts: dict[str, float], keys: str, weight: float) -> None:
-    seq = "^" + keys.lower() + "$"
-    L = len(seq)
-    for i in range(1, L):
-        for n in range(1, 5):
-            if i + 1 < n:
-                break
-            gram = seq[i + 1 - n : i + 1]
-            gram_counts[gram] = gram_counts.get(gram, 0.0) + weight
-
-
-def add_syllable_ngrams(uni: dict[str, float], bi: dict[str, float], word: str, weight: float) -> None:
-    seq = "^" + word + "$"
-    for i in range(1, len(seq)):
-        s = seq[i]
-        uni[s] = uni.get(s, 0.0) + weight
-        bg = seq[i - 1 : i + 1]
-        bi[bg] = bi.get(bg, 0.0) + weight
 
 
 def is_adjacent(a: str, b: str) -> bool:
@@ -153,6 +172,7 @@ def train_one(
     en_grams: dict[str, float] = {}
     syll_uni: dict[str, float] = {}
     syll_bi: dict[str, float] = {}
+    syll_tri: dict[str, float] = {}
     ko_vocab: dict[str, float] = {}
     en_vocab: dict[str, float] = {}
 
@@ -167,8 +187,8 @@ def train_one(
         if not HANGUL_ONLY_RE.match(w) or (word_hash(w) % 10 in excluded_word_buckets):
             continue
         wt = math.log1p(freq)
-        add_key_ngrams(ko_grams, text_to_keys(w), wt)
-        add_syllable_ngrams(syll_uni, syll_bi, w, wt)
+        add_key_ngrams(ko_grams, text_to_keys(w), wt, preserve_ko_shift=True)
+        add_syllable_ngrams(syll_uni, syll_bi, syll_tri, w, wt)
         ko_vocab[w] = ko_vocab.get(w, 0.0) + freq
 
     # 2. en_50k.txt (구어체/자막 영문)
@@ -202,7 +222,12 @@ def train_one(
             if scaled_freq < 2.0:
                 break
             wt = math.log1p(scaled_freq)
-            add_key_ngrams(en_grams, w, wt)
+            # 웹/IT 약어(fpga, html, http 등)는 en_vocab(어휘 사전)에는 유지하되,
+            # 일반 영어 철자 4-gram(en_grams)은 모음이 있고 3연속 자음 시작/4연속 자음이 아닌 자연어 단어만 반영
+            has_vowel = any(c in "aeiouy" for c in w)
+            bad_web_abbr = (not has_vowel) or bool(re.match(r"^[^aeiouy]{3,}", w)) or bool(re.search(r"[^aeiouy]{4,}", w))
+            if not bad_web_abbr:
+                add_key_ngrams(en_grams, w, wt * 0.5)
             en_vocab[w] = en_vocab.get(w, 0.0) + scaled_freq
             web_added += 1
             if web_added >= 60_000:
@@ -233,8 +258,8 @@ def train_one(
 
     for tok, cnt in aihub_tok_counts.items():
         wt = math.log1p(cnt) * 1.5
-        add_key_ngrams(ko_grams, text_to_keys(tok), wt)
-        add_syllable_ngrams(syll_uni, syll_bi, tok, wt)
+        add_key_ngrams(ko_grams, text_to_keys(tok), wt, preserve_ko_shift=True)
+        add_syllable_ngrams(syll_uni, syll_bi, syll_tri, tok, wt)
         ko_vocab[tok] = ko_vocab.get(tok, 0.0) + cnt * 2.0
 
     # 경량화 필터링: 어절 바이그램(빈도 >= 2), 어절 경계 음절 바이그램(빈도 >= 3)
@@ -243,7 +268,7 @@ def train_one(
 
     # 4. 채팅 초성
     for cs in CHOSEONG_SLANG:
-        add_key_ngrams(ko_grams, text_to_keys(cs), math.log1p(20000))
+        add_key_ngrams(ko_grams, text_to_keys(cs), math.log1p(20000), preserve_ko_shift=True)
 
     # 5. 어휘 로그 확률 변환 (빈도 2 이상만 유지해 모델 크기 경량화)
     ko_tot = sum(ko_vocab.values()) + len(ko_vocab)
@@ -259,23 +284,26 @@ def train_one(
         if c >= 2.0
     }
 
-    # 6. 경량화 필터링
+    # 6. 경량화 필터링 (음절 3-gram은 가중 빈도 >= 5.0만 유지해 메모리/속도 최적화)
     ko_grams_out = {g: round(v, 2) for g, v in ko_grams.items() if v >= 1.5}
     en_grams_out = {g: round(v, 2) for g, v in en_grams.items() if v >= 1.5}
     syll_uni_out = {s: round(v, 2) for s, v in syll_uni.items() if v >= 1.0}
     syll_bi_out = {bg: round(v, 2) for bg, v in syll_bi.items() if v >= 2.5}
+    syll_tri_out = {tg: round(v, 2) for tg, v in syll_tri.items() if v >= 5.0}
 
     model = {
         "meta": {
-            "version": "v2_oof" if oof_mode else "v2_full",
+            "version": "v3_oof" if oof_mode else "v3_full",
             "beta_key": 30.0,
             "beta_syll": 15.0,
+            "beta_syll_tri": 10.0,
             "aihub_clean_sents": used_sents,
         },
         "ko_key_grams": ko_grams_out,
         "en_key_grams": en_grams_out,
         "syll_uni": syll_uni_out,
         "syll_bi": syll_bi_out,
+        "syll_tri": syll_tri_out,
         "word_bi": word_bi_out,
         "bound_syll_bi": bound_bi_out,
         "ko_word_logp": ko_word_logp,
@@ -289,7 +317,8 @@ def train_one(
     print(
         f"Saved {out_path.name} ({out_path.stat().st_size/1024/1024:.2f} MB) | "
         f"sents={used_sents:,}, ko_grams={len(ko_grams_out):,}, "
-        f"syll_bi={len(syll_bi_out):,}, ko_vocab={len(ko_word_logp):,}"
+        f"syll_bi={len(syll_bi_out):,}, syll_tri={len(syll_tri_out):,}, "
+        f"ko_vocab={len(ko_word_logp):,}"
     )
 
 

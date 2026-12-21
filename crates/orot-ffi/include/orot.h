@@ -66,6 +66,10 @@ char *orot_engine_dump_personal(const OrotEngineHandle *handle);
 bool orot_engine_remove_personal(OrotEngineHandle *handle, const char *key);
 void orot_engine_clear_personal(OrotEngineHandle *handle);
 
+int32_t orot_engine_reload_model(OrotEngineHandle *handle, const char *path);
+char *orot_engine_model_label(const OrotEngineHandle *handle);
+char *orot_engine_model_version(const OrotEngineHandle *handle);
+
 #ifdef __cplusplus
 }
 #endif

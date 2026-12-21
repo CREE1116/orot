@@ -76,11 +76,17 @@ def build_oof_examples(rng: random.Random) -> list[tuple[str, str, str, list[tup
         elif h != 0:
             en_in.append((w, freq))
 
-    # 1) 진짜 OOV 정상 한국어 (빈도 상위 + 중위 골고루) -> Keep 정답! (lex_ko 폭주 원천 차단!)
+    # 1) 진짜 OOV 정상 한국어 (빈도 상위 + 중위 골고루) -> Keep 정답!
     for w, _ in ko_oof[:700]:
         examples.append((text_to_keys(w), "KO", w, [], "keep_ko_oof"))
     for w, _ in rng.sample(ko_oof[700:], min(400, max(0, len(ko_oof) - 700))):
         examples.append((text_to_keys(w), "KO", w, [], "keep_ko_oof"))
+    # 미등록 한글 + 조사 -> Keep (미드드에게 -> alemem에게 같은 가짜 영단어 오분절 원천 차단!)
+    ko_sufs_keep = ["에게", "에서", "을", "를", "가", "이", "은", "는", "으로", "하고"]
+    for w, _ in rng.sample(ko_oof[:2000], 150):
+        if len(w) >= 2:
+            sf = rng.choice(ko_sufs_keep)
+            examples.append((text_to_keys(w + sf), "KO", w + sf, [], "keep_ko_oof_suf"))
     # 정상 한글 (사전 내)도 일부 포함
     for w, _ in rng.sample(ko_in[:6000], 300):
         examples.append((text_to_keys(w), "KO", w, [], "keep_ko_in"))
@@ -102,6 +108,14 @@ def build_oof_examples(rng: random.Random) -> list[tuple[str, str, str, list[tup
     for w, _ in rng.sample(ko_in[:3500], 200):
         if len(text_to_keys(w)) >= 2:
             examples.append((text_to_keys(w), "EN", w, [], "switch"))
+    # OOF(사전 미등록) 한글 단어를 영타로 친 경우 EN->KO 전환 학습
+    en_all_set = {w.lower() for w, _ in en_in} | {w.lower() for w, _ in en_oof}
+    ko_oof_switch_pool = [
+        w for w, _ in ko_oof[:3000]
+        if len(text_to_keys(w)) >= 4 and text_to_keys(w).lower() not in en_all_set
+    ]
+    for w in rng.sample(ko_oof_switch_pool, min(200, len(ko_oof_switch_pool))):
+        examples.append((text_to_keys(w), "EN", w, [], "switch_ko_oof"))
     # 2키 한글(영어에 없는 키열: 로, 에, 아, 오, 네, 그, 나, 다, 가, 이 등) EN->KO 전환 학습
     ko_2key = [w for w, _ in ko_in[:1500] if len(text_to_keys(w)) == 2 and text_to_keys(w) not in ("to", "do", "go", "so", "an", "in", "on", "is", "it", "of", "or", "no", "me", "my", "we", "he", "up", "by", "at", "as")]
     for w in rng.sample(ko_2key, min(80, len(ko_2key))):
@@ -181,6 +195,11 @@ def build_oof_examples(rng: random.Random) -> list[tuple[str, str, str, list[tup
     examples.extend(t1_pool[:550])
     examples.extend(t2_pool[:550])
 
+    # 끝 2키 음절 반복 오타 합성 (예: 믿은게게 -> 믿은게, 출근했지지 -> 출근했지)
+    dup_pool = [w for w, _ in ko_in[:4000] if len(w) >= 3 and len(text_to_keys(w[-1])) == 2 and w[-1] != w[-2]]
+    for w in rng.sample(dup_pool, min(80, len(dup_pool))):
+        examples.append((text_to_keys(w + w[-1]), "KO", w, [], "typo_syll_dup"))
+
     rng.shuffle(examples)
     return examples
 
@@ -189,7 +208,7 @@ def asymmetric_cost(gold_text: str, keep_text: str, pred_text: str) -> float:
     if pred_text == gold_text:
         return 0.0
     if gold_text == keep_text:
-        return 24.0  # 정상 입력 오탐에 강력한 비대칭 페널티 (목표 <= 0.10%)
+        return 26.0  # 정상 입력 오탐에 강력한 비대칭 페널티 (목표 <= 0.10%)
     if pred_text == keep_text:
         return 1.0
     return 4.5

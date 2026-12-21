@@ -325,8 +325,18 @@ struct OrotSettingsView: View {
                 HStack {
                     Text("자동 전환 · 오타 모델")
                     Spacer()
-                    Text(store.modelLoaded ? "활성 (orot_v2)" : "미로드")
+                    Text(store.modelLoaded ? "활성 (\(store.modelLabel.isEmpty ? "orot" : store.modelLabel))" : "미로드")
                         .foregroundStyle(store.modelLoaded ? .green : .secondary)
+                    Button("교체…") {
+                        let panel = NSOpenPanel()
+                        panel.title = "오롯 모델(.orot) 선택"
+                        panel.canChooseFiles = true
+                        panel.canChooseDirectories = false
+                        panel.allowsMultipleSelection = false
+                        if panel.runModal() == .OK, let url = panel.url {
+                            _ = EngineBridge.shared.installHotSwapModel(from: url)
+                        }
+                    }
                 }
                 HStack {
                     Text("활성 앱 프로파일")

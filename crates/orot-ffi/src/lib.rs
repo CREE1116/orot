@@ -523,3 +523,60 @@ pub unsafe extern "C" fn orot_engine_clear_personal(handle: *mut OrotEngineHandl
         ml.clear_personal();
     }
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_reload_model(
+    handle: *mut OrotEngineHandle,
+    path: *const c_char,
+) -> i32 {
+    let (Some(h), false) = (handle.as_mut(), path.is_null()) else {
+        return -1;
+    };
+    let Ok(p) = CStr::from_ptr(path).to_str() else {
+        return -1;
+    };
+    let advisor = h.inner.advisor_mut();
+    match advisor.inner.as_mut() {
+        Some(ml) => match ml.reload_from_path(p) {
+            Ok(()) => 0,
+            Err(_) => -1,
+        },
+        None => match OrotAdvisor::load_from_path(p) {
+            Ok(ml) => {
+                advisor.inner = Some(ml);
+                0
+            }
+            Err(_) => -1,
+        },
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_model_label(
+    handle: *const OrotEngineHandle,
+) -> *mut c_char {
+    let Some(ml) = handle
+        .as_ref()
+        .and_then(|h| h.inner.advisor().inner.as_ref())
+    else {
+        return ptr::null_mut();
+    };
+    CString::new(ml.model_label())
+        .map(|c| c.into_raw())
+        .unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_model_version(
+    handle: *const OrotEngineHandle,
+) -> *mut c_char {
+    let Some(ml) = handle
+        .as_ref()
+        .and_then(|h| h.inner.advisor().inner.as_ref())
+    else {
+        return ptr::null_mut();
+    };
+    CString::new(ml.model_version())
+        .map(|c| c.into_raw())
+        .unwrap_or(ptr::null_mut())
+}

@@ -52,7 +52,8 @@ use crate::types::{
     Suggestion, SuggestionReason,
 };
 
-pub const NUM_FEATURES: usize = 29;
+pub const NUM_FEATURES: usize = 32;
+const SYLL_CENTER: f32 = -5.5;
 
 const DEFAULT_WEIGHTS: [f32; NUM_FEATURES] = [
     1.0, 0.85, 1.0, 1.0, 1.0, 1.0,
@@ -60,7 +61,7 @@ const DEFAULT_WEIGHTS: [f32; NUM_FEATURES] = [
     -1.2, -3.8, -0.6, -6.0, 1.0, 2.2,
     1.8, 0.4, -2.5, -2.0, -3.5,
     -1.5, 1.5, 0.8,
-    1.2, 0.5, -3.0,
+    1.2, 0.5, -3.0, -4.0, -3.0, -4.0,
 ];
 
 #[derive(Debug, Clone)]
@@ -70,6 +71,7 @@ struct BeamState {
     seg_len: u8,
     last3: [u8; 3],
     last3_len: u8,
+    prev_syll: char,
     last_syll: char,
     hst: HangulStage,
     edits: u8,
@@ -81,13 +83,30 @@ struct BeamState {
 }
 
 #[inline]
+fn norm_key_for_lang(b: u8, lang: u8) -> u8 {
+    if lang == 0 && matches!(b, b'Q' | b'W' | b'E' | b'R' | b'T' | b'O' | b'P') {
+        b
+    } else {
+        b.to_ascii_lowercase()
+    }
+}
+
+/// 6비트 문자 코드 (1..=36) -> 4키를 u32(24비트)에 무충돌 패킹!
+#[inline]
 fn char_code(b: u8) -> u32 {
     match b {
         b'a'..=b'z' => (b - b'a') as u32 + 1,
+        b'Q' => 27,
+        b'W' => 28,
+        b'E' => 29,
+        b'R' => 30,
+        b'T' => 31,
+        b'O' => 32,
+        b'P' => 33,
         b'A'..=b'Z' => (b - b'A') as u32 + 1,
-        b'^' => 27,
-        b'$' => 28,
-        _ => 29,
+        b'^' => 34,
+        b'$' => 35,
+        _ => 36,
     }
 }
 
@@ -95,7 +114,7 @@ fn char_code(b: u8) -> u32 {
 fn pack_gram(bytes: &[u8]) -> u32 {
     let mut acc = 0u32;
     for &b in bytes {
-        acc = (acc << 5) | char_code(b);
+        acc = (acc << 6) | char_code(b);
     }
     acc
 }
@@ -113,8 +132,11 @@ struct RecombKey {
 }
 
 pub struct OrotAdvisor {
+    model_name: String,
+    model_version: String,
     beta_key: f32,
     beta_syll: f32,
+    beta_syll_tri: f32,
     weights: [f32; NUM_FEATURES],
 
     ko_grams: FastMap<u32, f32>,
@@ -125,7 +147,12 @@ pub struct OrotAdvisor {
     syll_uni: FastMap<char, f32>,
     syll_bi: FastMap<(char, char), f32>,
     syll_ctx: FastMap<char, f32>,
+    syll_tri: FastMap<(char, char, char), f32>,
+    syll_tri_ctx: FastMap<(char, char), f32>,
     syll_uni_total: f32,
+    p_cho: [f32; 19],
+    p_jung: [[f32; 21]; 19],
+    p_jong: [f32; 28],
 
     word_bi: FastMap<String, f32>,
     bound_syll_bi: FastMap<(char, char), f32>,
@@ -133,6 +160,8 @@ pub struct OrotAdvisor {
 
     ko_word_logp: FastMap<String, f32>,
     en_word_logp: FastMap<String, f32>,
+    en_valid_onsets: FastSet<String>,
+    en_valid_codas: FastSet<String>,
     ko_suffixes: FastSet<String>,
     choseong_keys: FastMap<String, String>,
 
@@ -150,16 +179,21 @@ impl OrotAdvisor {
     }
 
     pub fn load_from_reader<R: BufRead>(reader: R) -> io::Result<Self> {
+        let mut model_name = String::from("orot");
+        let mut model_version = String::from("v2");
         let mut beta_key = 30.0f32;
         let mut beta_syll = 15.0f32;
+        let mut beta_syll_tri = 10.0f32;
         let mut weights = DEFAULT_WEIGHTS;
-        let mut ko_grams: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(35_000, Default::default());
-        let mut en_grams: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(48_000, Default::default());
-        let mut ko_ctx: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(12_000, Default::default());
-        let mut en_ctx: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(15_000, Default::default());
+        let mut ko_grams: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(50_000, Default::default());
+        let mut en_grams: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(55_000, Default::default());
+        let mut ko_ctx: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(15_000, Default::default());
+        let mut en_ctx: FastMap<u32, f32> = FastMap::with_capacity_and_hasher(18_000, Default::default());
         let mut syll_uni: FastMap<char, f32> = FastMap::with_capacity_and_hasher(2_000, Default::default());
-        let mut syll_bi: FastMap<(char, char), f32> = FastMap::with_capacity_and_hasher(28_000, Default::default());
+        let mut syll_bi: FastMap<(char, char), f32> = FastMap::with_capacity_and_hasher(36_000, Default::default());
         let mut syll_ctx: FastMap<char, f32> = FastMap::with_capacity_and_hasher(2_000, Default::default());
+        let mut syll_tri: FastMap<(char, char, char), f32> = FastMap::with_capacity_and_hasher(50_000, Default::default());
+        let mut syll_tri_ctx: FastMap<(char, char), f32> = FastMap::with_capacity_and_hasher(25_000, Default::default());
         let mut word_bi: FastMap<String, f32> = FastMap::with_capacity_and_hasher(32_000, Default::default());
         let mut bound_syll_bi: FastMap<(char, char), f32> = FastMap::with_capacity_and_hasher(24_000, Default::default());
         let mut bound_syll_ctx: FastMap<char, f32> = FastMap::with_capacity_and_hasher(2_000, Default::default());
@@ -185,11 +219,29 @@ impl OrotAdvisor {
             match section.as_str() {
                 "[META]" => {
                     if let Some((k, v)) = line.split_once('\t') {
-                        if let Ok(val) = v.parse::<f32>() {
-                            match k {
-                                "beta_key" => beta_key = val,
-                                "beta_syll" => beta_syll = val,
-                                _ => {}
+                        match k {
+                            "name" => {
+                                let trimmed = v.trim();
+                                if !trimmed.is_empty() {
+                                    model_name = trimmed.to_string();
+                                }
+                            }
+                            "version" => {
+                                let trimmed = v.trim();
+                                if !trimmed.is_empty() {
+                                    model_version = trimmed.to_string();
+                                }
+                            }
+                            "format" => {}
+                            _ => {
+                                if let Ok(val) = v.parse::<f32>() {
+                                    match k {
+                                        "beta_key" => beta_key = val,
+                                        "beta_syll" => beta_syll = val,
+                                        "beta_syll_tri" => beta_syll_tri = val,
+                                        _ => {}
+                                    }
+                                }
                             }
                         }
                     }
@@ -237,6 +289,17 @@ impl OrotAdvisor {
                         if let (Some(c1), Some(c2), Ok(val)) = (it.next(), it.next(), v.parse::<f32>()) {
                             syll_bi.insert((c1, c2), val);
                             *syll_ctx.entry(c1).or_insert(0.0) += val;
+                        }
+                    }
+                }
+                "[SYLL_TRI]" => {
+                    if let Some((tg, v)) = line.split_once('\t') {
+                        let mut it = tg.chars();
+                        if let (Some(c1), Some(c2), Some(c3), Ok(val)) =
+                            (it.next(), it.next(), it.next(), v.parse::<f32>())
+                        {
+                            syll_tri.insert((c1, c2, c3), val);
+                            *syll_tri_ctx.entry((c1, c2)).or_insert(0.0) += val;
                         }
                     }
                 }
@@ -298,12 +361,92 @@ impl OrotAdvisor {
             }
         }
 
+        if ko_grams.is_empty() && en_grams.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid .orot model: empty n-gram tables",
+            ));
+        }
+
         let syll_uni_total: f32 = syll_uni.values().sum();
+
+        // 한글 초성×중성×종성 분해 음운 확률 테이블 자동 구축
+        let mut cho_c = [1.0f32; 19];
+        let mut jung_c = [[1.0f32; 21]; 19];
+        let mut jong_c = [1.0f32; 28];
+        for (&s, &cnt) in &syll_uni {
+            if ('가'..='힣').contains(&s) {
+                let code = (s as u32) - 0xAC00;
+                let ch = (code / 588) as usize;
+                let ju = ((code % 588) / 28) as usize;
+                let jo = (code % 28) as usize;
+                cho_c[ch] += cnt;
+                jung_c[ch][ju] += cnt;
+                jong_c[jo] += cnt;
+            }
+        }
+        let cho_tot: f32 = cho_c.iter().sum();
+        let mut p_cho = [0.0f32; 19];
+        for i in 0..19 {
+            p_cho[i] = cho_c[i] / cho_tot;
+        }
+        let mut p_jung = [[0.0f32; 21]; 19];
+        for i in 0..19 {
+            let row_tot: f32 = jung_c[i].iter().sum();
+            for j in 0..21 {
+                p_jung[i][j] = jung_c[i][j] / row_tot;
+            }
+        }
+        let jong_tot: f32 = jong_c.iter().sum();
+        let mut p_jong = [0.0f32; 28];
+        for j in 0..28 {
+            p_jong[j] = jong_c[j] / jong_tot;
+        }
+
+        // 영어 유효 시작/끝 자음군(onset/coda) 자동 추출
+        let mut onset_cnt: FastMap<String, u32> = FastMap::default();
+        let mut coda_cnt: FastMap<String, u32> = FastMap::default();
+        for (w, &lp) in &en_word_logp {
+            let b = w.as_bytes();
+            if lp > -11.0
+                && b.len() >= 3
+                && b.iter().any(|&c| matches!(c, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'))
+            {
+                let mut i = 0usize;
+                while i < b.len() && !matches!(b[i], b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
+                    i += 1;
+                }
+                if i >= 2 {
+                    *onset_cnt.entry(w[..i].to_string()).or_insert(0) += 1;
+                }
+                let mut j = b.len();
+                while j > 0 && !matches!(b[j - 1], b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
+                    j -= 1;
+                }
+                if b.len() - j >= 2 {
+                    *coda_cnt.entry(w[j..].to_string()).or_insert(0) += 1;
+                }
+            }
+        }
+        let en_valid_onsets: FastSet<String> = onset_cnt
+            .into_iter()
+            .filter(|&(_, v)| v >= 3)
+            .map(|(k, _)| k)
+            .collect();
+        let en_valid_codas: FastSet<String> = coda_cnt
+            .into_iter()
+            .filter(|&(_, v)| v >= 3)
+            .map(|(k, _)| k)
+            .collect();
+
         let channel = ParametricChannel::new(&op_logp, &adj_sub_logp);
 
         Ok(Self {
+            model_name,
+            model_version,
             beta_key,
             beta_syll,
+            beta_syll_tri,
             weights,
             ko_grams,
             en_grams,
@@ -312,12 +455,19 @@ impl OrotAdvisor {
             syll_uni,
             syll_bi,
             syll_ctx,
+            syll_tri,
+            syll_tri_ctx,
             syll_uni_total,
+            p_cho,
+            p_jung,
+            p_jong,
             word_bi,
             bound_syll_bi,
             bound_syll_ctx,
             ko_word_logp,
             en_word_logp,
+            en_valid_onsets,
+            en_valid_codas,
             ko_suffixes,
             choseong_keys,
             channel,
@@ -325,6 +475,32 @@ impl OrotAdvisor {
             mid_margin: 8.5,
             beam_slots: [12, 16, 8],
         })
+    }
+
+    pub fn model_name(&self) -> &str {
+        &self.model_name
+    }
+
+    pub fn model_version(&self) -> &str {
+        &self.model_version
+    }
+
+    pub fn model_label(&self) -> String {
+        if self.model_name.is_empty() {
+            self.model_version.clone()
+        } else if self.model_version.is_empty() {
+            self.model_name.clone()
+        } else {
+            format!("{} {}", self.model_name, self.model_version)
+        }
+    }
+
+    /// 새 모델(.orot / 구형 .dat)을 검증 후 개인화 데이터를 보존하며 원자적으로 교체한다.
+    pub fn reload_from_path<P: AsRef<Path>>(&mut self, path: P) -> io::Result<()> {
+        let mut next = Self::load_from_path(path)?;
+        std::mem::swap(&mut next.personal, &mut self.personal);
+        *self = next;
+        Ok(())
     }
 
     pub fn set_weights(&mut self, w: [f32; NUM_FEATURES]) {
@@ -369,7 +545,7 @@ impl OrotAdvisor {
         let mut buf = [0u8; 4];
         let l = last3_len as usize;
         buf[..l].copy_from_slice(&last3[..l]);
-        buf[l] = next_b.to_ascii_lowercase();
+        buf[l] = norm_key_for_lang(next_b, lang);
         let total_len = l + 1;
 
         let (g_map, c_map) = if lang == 0 {
@@ -378,12 +554,11 @@ impl OrotAdvisor {
             (&self.en_grams, &self.en_ctx)
         };
         let beta = self.beta_key;
-        let mut p = 1.0f32 / 28.0;
+        let mut p = 1.0f32 / if lang == 0 { 35.0 } else { 28.0 };
         for n in 1..=total_len {
             let start = total_len - n;
             let ctx = pack_gram(&buf[start..total_len - 1]);
             let Some(&c_c) = c_map.get(&ctx) else {
-                // 컨텍스트가 0이면 더 긴 컨텍스트도 0 -> 즉시 조기 종료!
                 break;
             };
             let gram = pack_gram(&buf[start..total_len]);
@@ -403,7 +578,7 @@ impl OrotAdvisor {
         let mut tot = 0.0f32;
         for &b in keys {
             tot += self.step_key_logp(&last3, last3_len, b, lang);
-            Self::push_last3(&mut last3, &mut last3_len, b.to_ascii_lowercase());
+            Self::push_last3(&mut last3, &mut last3_len, norm_key_for_lang(b, lang));
         }
         if at_end {
             tot += self.step_key_logp(&last3, last3_len, b'$', lang);
@@ -423,14 +598,95 @@ impl OrotAdvisor {
         }
     }
 
+    fn is_bad_en_cluster(&self, low: &str) -> bool {
+        let b = low.as_bytes();
+        let n = b.len();
+        let mut i = 0usize;
+        while i < n && !matches!(b[i], b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
+            i += 1;
+        }
+        if i >= 2 && !self.en_valid_onsets.contains(&low[..i]) {
+            return true;
+        }
+        let mut j = n;
+        while j > 0 && !matches!(b[j - 1], b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
+            j -= 1;
+        }
+        if n - j >= 2 && !self.en_valid_codas.contains(&low[j..]) {
+            return true;
+        }
+        let mut run = 0usize;
+        for &c in b {
+            if matches!(c, b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
+                run = 0;
+            } else {
+                run += 1;
+                if run >= 4 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     #[inline]
-    fn step_syll_logp(&self, prev_s: char, cur_s: char) -> f32 {
+    fn step_syll_logp(&self, prev2_s: char, prev_s: char, cur_s: char) -> f32 {
         let beta = self.beta_syll;
-        let uni_tot = self.syll_uni_total + 2500.0;
-        let p_uni = (self.syll_uni.get(&cur_s).copied().unwrap_or(0.0) + 0.5) / uni_tot;
-        let c_bi = self.syll_bi.get(&(prev_s, cur_s)).copied().unwrap_or(0.0);
-        let c_ctx = self.syll_ctx.get(&prev_s).copied().unwrap_or(0.0);
-        ((c_bi + beta * p_uni) / (c_ctx + beta)).ln()
+        let c_uni = self.syll_uni.get(&cur_s).copied().unwrap_or(0.0);
+        let mut p = if ('가'..='힣').contains(&cur_s) {
+            let code = (cur_s as u32) - 0xAC00;
+            let ch = (code / 588) as usize;
+            let ju = ((code % 588) / 28) as usize;
+            let jo = (code % 28) as usize;
+            let pf = self.p_cho[ch] * self.p_jung[ch][ju] * self.p_jong[jo];
+            let alpha_f = 0.15 * self.syll_uni_total;
+            (c_uni + alpha_f * pf) / (self.syll_uni_total + alpha_f)
+        } else {
+            (c_uni + 5.0) / (self.syll_uni_total + 12500.0)
+        };
+        if let Some(&c_ctx) = self.syll_ctx.get(&prev_s) {
+            let c_bi = self.syll_bi.get(&(prev_s, cur_s)).copied().unwrap_or(0.0);
+            let beta_eff = beta.max(0.05 * c_ctx);
+            p = (c_bi + beta_eff * p) / (c_ctx + beta_eff);
+        }
+        if prev2_s != '\0' {
+            if let Some(&tri_ctx) = self.syll_tri_ctx.get(&(prev2_s, prev_s)) {
+                let c_tri = self.syll_tri.get(&(prev2_s, prev_s, cur_s)).copied().unwrap_or(0.0);
+                let bt = self.beta_syll_tri;
+                let bt_eff = bt.max(0.05 * tri_ctx);
+                p = (c_tri + bt_eff * p) / (tri_ctx + bt_eff);
+            }
+        }
+        p.ln() - SYLL_CENTER
+    }
+
+    fn morph_ko_vocab_logp(&self, word: &str) -> (Option<f32>, bool) {
+        if let Some(&wl) = self.ko_word_logp.get(word) {
+            return (Some(wl), false);
+        }
+        let chars: Vec<char> = word.chars().collect();
+        let n = chars.len();
+        if n >= 2 {
+            for suf_len in [3usize, 2, 1] {
+                if n > suf_len {
+                    let split_byte = word
+                        .char_indices()
+                        .nth(n - suf_len)
+                        .map(|(idx, _)| idx)
+                        .unwrap_or(word.len());
+                    let stem = &word[..split_byte];
+                    let suf = &word[split_byte..];
+                    if self.ko_suffixes.contains(suf) {
+                        if let Some(&sw) = self.ko_word_logp.get(stem) {
+                            if sw > -12.5 {
+                                return (Some(sw), true);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (None, false)
     }
 
     fn word_context_scores(&self, prev_ko: &str, cand_text: &str, cand_mode: Mode) -> (f32, f32) {
@@ -499,13 +755,15 @@ impl OrotAdvisor {
 
         let mut new_last3 = st.last3;
         let mut new_last3_len = st.last3_len;
-        Self::push_last3(&mut new_last3, &mut new_last3_len, emit_b.to_ascii_lowercase());
+        Self::push_last3(&mut new_last3, &mut new_last3_len, norm_key_for_lang(emit_b, st.lang));
 
+        let mut new_prev_syll = st.prev_syll;
         let mut new_last_syll = st.last_syll;
         let new_hst = if st.lang == 0 {
             let (nh, closed_s) = step_hangul_stage(st.hst, emit_b);
             if let Some(cs) = closed_s {
-                feats[1] += self.step_syll_logp(new_last_syll, cs);
+                feats[1] += self.step_syll_logp(new_prev_syll, new_last_syll, cs);
+                new_prev_syll = new_last_syll;
                 new_last_syll = cs;
             }
             nh
@@ -526,6 +784,7 @@ impl OrotAdvisor {
             seg_len,
             last3: new_last3,
             last3_len: new_last3_len,
+            prev_syll: new_prev_syll,
             last_syll: new_last_syll,
             hst: new_hst,
             edits: st.edits + add_edit,
@@ -565,6 +824,7 @@ impl OrotAdvisor {
                         seg_len: 0,
                         last3: [0; 3],
                         last3_len: 0,
+                        prev_syll: '\0',
                         last_syll: '^',
                         hst: HangulStage::default(),
                         edits: st.edits,
@@ -579,13 +839,15 @@ impl OrotAdvisor {
 
             let (flushed, extra_broken) = flush_hangul_stage(st.hst);
             let total_broken = st.hst.broken.saturating_add(extra_broken);
+            let mut prev2_s = st.prev_syll;
             let mut last_s = st.last_syll;
             if let Some(fs) = flushed {
-                feats[1] += self.step_syll_logp(last_s, fs);
+                feats[1] += self.step_syll_logp(prev2_s, last_s, fs);
+                prev2_s = last_s;
                 last_s = fs;
             }
             if is_final && last_s != '^' {
-                feats[1] += self.step_syll_logp(last_s, '$');
+                feats[1] += self.step_syll_logp(prev2_s, last_s, '$');
             }
 
             let (rendered, viol) = keys_to_hangul(seg_str);
@@ -595,10 +857,11 @@ impl OrotAdvisor {
 
             feats[15] += viol.len() as f32;
             if viol.is_empty() {
-                let w_lp = self.ko_word_logp.get(&rendered).copied();
+                let (w_lp, is_morph) = self.morph_ko_vocab_logp(&rendered);
+                let scale = if is_morph { 0.85 } else { 1.0 };
                 if is_whole {
                     if let Some(wl) = w_lp {
-                        feats[2] += (3.2 + 0.22 * wl).max(0.3);
+                        feats[2] += (3.2 + 0.22 * wl).max(0.3) * scale;
                     } else if st.edits > 0 {
                         feats[20] += 1.0;
                     }
@@ -606,7 +869,7 @@ impl OrotAdvisor {
                     feats[4] += 3.8;
                 } else if let Some(wl) = w_lp {
                     if rendered.chars().count() >= 2 && wl > -12.0 {
-                        feats[2] += (2.8 + 0.20 * wl).max(0.5);
+                        feats[2] += (2.8 + 0.20 * wl).max(0.5) * scale;
                     } else if rendered.chars().count() < 2 {
                         return None;
                     }
@@ -624,6 +887,7 @@ impl OrotAdvisor {
                 seg_len: 0,
                 last3: [0; 3],
                 last3_len: 0,
+                prev_syll: '\0',
                 last_syll: '^',
                 hst: HangulStage::default(),
                 edits: st.edits,
@@ -637,6 +901,12 @@ impl OrotAdvisor {
             // EN 분절 닫기 (하드코딩 땜질 제거 -> 순수 구조적 특징으로 표현)
             let low = seg_str.to_ascii_lowercase();
             let is_upper = seg_str.len() >= 2 && seg_str.bytes().all(|b| b.is_ascii_uppercase());
+            if seg_str.len() >= 3
+                && !is_upper
+                && !low.bytes().any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'))
+            {
+                feats[29] += 1.0;
+            }
             let ko_broken = !keys_to_hangul(seg_str).1.is_empty();
             if !is_whole {
                 if seg_str.len() < 2 {
@@ -656,16 +926,13 @@ impl OrotAdvisor {
                 }
             }
 
-            if let Some(&wl) = self.en_word_logp.get(&low) {
-                if wl > -11.5 {
-                    feats[3] += (3.5 + 0.25 * wl).max(0.5);
-                } else if !is_whole {
-                    feats[28] += 1.0;
-                    let has_v = low.bytes().any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u'));
-                    if seg_str.len() >= 3 && !has_v && !ko_broken {
-                        return None;
-                    }
-                }
+            let en_known = self
+                .en_word_logp
+                .get(&low)
+                .copied()
+                .filter(|&wl| wl > -11.5);
+            if let Some(wl) = en_known {
+                feats[3] += (3.5 + 0.25 * wl).max(0.5);
             } else if is_upper {
                 feats[3] += 3.2;
             } else if !is_whole {
@@ -674,8 +941,16 @@ impl OrotAdvisor {
                 if seg_str.len() >= 3 && !has_v && !ko_broken {
                     return None;
                 }
-            } else if st.edits > 0 {
-                feats[20] += 1.0;
+            } else {
+                if seg_str.len() >= 3 && !ko_broken {
+                    feats[30] += 1.0;
+                    if self.is_bad_en_cluster(&low) {
+                        feats[31] += 1.0;
+                    }
+                }
+                if st.edits > 0 {
+                    feats[20] += 1.0;
+                }
             }
 
             feats[14] += 1.0;
@@ -687,6 +962,7 @@ impl OrotAdvisor {
                 seg_len: 0,
                 last3: [0; 3],
                 last3_len: 0,
+                prev_syll: '\0',
                 last_syll: '^',
                 hst: HangulStage::default(),
                 edits: st.edits,
@@ -853,19 +1129,20 @@ impl Advisor for OrotAdvisor {
         let mut orig_is_clean_ko = false;
         if ctx.mode == Mode::Korean && ko_viol.is_empty() && !ko_default.is_empty() {
             let mut min_s = 0.0f32;
+            let mut prev2_s = '\0';
             let mut prev_s = '^';
             for ch in ko_default.chars() {
-                let lp = self.step_syll_logp(prev_s, ch);
+                let lp = self.step_syll_logp(prev2_s, prev_s, ch);
                 if lp < min_s {
                     min_s = lp;
                 }
+                prev2_s = prev_s;
                 prev_s = ch;
             }
-            orig_is_clean_ko = min_s > -7.2;
+            orig_is_clean_ko = min_s > (-7.2 - SYLL_CENTER);
         }
 
         // Fast Path: 이미 사전에 등재된 정상 고빈도 단어이고 깨짐이 없으면 오타 전이 스킵!
-        // (한/영 전환과 분절만 탐색해 정상 입력 지연시간을 수십 µs대로 단축)
         let is_known_clean_keep = match ctx.mode {
             Mode::Korean => {
                 ko_viol.is_empty()
@@ -893,6 +1170,7 @@ impl Advisor for OrotAdvisor {
                 seg_len: 0,
                 last3: [b'^', 0, 0],
                 last3_len: 1,
+                prev_syll: '\0',
                 last_syll: '^',
                 hst: HangulStage::default(),
                 edits: 0,
@@ -914,7 +1192,7 @@ impl Advisor for OrotAdvisor {
             let obs_b = kb[i];
             let prev_obs = if i > 0 { Some(kb[i - 1]) } else { None };
             let next_obs = if i + 1 < n { Some(kb[i + 1]) } else { None };
-            let dt_ms: Option<u32> = None; // KeyStroke에 timestamp_ms 추가 시 자동 연결
+            let dt_ms: Option<u32> = None;
 
             let mut expanded = Vec::with_capacity(cur_beam.len() * 2);
             if i >= 2 && n >= 4 {
@@ -929,6 +1207,7 @@ impl Advisor for OrotAdvisor {
                                 seg_len: 0,
                                 last3: [0; 3],
                                 last3_len: 0,
+                                prev_syll: '\0',
                                 last_syll: '^',
                                 hst: HangulStage::default(),
                                 edits: closed.edits,
@@ -975,6 +1254,7 @@ impl Advisor for OrotAdvisor {
                     seg_len: st.seg_len,
                     last3: st.last3,
                     last3_len: st.last3_len,
+                    prev_syll: st.prev_syll,
                     last_syll: st.last_syll,
                     hst: st.hst,
                     edits: st.edits + 1,
@@ -985,13 +1265,50 @@ impl Advisor for OrotAdvisor {
                     score: self.dot(&feats_del),
                 });
 
-                // 5) 도치 (키 2개 소비, 순서 교환)
+                // 4-b) 2키/음절 반복 삭제 (예: 믿은게게 -> 믿은게, rprp -> rp)
+                let sl = st.seg_len as usize;
+                if i + 2 <= n
+                    && sl >= 4
+                    && st.seg_keys[sl - 2] == kb[i]
+                    && st.seg_keys[sl - 1] == kb[i + 1]
+                {
+                    let mut feats_dup = st.feats;
+                    feats_dup[11] += -7.0;
+                    feats_dup[12] += 1.0;
+                    beams[i + 2].push(BeamState {
+                        lang: st.lang,
+                        seg_keys: st.seg_keys,
+                        seg_len: st.seg_len,
+                        last3: st.last3,
+                        last3_len: st.last3_len,
+                        prev_syll: st.prev_syll,
+                        last_syll: st.last_syll,
+                        hst: st.hst,
+                        edits: st.edits + 1,
+                        inserts: st.inserts,
+                        switches: st.switches,
+                        segments: st.segments.clone(),
+                        feats: feats_dup,
+                        score: self.dot(&feats_dup),
+                    });
+                }
+
+                // 5) 도치 (키 2개 소비, 순서 교환) + Shift 지연 (rK -> Rk)
                 if let Some(nb) = next_obs {
                     if obs_b != nb {
                         let tc = self.channel.transpose_cost(obs_b, nb, dt_ms);
                         let s1 = self.emit_key(st, nb, Some(7), tc, 1, 0);
                         let s2 = self.emit_key(&s1, obs_b, None, 0.0, 0, 0);
                         beams[i + 2].push(s2);
+
+                        if obs_b.is_ascii_uppercase() != nb.is_ascii_uppercase() {
+                            if let (Some(sp1), Some(sp2)) = (shift_pair(obs_b), shift_pair(nb)) {
+                                let sdc = self.channel.shift_cost(obs_b, dt_ms) - 0.8;
+                                let sd1 = self.emit_key(st, sp1, Some(6), sdc, 1, 0);
+                                let sd2 = self.emit_key(&sd1, sp2, None, 0.0, 0, 0);
+                                beams[i + 2].push(sd2);
+                            }
+                        }
                     }
                 }
 
@@ -1047,10 +1364,11 @@ impl Advisor for OrotAdvisor {
             if out_mode == ctx.mode {
                 feats[19] = 1.0;
             }
-            if closed.edits > 0 && rendered.chars().count() < orig_syll_len {
+            // 음절 축소 페널티는 실제 키 삭제(ch_del/ch_dtap)에만 적용 (도치 '업데이트도미->업데이트됨' 제외)
+            let has_key_del = feats[9] < 0.0 || feats[11] < 0.0;
+            if has_key_del && rendered.chars().count() < orig_syll_len {
                 let shrink = (orig_syll_len - rendered.chars().count()) as f32;
                 feats[21] = shrink;
-                feats[1] -= 5.5 * shrink;
             }
             if closed.edits > 0 && orig_is_clean_ko {
                 feats[22] = 1.0;
@@ -1090,19 +1408,32 @@ impl Advisor for OrotAdvisor {
             if ctx.mode == Mode::Korean {
                 kf[15] = ko_viol.len() as f32;
                 if ko_viol.is_empty() {
+                    let mut p2 = '\0';
                     let mut ps = '^';
                     for ch in ko_default.chars() {
-                        kf[1] += self.step_syll_logp(ps, ch);
+                        kf[1] += self.step_syll_logp(p2, ps, ch);
+                        p2 = ps;
                         ps = ch;
                     }
-                    kf[1] += self.step_syll_logp(ps, '$');
-                    if let Some(&wl) = self.ko_word_logp.get(&ko_default) {
-                        kf[2] = (3.2 + 0.22 * wl).max(0.3);
+                    kf[1] += self.step_syll_logp(p2, ps, '$');
+                    let (w_lp, is_m) = self.morph_ko_vocab_logp(&ko_default);
+                    if let Some(wl) = w_lp {
+                        kf[2] = (3.2 + 0.22 * wl).max(0.3) * if is_m { 0.85 } else { 1.0 };
                     }
                 }
-            } else if let Some(&wl) = self.en_word_logp.get(&keys_str.to_ascii_lowercase()) {
-                if wl > -11.5 {
-                    kf[3] = (3.5 + 0.25 * wl).max(0.5);
+            } else {
+                let low_k = keys_str.to_ascii_lowercase();
+                let is_up_k = keys_str.len() >= 2 && keys_str.bytes().all(|b| b.is_ascii_uppercase());
+                if n >= 3
+                    && !is_up_k
+                    && !low_k.bytes().any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'))
+                {
+                    kf[29] = 1.0;
+                }
+                if let Some(&wl) = self.en_word_logp.get(&low_k) {
+                    if wl > -11.5 {
+                        kf[3] = (3.5 + 0.25 * wl).max(0.5);
+                    }
                 }
             }
             kf[14] = 1.0;
