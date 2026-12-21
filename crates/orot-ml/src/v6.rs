@@ -535,7 +535,7 @@ impl V6Decoder {
         self.user_guard.clear();
         for line in content.lines() {
             let parts: Vec<&str> = line.split('\t').collect();
-            if let ["EXACT", k, ko, en] = parts.as_slice() {
+            if let ["GUARD", k, ko, en] = parts.as_slice() {
                 if k.len() >= 2
                     && k.len() <= 40
                     && k.bytes().all(|b| b.is_ascii_alphabetic())
@@ -563,7 +563,7 @@ impl V6Decoder {
         let mut items: Vec<(&String, &(u16, u16))> = self.user_guard.iter().collect();
         items.sort_by(|a, b| a.0.cmp(b.0));
         for (k, &(ko, en)) in items {
-            writeln!(f, "EXACT\t{}\t{}.0000\t{}.0000", k, ko, en)?;
+            writeln!(f, "GUARD\t{}\t{}\t{}", k, ko, en)?;
         }
         f.flush()?;
         drop(f);
