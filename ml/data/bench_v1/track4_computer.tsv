@@ -1,0 +1,501 @@
+# init_mode	keys	gold	category
+KO	GetUser 	GetUser 	camelCase
+EN	setState 	setState 	camelCase
+KO	fetchEngine 	fetchEngine 	camelCase
+EN	LoadQuery 	LoadQuery 	camelCase
+KO	saveItem 	saveItem 	camelCase
+EN	parsePath 	parsePath 	camelCase
+KO	RenderText 	RenderText 	camelCase
+EN	handleData 	handleData 	camelCase
+KO	updateToken 	updateToken 	camelCase
+EN	CreateCache 	CreateCache 	camelCase
+KO	deleteIndex 	deleteIndex 	camelCase
+EN	checkNode 	checkNode 	camelCase
+KO	BuildKey 	BuildKey 	camelCase
+EN	initList 	initList 	camelCase
+KO	syncConfig 	syncConfig 	camelCase
+EN	RunModel 	RunModel 	camelCase
+KO	findEvent 	findEvent 	camelCase
+EN	mapStore 	mapStore 	camelCase
+KO	SortFile 	SortFile 	camelCase
+EN	openMode 	openMode 	camelCase
+KO	getUser 	getUser 	camelCase
+EN	SetState 	SetState 	camelCase
+KO	fetchEngine 	fetchEngine 	camelCase
+EN	loadQuery 	loadQuery 	camelCase
+KO	SaveItem 	SaveItem 	camelCase
+EN	parsePath 	parsePath 	camelCase
+KO	renderText 	renderText 	camelCase
+EN	HandleData 	HandleData 	camelCase
+KO	updateToken 	updateToken 	camelCase
+EN	createCache 	createCache 	camelCase
+KO	DeleteIndex 	DeleteIndex 	camelCase
+EN	checkNode 	checkNode 	camelCase
+KO	buildKey 	buildKey 	camelCase
+EN	InitList 	InitList 	camelCase
+KO	syncConfig 	syncConfig 	camelCase
+EN	runModel 	runModel 	camelCase
+KO	FindEvent 	FindEvent 	camelCase
+EN	mapStore 	mapStore 	camelCase
+KO	sortFile 	sortFile 	camelCase
+EN	OpenMode 	OpenMode 	camelCase
+KO	getUser 	getUser 	camelCase
+EN	setState 	setState 	camelCase
+KO	FetchEngine 	FetchEngine 	camelCase
+EN	loadQuery 	loadQuery 	camelCase
+KO	saveItem 	saveItem 	camelCase
+EN	ParsePath 	ParsePath 	camelCase
+KO	renderText 	renderText 	camelCase
+EN	handleData 	handleData 	camelCase
+KO	UpdateToken 	UpdateToken 	camelCase
+EN	createCache 	createCache 	camelCase
+KO	GetUserdp 	GetUser에 	camel+josa
+EN	fetchModeldptj 	fetchModel에서 	camel+josa
+KO	SaveIndexdmfh 	SaveIndex으로 	camel+josa
+EN	renderPathfh 	renderPath로 	camel+josa
+KO	UpdateUserdmf 	UpdateUser을 	camel+josa
+EN	deleteModelfmf 	deleteModel를 	camel+josa
+KO	BuildIndexrk 	BuildIndex가 	camel+josa
+EN	syncPathsms 	syncPath는 	camel+josa
+KO	FindUserdp 	FindUser에 	camel+josa
+EN	sortModeldptj 	sortModel에서 	camel+josa
+KO	GetIndexdmfh 	GetIndex으로 	camel+josa
+EN	fetchPathfh 	fetchPath로 	camel+josa
+KO	SaveUserdmf 	SaveUser을 	camel+josa
+EN	renderModelfmf 	renderModel를 	camel+josa
+KO	UpdateIndexrk 	UpdateIndex가 	camel+josa
+EN	deletePathsms 	deletePath는 	camel+josa
+KO	BuildUserdp 	BuildUser에 	camel+josa
+EN	syncModeldptj 	syncModel에서 	camel+josa
+KO	FindIndexdmfh 	FindIndex으로 	camel+josa
+EN	sortPathfh 	sortPath로 	camel+josa
+KO	GetUserdmf 	GetUser을 	camel+josa
+EN	fetchModelfmf 	fetchModel를 	camel+josa
+KO	SaveIndexrk 	SaveIndex가 	camel+josa
+EN	renderPathsms 	renderPath는 	camel+josa
+KO	UpdateUserdp 	UpdateUser에 	camel+josa
+EN	deleteModeldptj 	deleteModel에서 	camel+josa
+KO	BuildIndexdmfh 	BuildIndex으로 	camel+josa
+EN	syncPathfh 	syncPath로 	camel+josa
+KO	FindUserdmf 	FindUser을 	camel+josa
+EN	sortModelfmf 	sortModel를 	camel+josa
+KO	GetIndexrk 	GetIndex가 	camel+josa
+EN	fetchPathsms 	fetchPath는 	camel+josa
+KO	SaveUserdp 	SaveUser에 	camel+josa
+EN	renderModeldptj 	renderModel에서 	camel+josa
+KO	UpdateIndexdmfh 	UpdateIndex으로 	camel+josa
+EN	deletePathfh 	deletePath로 	camel+josa
+KO	BuildUserdmf 	BuildUser을 	camel+josa
+EN	syncModelfmf 	syncModel를 	camel+josa
+KO	FindIndexrk 	FindIndex가 	camel+josa
+EN	sortPathsms 	sortPath는 	camel+josa
+KO	GetUserdp 	GetUser에 	camel+josa
+EN	fetchModeldptj 	fetchModel에서 	camel+josa
+KO	SaveIndexdmfh 	SaveIndex으로 	camel+josa
+EN	renderPathfh 	renderPath로 	camel+josa
+KO	UpdateUserdmf 	UpdateUser을 	camel+josa
+EN	deleteModelfmf 	deleteModel를 	camel+josa
+KO	BuildIndexrk 	BuildIndex가 	camel+josa
+EN	syncPathsms 	syncPath는 	camel+josa
+KO	FindUserdp 	FindUser에 	camel+josa
+EN	sortModeldptj 	sortModel에서 	camel+josa
+KO	get_user 	get_user 	snake_case
+EN	load_cache 	load_cache 	snake_case
+KO	render_file 	render_file 	snake_case
+EN	create_data 	create_data 	snake_case
+KO	build_event 	build_event 	snake_case
+EN	run_path 	run_path 	snake_case
+KO	sort_config 	sort_config 	snake_case
+EN	set_query 	set_query 	snake_case
+KO	save_key 	save_key 	snake_case
+EN	handle_state 	handle_state 	snake_case
+KO	delete_index 	delete_index 	snake_case
+EN	init_mode 	init_mode 	snake_case
+KO	find_token 	find_token 	snake_case
+EN	open_store 	open_store 	snake_case
+KO	fetch_text 	fetch_text 	snake_case
+EN	parse_model 	parse_model 	snake_case
+KO	update_item 	update_item 	snake_case
+EN	check_list 	check_list 	snake_case
+KO	sync_engine 	sync_engine 	snake_case
+EN	map_node 	map_node 	snake_case
+KO	get_user 	get_user 	snake_case
+EN	load_cache 	load_cache 	snake_case
+KO	render_file 	render_file 	snake_case
+EN	create_data 	create_data 	snake_case
+KO	build_event 	build_event 	snake_case
+EN	run_path 	run_path 	snake_case
+KO	sort_config 	sort_config 	snake_case
+EN	set_query 	set_query 	snake_case
+KO	save_key 	save_key 	snake_case
+EN	handle_state 	handle_state 	snake_case
+KO	delete_index 	delete_index 	snake_case
+EN	init_mode 	init_mode 	snake_case
+KO	find_token 	find_token 	snake_case
+EN	open_store 	open_store 	snake_case
+KO	fetch_text 	fetch_text 	snake_case
+EN	parse_model 	parse_model 	snake_case
+KO	update_item 	update_item 	snake_case
+EN	check_list 	check_list 	snake_case
+KO	sync_engine 	sync_engine 	snake_case
+EN	map_node 	map_node 	snake_case
+KO	get_user 	get_user 	snake_case
+EN	load_cache 	load_cache 	snake_case
+KO	render_file 	render_file 	snake_case
+EN	create_data 	create_data 	snake_case
+KO	build_event 	build_event 	snake_case
+EN	run_path 	run_path 	snake_case
+KO	sort_config 	sort_config 	snake_case
+EN	set_query 	set_query 	snake_case
+KO	save_key 	save_key 	snake_case
+EN	handle_state 	handle_state 	snake_case
+KO	get-user 	get-user 	kebab-case
+EN	parse-state 	parse-state 	kebab-case
+KO	delete-engine 	delete-engine 	kebab-case
+EN	run-query 	run-query 	kebab-case
+KO	get-item 	get-item 	kebab-case
+EN	parse-path 	parse-path 	kebab-case
+KO	delete-text 	delete-text 	kebab-case
+EN	run-data 	run-data 	kebab-case
+KO	get-token 	get-token 	kebab-case
+EN	parse-cache 	parse-cache 	kebab-case
+KO	delete-index 	delete-index 	kebab-case
+EN	run-node 	run-node 	kebab-case
+KO	get-key 	get-key 	kebab-case
+EN	parse-list 	parse-list 	kebab-case
+KO	delete-config 	delete-config 	kebab-case
+EN	run-model 	run-model 	kebab-case
+KO	get-event 	get-event 	kebab-case
+EN	parse-store 	parse-store 	kebab-case
+KO	delete-file 	delete-file 	kebab-case
+EN	run-mode 	run-mode 	kebab-case
+KO	get-user 	get-user 	kebab-case
+EN	parse-state 	parse-state 	kebab-case
+KO	delete-engine 	delete-engine 	kebab-case
+EN	run-query 	run-query 	kebab-case
+KO	get-item 	get-item 	kebab-case
+EN	parse-path 	parse-path 	kebab-case
+KO	delete-text 	delete-text 	kebab-case
+EN	run-data 	run-data 	kebab-case
+KO	get-token 	get-token 	kebab-case
+EN	parse-cache 	parse-cache 	kebab-case
+KO	delete-index 	delete-index 	kebab-case
+EN	run-node 	run-node 	kebab-case
+KO	get-key 	get-key 	kebab-case
+EN	parse-list 	parse-list 	kebab-case
+KO	delete-config 	delete-config 	kebab-case
+EN	run-model 	run-model 	kebab-case
+KO	get-event 	get-event 	kebab-case
+EN	parse-store 	parse-store 	kebab-case
+KO	delete-file 	delete-file 	kebab-case
+EN	run-mode 	run-mode 	kebab-case
+KO	gksrmf-eksdj 	한글-단어 	kebab-case
+KO	wkehd-wjsghks 	자동-전환 	kebab-case
+KO	dhxk-rywjd 	오타-교정 	kebab-case
+KO	dlqfur-qkdtlr 	입력-방식 	kebab-case
+KO	tjfwjd-apsb 	설정-메뉴 	kebab-case
+KO	ansaor-rlqks 	문맥-기반 	kebab-case
+KO	tlftlrks-cjfl 	실시간-처리 	kebab-case
+KO	roqkf-ghksrud 	개발-환경 	kebab-case
+KO	tkdydwk-rudgja 	사용자-경험 	kebab-case
+KO	tjdsmd-cmrwjd 	성능-측정 	kebab-case
+KO	README.rs 	README.rs 	filename
+EN	index.py 	index.py 	filename
+KO	package.ts 	package.ts 	filename
+EN	Cargo.tsx 	Cargo.tsx 	filename
+KO	main.js 	main.js 	filename
+EN	lib.md 	lib.md 	filename
+KO	config.html 	config.html 	filename
+EN	model.css 	model.css 	filename
+KO	style.json 	style.json 	filename
+EN	schema.toml 	schema.toml 	filename
+KO	router.yaml 	router.yaml 	filename
+EN	client.sh 	client.sh 	filename
+KO	server.sql 	server.sql 	filename
+EN	worker.txt 	worker.txt 	filename
+KO	helper.rs 	helper.rs 	filename
+EN	parser.py 	parser.py 	filename
+KO	engine.ts 	engine.ts 	filename
+EN	deploy.tsx 	deploy.tsx 	filename
+KO	build.js 	build.js 	filename
+EN	setup.md 	setup.md 	filename
+KO	docker.html 	docker.html 	filename
+EN	license.css 	license.css 	filename
+KO	readme.json 	readme.json 	filename
+EN	types.toml 	types.toml 	filename
+KO	utils.yaml 	utils.yaml 	filename
+EN	README.sh 	README.sh 	filename
+KO	index.sql 	index.sql 	filename
+EN	package.txt 	package.txt 	filename
+KO	Cargo.rs 	Cargo.rs 	filename
+EN	main.py 	main.py 	filename
+KO	lib.ts 	lib.ts 	filename
+EN	config.tsx 	config.tsx 	filename
+KO	model.js 	model.js 	filename
+EN	style.md 	style.md 	filename
+KO	schema.html 	schema.html 	filename
+EN	router.css 	router.css 	filename
+KO	client.json 	client.json 	filename
+EN	server.toml 	server.toml 	filename
+KO	worker.yaml 	worker.yaml 	filename
+EN	helper.sh 	helper.sh 	filename
+KO	parser.sql 	parser.sql 	filename
+EN	engine.txt 	engine.txt 	filename
+KO	deploy.rs 	deploy.rs 	filename
+EN	build.py 	build.py 	filename
+KO	setup.ts 	setup.ts 	filename
+EN	docker.tsx 	docker.tsx 	filename
+KO	license.js 	license.js 	filename
+EN	readme.md 	readme.md 	filename
+KO	types.html 	types.html 	filename
+EN	utils.css 	utils.css 	filename
+KO	src/README.rs 	src/README.rs 	path
+EN	docs/package.tsx 	docs/package.tsx 	path
+KO	crates/main.html 	crates/main.html 	path
+EN	tests/config.toml 	tests/config.toml 	path
+KO	scripts/style.sql 	scripts/style.sql 	path
+EN	assets/router.py 	assets/router.py 	path
+KO	components/server.js 	components/server.js 	path
+EN	utils/helper.css 	utils/helper.css 	path
+KO	config/engine.yaml 	config/engine.yaml 	path
+EN	models/build.txt 	models/build.txt 	path
+KO	src/docker.ts 	src/docker.ts 	path
+EN	docs/readme.md 	docs/readme.md 	path
+KO	crates/utils.json 	crates/utils.json 	path
+EN	tests/index.sh 	tests/index.sh 	path
+KO	scripts/Cargo.rs 	scripts/Cargo.rs 	path
+EN	assets/lib.tsx 	assets/lib.tsx 	path
+KO	components/model.html 	components/model.html 	path
+EN	utils/schema.toml 	utils/schema.toml 	path
+KO	config/client.sql 	config/client.sql 	path
+EN	models/worker.py 	models/worker.py 	path
+KO	src/parser.js 	src/parser.js 	path
+EN	docs/deploy.css 	docs/deploy.css 	path
+KO	crates/setup.yaml 	crates/setup.yaml 	path
+EN	tests/license.txt 	tests/license.txt 	path
+KO	scripts/types.ts 	scripts/types.ts 	path
+EN	assets/README.md 	assets/README.md 	path
+KO	components/package.json 	components/package.json 	path
+EN	utils/main.sh 	utils/main.sh 	path
+KO	config/config.rs 	config/config.rs 	path
+EN	models/style.tsx 	models/style.tsx 	path
+KO	src/router.html 	src/router.html 	path
+EN	docs/server.toml 	docs/server.toml 	path
+KO	crates/helper.sql 	crates/helper.sql 	path
+EN	tests/engine.py 	tests/engine.py 	path
+KO	scripts/build.js 	scripts/build.js 	path
+EN	assets/docker.css 	assets/docker.css 	path
+KO	components/readme.yaml 	components/readme.yaml 	path
+EN	utils/utils.txt 	utils/utils.txt 	path
+KO	config/index.ts 	config/index.ts 	path
+EN	models/Cargo.md 	models/Cargo.md 	path
+KO	src/lib.json 	src/lib.json 	path
+EN	docs/model.sh 	docs/model.sh 	path
+KO	crates/schema.rs 	crates/schema.rs 	path
+EN	tests/client.tsx 	tests/client.tsx 	path
+KO	scripts/worker.html 	scripts/worker.html 	path
+EN	assets/parser.toml 	assets/parser.toml 	path
+KO	components/deploy.sql 	components/deploy.sql 	path
+EN	utils/setup.py 	utils/setup.py 	path
+KO	config/license.js 	config/license.js 	path
+EN	models/types.css 	models/types.css 	path
+KO	https://github.com/src 	https://github.com/src 	url
+EN	www.google.com 	www.google.com 	url
+KO	localhost:3200 	localhost:3200 	url
+EN	https://openai.com/models 	https://openai.com/models 	url
+KO	www.rust-lang.org 	www.rust-lang.org 	url
+EN	localhost:3500 	localhost:3500 	url
+KO	https://npmjs.com/config 	https://npmjs.com/config 	url
+EN	www.apple.com 	www.apple.com 	url
+KO	localhost:3800 	localhost:3800 	url
+EN	https://vercel.com/utils 	https://vercel.com/utils 	url
+KO	www.github.com 	www.github.com 	url
+EN	localhost:3200 	localhost:3200 	url
+KO	https://naver.com/components 	https://naver.com/components 	url
+EN	www.openai.com 	www.openai.com 	url
+KO	localhost:3500 	localhost:3500 	url
+EN	https://docs.rs/assets 	https://docs.rs/assets 	url
+KO	www.npmjs.com 	www.npmjs.com 	url
+EN	localhost:3800 	localhost:3800 	url
+KO	https://cloudflare.com/scripts 	https://cloudflare.com/scripts 	url
+EN	www.vercel.com 	www.vercel.com 	url
+KO	localhost:3200 	localhost:3200 	url
+EN	https://google.com/tests 	https://google.com/tests 	url
+KO	www.naver.com 	www.naver.com 	url
+EN	localhost:3500 	localhost:3500 	url
+KO	https://rust-lang.org/crates 	https://rust-lang.org/crates 	url
+EN	www.docs.rs 	www.docs.rs 	url
+KO	localhost:3800 	localhost:3800 	url
+EN	https://apple.com/docs 	https://apple.com/docs 	url
+KO	www.cloudflare.com 	www.cloudflare.com 	url
+EN	localhost:3200 	localhost:3200 	url
+KO	https://github.com/src 	https://github.com/src 	url
+EN	www.google.com 	www.google.com 	url
+KO	localhost:3500 	localhost:3500 	url
+EN	https://openai.com/models 	https://openai.com/models 	url
+KO	www.rust-lang.org 	www.rust-lang.org 	url
+EN	localhost:3800 	localhost:3800 	url
+KO	https://npmjs.com/config 	https://npmjs.com/config 	url
+EN	www.apple.com 	www.apple.com 	url
+KO	localhost:3200 	localhost:3200 	url
+EN	https://vercel.com/utils 	https://vercel.com/utils 	url
+KO	www.github.com 	www.github.com 	url
+EN	localhost:3500 	localhost:3500 	url
+KO	https://naver.com/components 	https://naver.com/components 	url
+EN	www.openai.com 	www.openai.com 	url
+KO	localhost:3800 	localhost:3800 	url
+EN	https://docs.rs/assets 	https://docs.rs/assets 	url
+KO	www.npmjs.com 	www.npmjs.com 	url
+EN	localhost:3200 	localhost:3200 	url
+KO	https://cloudflare.com/scripts 	https://cloudflare.com/scripts 	url
+EN	www.vercel.com 	www.vercel.com 	url
+KO	admin@github.com 	admin@github.com 	email
+EN	dev@google.com 	dev@google.com 	email
+KO	hello@naver.com 	hello@naver.com 	email
+EN	contact@openai.com 	contact@openai.com 	email
+KO	support@rust-lang.org 	support@rust-lang.org 	email
+EN	info@docs.rs 	info@docs.rs 	email
+KO	team@npmjs.com 	team@npmjs.com 	email
+EN	user@apple.com 	user@apple.com 	email
+KO	test@cloudflare.com 	test@cloudflare.com 	email
+EN	work@vercel.com 	work@vercel.com 	email
+KO	kim@github.com 	kim@github.com 	email
+EN	lee@google.com 	lee@google.com 	email
+KO	park@naver.com 	park@naver.com 	email
+EN	choi@openai.com 	choi@openai.com 	email
+KO	jung@rust-lang.org 	jung@rust-lang.org 	email
+EN	min@docs.rs 	min@docs.rs 	email
+KO	jun@npmjs.com 	jun@npmjs.com 	email
+EN	seo@apple.com 	seo@apple.com 	email
+KO	han@cloudflare.com 	han@cloudflare.com 	email
+EN	yoon@vercel.com 	yoon@vercel.com 	email
+KO	alex@github.com 	alex@github.com 	email
+EN	chris@google.com 	chris@google.com 	email
+KO	sam@naver.com 	sam@naver.com 	email
+EN	jordan@openai.com 	jordan@openai.com 	email
+KO	taylor@rust-lang.org 	taylor@rust-lang.org 	email
+EN	admin@docs.rs 	admin@docs.rs 	email
+KO	dev@npmjs.com 	dev@npmjs.com 	email
+EN	hello@apple.com 	hello@apple.com 	email
+KO	contact@cloudflare.com 	contact@cloudflare.com 	email
+EN	support@vercel.com 	support@vercel.com 	email
+KO	info@github.com 	info@github.com 	email
+EN	team@google.com 	team@google.com 	email
+KO	user@naver.com 	user@naver.com 	email
+EN	test@openai.com 	test@openai.com 	email
+KO	work@rust-lang.org 	work@rust-lang.org 	email
+EN	kim@docs.rs 	kim@docs.rs 	email
+KO	lee@npmjs.com 	lee@npmjs.com 	email
+EN	park@apple.com 	park@apple.com 	email
+KO	choi@cloudflare.com 	choi@cloudflare.com 	email
+EN	jung@vercel.com 	jung@vercel.com 	email
+KO	min@github.com 	min@github.com 	email
+EN	jun@google.com 	jun@google.com 	email
+KO	seo@naver.com 	seo@naver.com 	email
+EN	han@openai.com 	han@openai.com 	email
+KO	yoon@rust-lang.org 	yoon@rust-lang.org 	email
+EN	alex@docs.rs 	alex@docs.rs 	email
+KO	chris@npmjs.com 	chris@npmjs.com 	email
+EN	sam@apple.com 	sam@apple.com 	email
+KO	jordan@cloudflare.com 	jordan@cloudflare.com 	email
+EN	taylor@vercel.com 	taylor@vercel.com 	email
+KO	git status 	git status 	cli
+EN	git commit -m 	git commit -m 	cli
+KO	git push origin 	git push origin 	cli
+EN	git pull rebase 	git pull rebase 	cli
+KO	git checkout main 	git checkout main 	cli
+EN	cargo test --release 	cargo test --release 	cli
+KO	cargo build --release 	cargo build --release 	cli
+EN	cargo check --workspace 	cargo check --workspace 	cli
+KO	npm run dev 	npm run dev 	cli
+EN	npm install react 	npm install react 	cli
+KO	npm run build 	npm run build 	cli
+EN	npx tsc --noEmit 	npx tsc --noEmit 	cli
+KO	docker compose up 	docker compose up 	cli
+EN	docker build -t 	docker build -t 	cli
+KO	python3 main.py 	python3 main.py 	cli
+EN	pip install numpy 	pip install numpy 	cli
+KO	brew install cask 	brew install cask 	cli
+EN	curl -sL 	curl -sL 	cli
+KO	ssh root@server 	ssh root@server 	cli
+EN	ls -la 	ls -la 	cli
+KO	mkdir -p build 	mkdir -p build 	cli
+EN	rm -rf dist 	rm -rf dist 	cli
+KO	cat README.md 	cat README.md 	cli
+EN	grep -rn error 	grep -rn error 	cli
+KO	chmod +x install.sh 	chmod +x install.sh 	cli
+EN	git status 	git status 	cli
+KO	git commit -m 	git commit -m 	cli
+EN	git push origin 	git push origin 	cli
+KO	git pull rebase 	git pull rebase 	cli
+EN	git checkout main 	git checkout main 	cli
+KO	cargo test --release 	cargo test --release 	cli
+EN	cargo build --release 	cargo build --release 	cli
+KO	cargo check --workspace 	cargo check --workspace 	cli
+EN	npm run dev 	npm run dev 	cli
+KO	npm install react 	npm install react 	cli
+EN	npm run build 	npm run build 	cli
+KO	npx tsc --noEmit 	npx tsc --noEmit 	cli
+EN	docker compose up 	docker compose up 	cli
+KO	docker build -t 	docker build -t 	cli
+EN	python3 main.py 	python3 main.py 	cli
+KO	pip install numpy 	pip install numpy 	cli
+EN	brew install cask 	brew install cask 	cli
+KO	curl -sL 	curl -sL 	cli
+EN	ssh root@server 	ssh root@server 	cli
+KO	ls -la 	ls -la 	cli
+EN	mkdir -p build 	mkdir -p build 	cli
+KO	rm -rf dist 	rm -rf dist 	cli
+EN	cat README.md 	cat README.md 	cli
+KO	grep -rn error 	grep -rn error 	cli
+EN	chmod +x install.sh 	chmod +x install.sh 	cli
+KO	dhsmf gitdptj 	오늘 git에서 	mixed_ctx
+EN	gitdptj 	git에서 	mixed_ctx
+KO	dhsmf gitdtpj 	오늘 git에서 	mixed_ctx
+EN	gitdtpj 	git에서 	mixed_ctx
+KO	prdmf dhffuTek 	pr을 올렸다 	mixed_ctx
+KO	githubrktj qhkTdj 	github가서 봤어 	mixed_ctx
+KO	APIfmfcommit 	API를commit 	mixed_ctx
+KO	dhsmf user_id qhk 	오늘 user_id 봐 	mixed_ctx
+KO	README.md qhkTek 	README.md 봤다 	mixed_ctx
+KO	dkssud, git qhk! 	안녕, git 봐! 	mixed_ctx
+KO	dhsmf gitdptj 	오늘 git에서 	mixed_ctx
+EN	gitdptj 	git에서 	mixed_ctx
+KO	dhsmf gitdtpj 	오늘 git에서 	mixed_ctx
+EN	gitdtpj 	git에서 	mixed_ctx
+KO	prdmf dhffuTek 	pr을 올렸다 	mixed_ctx
+KO	githubrktj qhkTdj 	github가서 봤어 	mixed_ctx
+KO	APIfmfcommit 	API를commit 	mixed_ctx
+KO	dhsmf user_id qhk 	오늘 user_id 봐 	mixed_ctx
+KO	README.md qhkTek 	README.md 봤다 	mixed_ctx
+KO	dkssud, git qhk! 	안녕, git 봐! 	mixed_ctx
+KO	dhsmf gitdptj 	오늘 git에서 	mixed_ctx
+EN	gitdptj 	git에서 	mixed_ctx
+KO	dhsmf gitdtpj 	오늘 git에서 	mixed_ctx
+EN	gitdtpj 	git에서 	mixed_ctx
+KO	prdmf dhffuTek 	pr을 올렸다 	mixed_ctx
+KO	githubrktj qhkTdj 	github가서 봤어 	mixed_ctx
+KO	APIfmfcommit 	API를commit 	mixed_ctx
+KO	dhsmf user_id qhk 	오늘 user_id 봐 	mixed_ctx
+KO	README.md qhkTek 	README.md 봤다 	mixed_ctx
+KO	dkssud, git qhk! 	안녕, git 봐! 	mixed_ctx
+KO	dhsmf gitdptj 	오늘 git에서 	mixed_ctx
+EN	gitdptj 	git에서 	mixed_ctx
+KO	dhsmf gitdtpj 	오늘 git에서 	mixed_ctx
+EN	gitdtpj 	git에서 	mixed_ctx
+KO	prdmf dhffuTek 	pr을 올렸다 	mixed_ctx
+KO	githubrktj qhkTdj 	github가서 봤어 	mixed_ctx
+KO	APIfmfcommit 	API를commit 	mixed_ctx
+KO	dhsmf user_id qhk 	오늘 user_id 봐 	mixed_ctx
+KO	README.md qhkTek 	README.md 봤다 	mixed_ctx
+KO	dkssud, git qhk! 	안녕, git 봐! 	mixed_ctx
+KO	dhsmf gitdptj 	오늘 git에서 	mixed_ctx
+EN	gitdptj 	git에서 	mixed_ctx
+KO	dhsmf gitdtpj 	오늘 git에서 	mixed_ctx
+EN	gitdtpj 	git에서 	mixed_ctx
+KO	prdmf dhffuTek 	pr을 올렸다 	mixed_ctx
+KO	githubrktj qhkTdj 	github가서 봤어 	mixed_ctx
+KO	APIfmfcommit 	API를commit 	mixed_ctx
+KO	dhsmf user_id qhk 	오늘 user_id 봐 	mixed_ctx
+KO	README.md qhkTek 	README.md 봤다 	mixed_ctx
+KO	dkssud, git qhk! 	안녕, git 봐! 	mixed_ctx
