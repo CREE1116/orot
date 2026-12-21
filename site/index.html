@@ -16,7 +16,7 @@
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
 </head>
 <body>
 
@@ -90,9 +90,10 @@
 
             <!-- Live Interactive Paper Playground (real Orot engine via WebAssembly) -->
             <div id="play-stage" style="display:none;">
-              <div class="play-field" id="play-field" tabindex="0" role="textbox" aria-label="Orot live typing">
-                <span id="play-committed"></span><span class="preedit" id="play-preedit"></span><span class="caret"></span>
-                <span class="play-placeholder" id="play-placeholder">여기를 클릭하고 영문 자판으로 쳐보세요 (dkssud, gotek, shiftrk, prdmf)</span>
+              <div class="play-field" id="play-field" role="textbox" aria-label="Orot live typing">
+                <textarea id="play-input" class="play-native-input" rows="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="done" aria-label="Orot live typing input"></textarea>
+                <div class="play-render" aria-hidden="true"><span id="play-committed"></span><span class="preedit" id="play-preedit"></span><span class="caret"></span></div>
+                <span class="play-placeholder" id="play-placeholder">여기를 탭하고 영문/한글 그대로 쳐보세요 (dkssud, gotek, shiftrk, prdmf)</span>
               </div>
               <div class="sheet-meta">
                 <div class="keys-row">
@@ -380,7 +381,8 @@ cd orot
         clearInterval(timer);
         loadOrot();
         sheetModeUpdate();
-        document.getElementById('play-field').focus();
+        const pi = document.getElementById('play-input');
+        if (pi) pi.focus();
       } else {
         replay();
       }
@@ -418,6 +420,7 @@ cd orot
     const playPreedit = document.getElementById('play-preedit');
     const playPlaceholder = document.getElementById('play-placeholder');
     const playField = document.getElementById('play-field');
+    const playInput = document.getElementById('play-input');
     const modeToggle = document.getElementById('mode-toggle');
 
     let wasm = null;
@@ -425,9 +428,37 @@ cd orot
     let committedText = '';
     let currentMode = 'K';
     let hasModel = false;
+    let pendingActions = [];
+    let lastKeydownAt = 0;
 
     const KIND = { LETTER: 0, SPACE: 1, ENTER: 2, TAB: 3, BACKSPACE: 4, ESCAPE: 5, LANG: 6, PUNCT: 7, NAV: 8, FORCED: 9 };
     const decoder = new TextDecoder();
+
+    // KS X 5002 2-bulsik reverse map so Korean OS/mobile keyboards feed raw keystrokes into Orot WASM
+    const CHO_KEYS = ['r','R','s','e','E','f','a','q','Q','t','T','d','w','W','c','z','x','v','g'];
+    const JUNG_KEYS = ['k','o','i','O','j','p','u','P','h','hk','ho','hl','y','n','nj','np','nl','b','m','ml','l'];
+    const JONG_KEYS = ['','r','R','rt','s','sw','sg','e','f','fr','fa','fq','ft','fx','fv','fg','a','q','qt','t','T','d','w','c','z','x','v','g'];
+    const JAMO_MAP = {
+      'ㄱ':'r','ㄲ':'R','ㄳ':'rt','ㄴ':'s','ㄵ':'sw','ㄶ':'sg','ㄷ':'e','ㄸ':'E','ㄹ':'f',
+      'ㄺ':'fr','ㄻ':'fa','ㄼ':'fq','ㄽ':'ft','ㄾ':'fx','ㄿ':'fv','ㅀ':'fg','ㅁ':'a','ㅂ':'q',
+      'ㅃ':'Q','ㅄ':'qt','ㅅ':'t','ㅆ':'T','ㅇ':'d','ㅈ':'w','ㅉ':'W','ㅊ':'c','ㅋ':'z','ㅌ':'x',
+      'ㅍ':'v','ㅎ':'g','ㅏ':'k','ㅐ':'o','ㅑ':'i','ㅒ':'O','ㅓ':'j','ㅔ':'p','ㅕ':'u','ㅖ':'P',
+      'ㅗ':'h','ㅘ':'hk','ㅙ':'ho','ㅚ':'hl','ㅛ':'y','ㅜ':'n','ㅝ':'nj','ㅞ':'np','ㅟ':'nl',
+      'ㅠ':'b','ㅡ':'m','ㅢ':'ml','ㅣ':'l'
+    };
+
+    function hangulToQwerty(ch) {
+      const code = ch.charCodeAt(0);
+      if (code >= 0xAC00 && code <= 0xD7A3) {
+        const s = code - 0xAC00;
+        const c = Math.floor(s / 588);
+        const v = Math.floor((s % 588) / 28);
+        const j = s % 28;
+        return CHO_KEYS[c] + JUNG_KEYS[v] + JONG_KEYS[j];
+      }
+      if (JAMO_MAP[ch]) return JAMO_MAP[ch];
+      return ch;
+    }
 
     async function loadOrot() {
       if (wasmLoading) return wasmLoading;
@@ -446,6 +477,11 @@ cd orot
           playStatus.textContent = hasModel
             ? (lang === 'ko' ? '실제 오롯 모델 활성' : 'Real Orot model active')
             : (lang === 'ko' ? '모델 로드 실패' : 'Model load failed');
+          if (pendingActions.length) {
+            const q = pendingActions;
+            pendingActions = [];
+            for (const fn of q) fn();
+          }
         } catch (e) {
           playStatus.textContent = lang === 'ko' ? '엔진 로드 실패' : 'Engine load failed';
           console.error(e);
@@ -462,13 +498,17 @@ cd orot
       return { mode, consume: consume === '1', commit: commit || '', preedit: preedit || '' };
     }
 
+    function syncPlaceholder() {
+      playPlaceholder.style.display = (committedText || playPreedit.textContent) ? 'none' : 'inline';
+    }
+
     function applyResult(res) {
       if (!res) return;
       currentMode = res.mode;
       if (res.commit) committedText += res.commit;
       playCommitted.textContent = committedText;
       playPreedit.textContent = res.preedit;
-      playPlaceholder.style.display = (committedText || res.preedit) ? 'none' : 'inline';
+      syncPlaceholder();
       sheetModeUpdate();
     }
 
@@ -478,20 +518,62 @@ cd orot
       modeToggle.textContent = currentMode === 'K' ? '한 → A (Caps)' : 'A → 한 (Caps)';
     }
 
+    function runWhenReady(fn) {
+      if (wasm) fn();
+      else { pendingActions.push(fn); loadOrot(); }
+    }
+
     function feedKey(kind, cp, shift) {
       if (!wasm) return null;
       return readResult(wasm.wasm_handle_key(kind, cp, shift ? 1 : 0));
     }
 
+    function handleBackspace() {
+      const res = readResult(wasm.wasm_handle_key(KIND.BACKSPACE, 0, 0));
+      if (res && res.consume) {
+        applyResult(res);
+      } else {
+        committedText = committedText.slice(0, -1);
+        playCommitted.textContent = committedText;
+        syncPlaceholder();
+      }
+    }
+
+    function handleEnter() {
+      applyResult(feedKey(KIND.ENTER, 0, false));
+      committedText += '\n';
+      playCommitted.textContent = committedText;
+      syncPlaceholder();
+    }
+
     function typeChar(ch) {
       if (ch === ' ') return applyResult(feedKey(KIND.SPACE, 0, false));
-      if (/^[a-zA-Z]$/.test(ch)) return applyResult(feedKey(KIND.LETTER, ch.toLowerCase().charCodeAt(0), ch !== ch.toLowerCase()));
-      if (/^[-'_]$/.test(ch) || /^[0-9.,!?;:()\/"]$/.test(ch)) return applyResult(feedKey(KIND.PUNCT, ch.charCodeAt(0), false));
+      if (ch === '\n') return handleEnter();
+      const mapped = hangulToQwerty(ch);
+      if (mapped !== ch) {
+        for (const k of mapped) {
+          applyResult(feedKey(KIND.LETTER, k.toLowerCase().charCodeAt(0), k !== k.toLowerCase()));
+        }
+        return;
+      }
+      if (/^[a-zA-Z]$/.test(ch)) {
+        return applyResult(feedKey(KIND.LETTER, ch.toLowerCase().charCodeAt(0), ch !== ch.toLowerCase()));
+      }
+      if (/^[-'_]$/.test(ch) || /^[0-9.,!?;:()\/"~`@#$%^&*+=\[\]{}|<>\\]$/.test(ch)) {
+        return applyResult(feedKey(KIND.PUNCT, ch.charCodeAt(0), false));
+      }
+    }
+
+    function feedText(str) {
+      if (!str) return;
+      runWhenReady(() => {
+        for (const ch of str) typeChar(ch);
+      });
     }
 
     async function typeSample(str) {
       await loadOrot();
-      playField.focus();
+      playInput.focus();
       for (const ch of str) {
         typeChar(ch);
         await new Promise(r => setTimeout(r, 55));
@@ -499,51 +581,116 @@ cd orot
     }
 
     function toggleMode() {
-      if (!wasm) { loadOrot().then(() => { if (wasm) { applyResult(feedKey(KIND.LANG, 0, false)); playField.focus(); } }); return; }
-      applyResult(feedKey(KIND.LANG, 0, false));
-      playField.focus();
+      runWhenReady(() => {
+        applyResult(feedKey(KIND.LANG, 0, false));
+      });
+      playInput.focus();
     }
 
     function clearPlay() {
       committedText = '';
       playCommitted.textContent = '';
       playPreedit.textContent = '';
-      playPlaceholder.style.display = 'inline';
+      playInput.value = '';
       if (wasm) applyResult(readResult(wasm.wasm_force_commit()));
       committedText = '';
       playCommitted.textContent = '';
       playPreedit.textContent = '';
-      playPlaceholder.style.display = 'inline';
-      playField.focus();
+      syncPlaceholder();
+      playInput.focus();
     }
 
-    playField.addEventListener('focus', () => loadOrot());
-    playField.addEventListener('click', () => loadOrot());
-    playField.addEventListener('keydown', (e) => {
-      if (!wasm) { loadOrot(); return; }
+    playField.addEventListener('click', () => { loadOrot(); playInput.focus(); });
+    playInput.addEventListener('focus', () => loadOrot());
+
+    // Desktop physical keyboard handler (checks e.code so Space/letters work even when OS IME is in Korean)
+    playInput.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      let handled = true;
-      if (e.key === 'Backspace') {
-        const res = readResult(wasm.wasm_handle_key(KIND.BACKSPACE, 0, 0));
-        if (res && res.consume) applyResult(res);
-        else { committedText = committedText.slice(0, -1); playCommitted.textContent = committedText; }
-      } else if (e.key === 'Enter') {
-        applyResult(feedKey(KIND.ENTER, 0, false));
-        committedText += '\n'; playCommitted.textContent = committedText;
-      } else if (e.key === 'Escape') {
-        applyResult(feedKey(KIND.ESCAPE, 0, false));
-      } else if (e.key === 'CapsLock' || e.key === 'HangulMode' || (e.key === ' ' && e.shiftKey)) {
-        applyResult(feedKey(KIND.LANG, 0, false));
-      } else if (/^Key[A-Z]$/.test(e.code)) {
-        const ch = e.code.charAt(3);
-        applyResult(feedKey(KIND.LETTER, ch.toLowerCase().charCodeAt(0), e.shiftKey));
-      } else if (e.key.length === 1) {
-        typeChar(e.key);
-      } else {
-        handled = false;
+      const code = e.code || '';
+      const hasPhysicalCode = code !== '' && code !== 'Unidentified';
+      if (!hasPhysicalCode) return; // Mobile soft keyboards emit empty/Unidentified e.code -> handled by beforeinput/input
+
+      let action = null;
+      if (code === 'Backspace' || e.key === 'Backspace') {
+        action = () => handleBackspace();
+      } else if (code === 'Enter' || e.key === 'Enter') {
+        action = () => handleEnter();
+      } else if (code === 'Escape' || e.key === 'Escape') {
+        action = () => applyResult(feedKey(KIND.ESCAPE, 0, false));
+      } else if (code === 'CapsLock' || code === 'Lang1' || code === 'HangulMode' || e.key === 'HangulMode' || (code === 'Space' && e.shiftKey)) {
+        action = () => applyResult(feedKey(KIND.LANG, 0, false));
+      } else if (code === 'Space' || e.key === ' ') {
+        action = () => applyResult(feedKey(KIND.SPACE, 0, false));
+      } else if (/^Key[A-Z]$/.test(code)) {
+        const ch = code.charAt(3);
+        const shift = e.shiftKey;
+        action = () => applyResult(feedKey(KIND.LETTER, ch.toLowerCase().charCodeAt(0), shift));
+      } else if (e.key && e.key.length === 1 && !e.isComposing) {
+        const k = e.key;
+        action = () => typeChar(k);
       }
-      if (handled) e.preventDefault();
+
+      if (action) {
+        e.preventDefault();
+        lastKeydownAt = performance.now();
+        playInput.value = '';
+        runWhenReady(action);
+      }
     });
+
+    // Mobile virtual keyboard handler (iOS Safari + Android Chrome)
+    playInput.addEventListener('beforeinput', (e) => {
+      if (performance.now() - lastKeydownAt < 40) {
+        e.preventDefault();
+        playInput.value = '';
+        return;
+      }
+      if (e.inputType === 'deleteContentBackward') {
+        e.preventDefault();
+        runWhenReady(() => handleBackspace());
+        playInput.value = '';
+      } else if (e.inputType === 'insertLineBreak') {
+        e.preventDefault();
+        runWhenReady(() => handleEnter());
+        playInput.value = '';
+      } else if (e.inputType === 'insertText' && e.data) {
+        e.preventDefault();
+        feedText(e.data);
+        playInput.value = '';
+      }
+    });
+
+    playInput.addEventListener('input', (e) => {
+      if (performance.now() - lastKeydownAt < 60) {
+        playInput.value = '';
+        return;
+      }
+      if (e.isComposing) return;
+      const val = playInput.value;
+      if (val) {
+        playInput.value = '';
+        feedText(val);
+      }
+    });
+
+    playInput.addEventListener('compositionend', () => {
+      if (performance.now() - lastKeydownAt < 80) {
+        playInput.value = '';
+        return;
+      }
+      const val = playInput.value;
+      if (val) {
+        playInput.value = '';
+        feedText(val);
+      }
+    });
+
+    // Gently preload WASM + model in background so switching works immediately
+    if ('requestIdleCallback' in window) {
+      requestIdleCallback(() => loadOrot(), { timeout: 2500 });
+    } else {
+      setTimeout(() => loadOrot(), 1500);
+    }
 
     function copyInstall() {
       const cmd = 'git clone https://github.com/CREE1116/orot.git\ncd orot\n./macos/install.sh';

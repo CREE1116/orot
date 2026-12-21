@@ -1,6 +1,6 @@
 @font-face {
   font-family: "Orot Direct";
-  src: url("assets/OrotDirect.woff2") format("woff2");
+  src: url("assets/OrotDirect.woff2?v=1008") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -391,14 +391,37 @@ code, pre { font-family: var(--mono); }
   font-size: clamp(24px, 3.4vw, 34px);
   line-height: 1.5;
   color: var(--ink);
-  white-space: pre-wrap;
-  word-break: break-all;
   outline: none;
   cursor: text;
 }
 
-.play-field:focus {
+.play-field:focus-within {
   box-shadow: 0 2px 0 var(--ribbon);
+}
+
+.play-native-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  opacity: 0;
+  font-size: 16px;
+  line-height: 1;
+  z-index: 2;
+}
+
+.play-render {
+  white-space: pre-wrap;
+  word-break: break-all;
+  pointer-events: none;
 }
 
 .play-field .preedit {
