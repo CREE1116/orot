@@ -1,7 +1,7 @@
 [META]
 format	orot/2
 name	orot
-version	v6.1
+version	v6.3
 tau_switch	0.70
 tau_typo	0.800
 beta	-2.50
@@ -758583,7 +758583,7 @@ worse	-9.51350
 o	-9.51390
 consider	-9.51400
 activity	-9.51450
-linux	-9.51570
+linux	-9.50000
 richard	-9.51600
 wind	-9.51610
 players	-9.51620
@@ -761473,7 +761473,7 @@ width	-10.76610
 ease	-10.76660
 ce	-10.76690
 tokyo	-10.76720
-sql	-10.76740
+sql	-9.50000
 noble	-10.76770
 scan	-10.76790
 violent	-10.76870
@@ -761512,7 +761512,7 @@ li	-10.77650
 singer	-10.77710
 unlimited	-10.77710
 oak	-10.77780
-javascript	-10.77830
+javascript	-9.50000
 guards	-10.77910
 sizes	-10.77990
 ab	-10.78010
@@ -762569,7 +762569,7 @@ jacob	-11.07780
 bravo	-11.07800
 bend	-11.07860
 chemicals	-11.07870
-python	-11.07870
+python	-9.50000
 federation	-11.07900
 fifty	-11.07900
 expectations	-11.07970
@@ -763055,7 +763055,7 @@ facial	-11.19530
 flip	-11.19580
 decades	-11.19590
 faced	-11.19610
-cargo	-11.19610
+cargo	-9.50000
 founded	-11.19620
 hon	-11.19670
 sync	-11.19700
@@ -763697,7 +763697,7 @@ cst	-11.34490
 sophisticated	-11.34510
 unhappy	-11.34510
 conditioning	-11.34540
-http	-11.34560
+http	-9.50000
 float	-11.34560
 implications	-11.34570
 diverse	-11.34580
@@ -763828,7 +763828,7 @@ lighter	-11.37120
 shopper	-11.37150
 tastes	-11.37170
 flows	-11.37200
-api	-11.37220
+api	-9.50000
 headache	-11.37230
 appeals	-11.37230
 bicycle	-11.37230
@@ -764812,7 +764812,7 @@ nam	-11.56400
 hereby	-11.56410
 royalty	-11.56410
 coding	-11.56410
-notion	-11.56410
+notion	-9.50000
 mixture	-11.56420
 rumors	-11.56450
 p	-11.56460
@@ -764856,7 +764856,7 @@ qualify	-11.57130
 puzzles	-11.57180
 offshore	-11.57180
 armor	-11.57200
-react	-11.57220
+react	-9.50000
 spotted	-11.57230
 attracted	-11.57250
 composed	-11.57270
@@ -764976,7 +764976,7 @@ placing	-11.59160
 sleeps	-11.59210
 cox	-11.59260
 tc	-11.59270
-tcp	-11.59310
+tcp	-9.50000
 boarding	-11.59320
 fry	-11.59320
 fruits	-11.59330
@@ -766143,7 +766143,7 @@ utils	-11.78230
 stefan	-11.78230
 porsche	-11.78280
 phys	-11.78310
-swift	-11.78310
+swift	-9.50000
 dragons	-11.78320
 altered	-11.78330
 coffin	-11.78340
@@ -766383,7 +766383,7 @@ scotch	-11.82250
 ellie	-11.82270
 assumptions	-11.82290
 wandering	-11.82290
-dns	-11.82290
+dns	-9.50000
 thumbnails	-11.82300
 judith	-11.82350
 questioned	-11.82350
@@ -766634,7 +766634,7 @@ kijiji	-11.86690
 matthews	-11.86700
 furnishings	-11.86700
 midwest	-11.86720
-claude	-11.86720
+claude	-9.50000
 hq	-11.86730
 tex	-11.86740
 hardest	-11.86760
@@ -766818,7 +766818,7 @@ sucker	-11.89420
 metallic	-11.89430
 lasting	-11.89450
 excluded	-11.89470
-bash	-11.89480
+bash	-9.50000
 correlation	-11.89490
 iike	-11.89490
 duo	-11.89520
@@ -768942,7 +768942,7 @@ coil	-12.19860
 seekers	-12.19880
 obstacles	-12.19900
 accuse	-12.19910
-yarn	-12.19940
+yarn	-9.50000
 oppose	-12.19960
 zinc	-12.19990
 pearson	-12.20000
@@ -769113,7 +769113,7 @@ reckless	-12.22550
 gems	-12.22550
 gadget	-12.22560
 kara	-12.22560
-ssh	-12.22560
+ssh	-9.50000
 issn	-12.22590
 hindi	-12.22590
 squadron	-12.22600
@@ -769877,7 +769877,7 @@ pbs	-12.32460
 saloon	-12.32460
 maldives	-12.32470
 strengthening	-12.32500
-rust	-12.32500
+rust	-9.50000
 optimize	-12.32540
 ku	-12.32560
 canoe	-12.32580
@@ -769907,7 +769907,7 @@ savior	-12.32780
 slick	-12.32780
 monopoly	-12.32780
 becker	-12.32790
-slack	-12.32810
+slack	-9.50000
 amos	-12.32810
 engineered	-12.32820
 doubled	-12.32830
@@ -771733,7 +771733,7 @@ embarrassment	-12.54320
 robbing	-12.54330
 djibouti	-12.54340
 comeback	-12.54350
-https	-12.54350
+https	-9.50000
 websphere	-12.54370
 napster	-12.54380
 darryl	-12.54390
@@ -772131,7 +772131,7 @@ scarlett	-12.58470
 pits	-12.58480
 diffusion	-12.58500
 windy	-12.58500
-cdn	-12.58510
+cdn	-9.50000
 owning	-12.58520
 shredder	-12.58530
 reflective	-12.58550
@@ -772287,7 +772287,7 @@ horace	-12.60290
 riches	-12.60320
 hype	-12.60330
 chico	-12.60370
-prettier	-12.60400
+prettier	-9.50000
 gutter	-12.60410
 gretchen	-12.60420
 laserjet	-12.60420
@@ -773625,11 +773625,11 @@ harmed	-12.75270
 honoured	-12.75270
 vicar	-12.75280
 hoop	-12.75310
-pip	-12.75320
+pip	-9.50000
 cmp	-12.75330
 overweight	-12.75330
 hep	-12.75330
-udp	-12.75340
+udp	-9.50000
 sts	-12.75360
 cora	-12.75370
 fulfillment	-12.75380
@@ -773831,7 +773831,7 @@ dealings	-12.77680
 ger	-12.77680
 discarded	-12.77680
 ceased	-12.77700
-astro	-12.77710
+astro	-9.50000
 christchurch	-12.77720
 macy	-12.77760
 clergy	-12.77770
@@ -773976,7 +773976,7 @@ proactive	-12.79000
 celebrates	-12.79010
 pcb	-12.79030
 solids	-12.79040
-sdk	-12.79050
+sdk	-9.50000
 insignificant	-12.79060
 sensual	-12.79120
 gestapo	-12.79130
@@ -774954,7 +774954,7 @@ gino	-12.88430
 alibaba	-12.88430
 champs	-12.88440
 fulfil	-12.88460
-git	-12.88460
+git	-9.50000
 smoker	-12.88460
 bur	-12.88490
 addr	-12.88500
@@ -778348,7 +778348,7 @@ shivering	-13.19150
 feminism	-13.19160
 federally	-13.19170
 cece	-13.19170
-macos	-13.19180
+macos	-9.50000
 mccall	-13.19190
 restrain	-13.19190
 spokesperson	-13.19210
@@ -780681,7 +780681,7 @@ memorials	-13.37300
 hamper	-13.37300
 pune	-13.37310
 alchemist	-13.37330
-cli	-13.37330
+cli	-9.50000
 omit	-13.37330
 welles	-13.37330
 bookkeeping	-13.37350
@@ -783920,7 +783920,7 @@ iconv	-13.60640
 horsemen	-13.60640
 organiser	-13.60650
 chaperone	-13.60650
-vim	-13.60650
+vim	-9.50000
 milly	-13.60660
 umbilical	-13.60670
 neighs	-13.60670
@@ -787937,7 +787937,7 @@ velocities	-13.86410
 thrombosis	-13.86410
 langdon	-13.86410
 renewals	-13.86420
-tsx	-13.86430
+tsx	-9.50000
 hock	-13.86440
 dnl	-13.86460
 bowden	-13.86460
@@ -788012,7 +788012,7 @@ giro	-13.86770
 unwelcome	-13.86770
 narrower	-13.86780
 welt	-13.86780
-regex	-13.86780
+regex	-9.50000
 bukake	-13.86780
 informally	-13.86790
 chs	-13.86790
@@ -796080,7 +796080,7 @@ bayonne	-14.30400
 bartending	-14.30410
 videogame	-14.30410
 aggravation	-14.30410
-aws	-14.30410
+aws	-9.50000
 dtc	-14.30420
 callisto	-14.30430
 chc	-14.30430
@@ -796419,7 +796419,7 @@ objectweb	-14.31980
 frequented	-14.31980
 standout	-14.32000
 pardons	-14.32010
-postgres	-14.32020
+postgres	-9.50000
 fesseln	-14.32020
 shearing	-14.32020
 microfiche	-14.32030
@@ -802083,6 +802083,36 @@ rectangles	-14.59150
 catharines	-14.59170
 pdx	-14.59180
 wget	-14.59180
+github	-9.50000
+gitlab	-9.50000
+json	-9.50000
+yaml	-9.50000
+toml	-9.50000
+npm	-9.50000
+pnpm	-9.50000
+npx	-9.50000
+wasm	-9.50000
+jsx	-9.50000
+llm	-9.50000
+gpt	-9.50000
+docker	-9.50000
+kubectl	-9.50000
+jwt	-9.50000
+oauth	-9.50000
+tmux	-9.50000
+zsh	-9.50000
+kotlin	-9.50000
+typescript	-9.50000
+nextjs	-9.50000
+vite	-9.50000
+webpack	-9.50000
+eslint	-9.50000
+redis	-9.50000
+mongo	-9.50000
+nginx	-9.50000
+gcp	-9.50000
+vercel	-9.50000
+cloudflare	-9.50000
 [KO_SUFFIX]
 은
 는

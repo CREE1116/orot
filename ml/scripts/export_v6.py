@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import sys
 import time
@@ -124,7 +125,22 @@ def main() -> None:
             f.write(f"{w}\t{lp:.5f}\n")
 
         f.write("[EN_WORD]\n")
-        for w, lp in full_json["en_word_logp"].items():
+        en_word_logp: dict[str, float] = dict(full_json["en_word_logp"])
+        # 현대 개발/IT 핵심 어휘 도메인 보강 (일반 뉴스/위키 코퍼스 편향 완화, 모델 크기 증가 0)
+        dev_terms = (
+            "git", "github", "gitlab", "json", "yaml", "toml", "npm", "pnpm", "yarn", "npx",
+            "pip", "cargo", "rust", "wasm", "tsx", "jsx", "llm", "gpt", "claude", "docker",
+            "kubectl", "cli", "sdk", "api", "sql", "http", "https", "ssh", "tcp", "udp",
+            "dns", "cdn", "jwt", "oauth", "regex", "vim", "tmux", "zsh", "bash", "linux",
+            "macos", "windows", "python", "swift", "kotlin", "typescript", "javascript",
+            "react", "nextjs", "astro", "vite", "webpack", "eslint", "prettier", "postgres",
+            "redis", "mongo", "nginx", "aws", "gcp", "vercel", "cloudflare", "notion", "slack",
+        )
+        for dt in dev_terms:
+            prev = en_word_logp.get(dt)
+            if prev is None or prev < -9.5:
+                en_word_logp[dt] = -9.5
+        for w, lp in en_word_logp.items():
             f.write(f"{w}\t{lp:.5f}\n")
 
         f.write("[KO_SUFFIX]\n")

@@ -681,6 +681,15 @@ impl V6Decoder {
             if self.ko_suffixes.contains(&text) {
                 return 2.0;
             }
+            // 미등재 한글 토큰이 음절 언어모델(SyllableLm) 기준으로 비정상적으로 희귀하면
+            // (예: '이거햣', '챠매', '댜야', '직둣미' 같은 영문 오해석) 완만한 페널티 부여
+            let n_ch = text.chars().count();
+            if n_ch >= 1 {
+                let avg_syl = self.syll_lm.seq_logp(&text) / (n_ch as f32 + 1.0);
+                if avg_syl < -7.5 {
+                    return ((avg_syl + 7.5) * 1.4).max(-6.5);
+                }
+            }
             0.0
         } else {
             // EN

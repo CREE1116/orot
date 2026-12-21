@@ -337,6 +337,12 @@ impl<A: Advisor> OrotEngine<A> {
     }
 
     fn is_url_prefix(keys: &[KeyStroke], punct: char) -> bool {
+        if punct == '@' {
+            return (2..=24).contains(&keys.len())
+                && keys
+                    .iter()
+                    .all(|k| k.key.is_ascii_alphanumeric() || matches!(k.key, '.' | '_' | '-'));
+        }
         if !(3..=10).contains(&keys.len()) {
             return false;
         }
