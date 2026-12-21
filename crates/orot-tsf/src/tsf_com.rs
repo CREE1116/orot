@@ -36,12 +36,21 @@ use windows::Win32::UI::TextServices::{
     ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfRange,
     ITfTextInputProcessor, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
     ITfTextInputProcessor_Impl, ITfThreadMgr, TF_AE_NONE, TF_ES_ASYNCDONTCARE,
-    TF_ES_READWRITE, TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE,
+    TF_ES_READWRITE, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE,
     TF_ST_CORRECTION,
 };
 
 use crate::keymap::map_windows_key;
 use crate::protocol::{decode_output, encode_request, Request, PIPE_NAME};
+
+fn diag_log(msg: &str) {
+    if let Ok(tmp) = std::env::var("TEMP") {
+        let p = std::path::PathBuf::from(tmp).join("orot_tsf.log");
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(p) {
+            let _ = writeln!(f, "{}", msg);
+        }
+    }
+}
 
 /// 오롯 Windows TSF CLSID (고정 UUID)
 pub const CLSID_OROT_TSF: GUID = GUID::from_u128(0x6f8b3c12_9e4a_4b1d_8a2e_7c5f1d3e9a01);
@@ -189,6 +198,7 @@ impl OrotTextService {
 
 impl ITfTextInputProcessor_Impl for OrotTextService_Impl {
     fn Activate(&self, ptim: Option<&ITfThreadMgr>, tid: u32) -> windows::core::Result<()> {
+        diag_log(&format!("Activate tid={tid}"));
         let Some(tm) = ptim else {
             return Err(E_INVALIDARG.into());
         };
@@ -197,7 +207,9 @@ impl ITfTextInputProcessor_Impl for OrotTextService_Impl {
         unsafe {
             let ks: ITfKeystrokeMgr = tm.cast()?;
             let sink: ITfKeyEventSink = self.cast()?;
-            ks.AdviseKeyEventSink(tid, &sink, true)?;
+            let res = ks.AdviseKeyEventSink(tid, &sink, true);
+            diag_log(&format!("AdviseKeyEventSink res={:?}", res));
+            res?;
         }
         Ok(())
     }
@@ -280,11 +292,14 @@ impl ITfKeyEventSink_Impl for OrotTextService_Impl {
             };
             let es: ITfEditSession = session_obj.into();
             unsafe {
-                let _ = ctx.RequestEditSession(
+                let res = ctx.RequestEditSession(
                     self.client_id.get(),
                     &es,
-                    TF_ES_SYNC | TF_ES_READWRITE | TF_ES_ASYNCDONTCARE,
+                    TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
                 );
+                if res.is_err() {
+                    diag_log(&format!("RequestEditSession err={:?}", res));
+                }
             }
         }
         Ok(BOOL(if consumed { 1 } else { 0 }))
