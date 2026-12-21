@@ -13,10 +13,11 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use orot_core::{EngineOutput, KeyEvent};
-use windows::core::{implement, w, BSTR, GUID, HRESULT, PCWSTR, PWSTR};
+use windows::core::{implement, w, Interface, BSTR, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{BOOL, CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_INVALIDARG, HMODULE, LPARAM, MAX_PATH, S_FALSE, S_OK, WPARAM};
 use windows::Win32::System::Com::{
     CoCreateInstance, IClassFactory, IClassFactory_Impl, CLSCTX_INPROC_SERVER,
@@ -66,10 +67,9 @@ fn send_to_daemon(req: &Request) -> Option<EngineOutput> {
 #[implement(ITfEditSession)]
 struct OrotEditSession {
     context: ITfContext,
-    composition: RefCell<Option<ITfComposition>>,
+    composition: Rc<RefCell<Option<ITfComposition>>>,
     sink: ITfCompositionSink,
     output: EngineOutput,
-    out_comp: RefCell<Option<ITfComposition>>,
 }
 
 impl ITfEditSession_Impl for OrotEditSession_Impl {
@@ -122,7 +122,7 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
                     },
                 };
                 let _ = self.context.SetSelection(ec, &[sel]);
-                *self.out_comp.borrow_mut() = Some(active_comp);
+                *self.composition.borrow_mut() = Some(active_comp);
             } else if let Some(c) = comp.take() {
                 let range = c.GetRange()?;
                 let _ = range.SetText(ec, TF_ST_CORRECTION, &[]);
@@ -139,7 +139,7 @@ pub struct OrotTextService {
     client_id: Cell<u32>,
     is_korean: Cell<bool>,
     thread_mgr: RefCell<Option<ITfThreadMgr>>,
-    composition: RefCell<Option<ITfComposition>>,
+    composition: Rc<RefCell<Option<ITfComposition>>>,
 }
 
 impl OrotTextService {
@@ -149,7 +149,7 @@ impl OrotTextService {
             client_id: Cell::new(0),
             is_korean: Cell::new(true),
             thread_mgr: RefCell::new(None),
-            composition: RefCell::new(None),
+            composition: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -256,19 +256,16 @@ impl ITfKeyEventSink_Impl for OrotTextService_Impl {
             let sink: ITfCompositionSink = self.cast()?;
             let session_obj = OrotEditSession {
                 context: ctx.clone(),
-                composition: RefCell::new(self.composition.borrow_mut().take()),
+                composition: Rc::clone(&self.composition),
                 sink,
                 output: out,
-                out_comp: RefCell::new(None),
             };
             let es: ITfEditSession = session_obj.into();
             unsafe {
-                let mut hr = HRESULT(0);
                 let _ = ctx.RequestEditSession(
                     self.client_id.get(),
                     &es,
                     TF_ES_SYNC | TF_ES_READWRITE | TF_ES_ASYNCDONTCARE,
-                    &mut hr,
                 );
             }
         }

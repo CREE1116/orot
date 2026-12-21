@@ -6,13 +6,53 @@ use orot_core::{
 use orot_ml::{
     Advisor as MlAdvisorTrait, AdvisorContext as MlContext, AppProfile as MlAppProfile,
     Feedback as MlFeedback, KeyStroke as MlKeyStroke, Mode as MlMode, OrotAdvisor,
-    PrevWord as MlPrevWord, SuggestionReason as MlReason,
+    PrevWord as MlPrevWord, Suggestion as MlSuggestion, SuggestionReason as MlReason, V6Decoder,
 };
 use std::io::Cursor;
 use std::sync::Mutex;
 
+enum WebModel {
+    V5(OrotAdvisor),
+    V6(V6Decoder),
+}
+
+impl WebModel {
+    fn load_from_slice(slice: &[u8]) -> std::io::Result<Self> {
+        let head_len = slice.len().min(256);
+        let is_v2 = std::str::from_utf8(&slice[..head_len])
+            .map(|s| s.lines().any(|l| l.trim() == "format\torot/2"))
+            .unwrap_or(false);
+        if is_v2 {
+            Ok(Self::V6(V6Decoder::load_from_reader(Cursor::new(slice))?))
+        } else {
+            Ok(Self::V5(OrotAdvisor::load_from_reader(Cursor::new(slice))?))
+        }
+    }
+
+    fn on_key(&mut self, ctx: &MlContext) -> Option<MlSuggestion> {
+        match self {
+            Self::V5(m) => m.on_key(ctx),
+            Self::V6(m) => m.on_key(ctx),
+        }
+    }
+
+    fn on_word_end(&mut self, ctx: &MlContext) -> Option<MlSuggestion> {
+        match self {
+            Self::V5(m) => m.on_word_end(ctx),
+            Self::V6(m) => m.on_word_end(ctx),
+        }
+    }
+
+    fn feedback(&mut self, sig: MlFeedback) {
+        match self {
+            Self::V5(m) => m.feedback(sig),
+            Self::V6(m) => m.feedback(sig),
+        }
+    }
+}
+
 struct WebAdvisor {
-    inner: Option<OrotAdvisor>,
+    inner: Option<WebModel>,
 }
 
 impl WebAdvisor {
@@ -191,7 +231,7 @@ pub unsafe extern "C" fn wasm_free(ptr: *mut u8, len: usize) {
 pub unsafe extern "C" fn wasm_init(model_ptr: *const u8, model_len: usize) -> i32 {
     let advisor = if !model_ptr.is_null() && model_len > 0 {
         let slice = std::slice::from_raw_parts(model_ptr, model_len);
-        match OrotAdvisor::load_from_reader(Cursor::new(slice)) {
+        match WebModel::load_from_slice(slice) {
             Ok(a) => Some(a),
             Err(_) => return -1,
         }
