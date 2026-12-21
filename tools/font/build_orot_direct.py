@@ -281,7 +281,7 @@ def add_optical_oval(
         shapes.append(ring)
 
 
-def shapes_to_ttglyph(shapes: List[Polygon], simplify_tol: float = 0.65) -> Glyph:
+def shapes_to_ttglyph(shapes: List[Polygon], simplify_tol: float = 0.85) -> Glyph:
     if not shapes:
         return Glyph()
 
@@ -309,6 +309,22 @@ def shapes_to_ttglyph(shapes: List[Polygon], simplify_tol: float = 0.65) -> Glyp
                 clean.append(pt)
         if len(clean) >= 2 and clean[0] == clean[-1]:
             clean.pop()
+        # Drop strictly collinear points (100% lossless on straight segments)
+        changed = True
+        while changed and len(clean) >= 3:
+            changed = False
+            n = len(clean)
+            next_clean: List[Tuple[int, int]] = []
+            for i in range(n):
+                p0 = clean[(i - 1) % n]
+                p1 = clean[i]
+                p2 = clean[(i + 1) % n]
+                cross = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0])
+                if cross == 0:
+                    changed = True
+                else:
+                    next_clean.append(p1)
+            clean = next_clean
         if len(clean) < 3:
             return
         tt_pen.moveTo(clean[0])
@@ -1065,14 +1081,14 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
     fb.setupNameTable({
         "familyName": "Orot Direct",
         "styleName": "Regular",
-        "uniqueFontIdentifier": "OrotDirect-Regular-1.013",
+        "uniqueFontIdentifier": "OrotDirect-Regular-1.014",
         "fullName": "Orot Direct Regular",
-        "version": "Version 1.013",
+        "version": "Version 1.014",
         "psName": "OrotDirect-Regular",
         "copyright": f"Copyright 2026 Orot Project (Latin based on {latin_family}). Licensed under SIL Open Font License 1.1.",
         "licenseDescription": "SIL Open Font License 1.1",
     })
-    fb.font["head"].fontRevision = 1.013
+    fb.font["head"].fontRevision = 1.014
     fb.setupOS2(
         version=4,
         sTypoAscender=ASCENT,
@@ -1092,6 +1108,7 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
         ulCodePageRange1=(1 << 0) | (1 << 19),
     )
     fb.setupPost(isFixedPitch=0, underlinePosition=-100, underlineThickness=50)
+    fb.font["post"].formatType = 3.0
     fb.setupMaxp()
 
     os.makedirs(os.path.dirname(os.path.abspath(ttf_path)), exist_ok=True)
