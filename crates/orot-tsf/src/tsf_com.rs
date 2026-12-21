@@ -335,7 +335,7 @@ impl IClassFactory_Impl for OrotClassFactory_Impl {
         if punkouter.is_some() {
             return Err(E_INVALIDARG.into());
         }
-        let svc: ITfTextInputProcessor = OrotTextService::new().into();
+        let svc: ITfTextInputProcessorEx = OrotTextService::new().into();
         unsafe { svc.query(riid, ppvobject).ok() }
     }
 
