@@ -101,12 +101,9 @@
 
   function strikeVisual(stageEl) {
     if (!stageEl) return;
-    stageEl.classList.remove('is-striking');
-    // Force reflow so rapid consecutive strikes re-trigger cleanly
-    void stageEl.offsetWidth;
-    stageEl.classList.add('is-striking');
+    stageEl.classList.add('is-typing');
     clearTimeout(stageEl._strikeT);
-    stageEl._strikeT = setTimeout(() => stageEl.classList.remove('is-striking'), 90);
+    stageEl._strikeT = setTimeout(() => stageEl.classList.remove('is-typing'), 420);
   }
 
   function isEnabled() {
