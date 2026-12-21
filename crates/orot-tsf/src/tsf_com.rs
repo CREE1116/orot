@@ -14,7 +14,7 @@ use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use orot_core::{EngineOutput, KeyEvent};
 use windows::core::{implement, w, Interface, BSTR, GUID, HRESULT, PCWSTR, PWSTR};
@@ -48,7 +48,7 @@ pub const CLSID_OROT_TSF: GUID = GUID::from_u128(0x6f8b3c12_9e4a_4b1d_8a2e_7c5f1
 pub const GUID_OROT_PROFILE_KO: GUID = GUID::from_u128(0x6f8b3c12_9e4a_4b1d_8a2e_7c5f1d3e9a02);
 const LANGID_KO_KR: u16 = 0x0412;
 
-static DLL_HMODULE: AtomicU32 = AtomicU32::new(0);
+static DLL_HMODULE: AtomicUsize = AtomicUsize::new(0);
 static NEXT_SESSION_ID: AtomicU32 = AtomicU32::new(1);
 
 /// Named Pipe(`\\.\pipe\orot-ime-v6`)로 데몬에 요청 1건을 보내고 응답을 받는다.
@@ -337,7 +337,7 @@ pub unsafe extern "system" fn DllMain(
     _reserved: *mut c_void,
 ) -> BOOL {
     if reason == 1 {
-        DLL_HMODULE.store(hinst.0 as usize as u32, Ordering::Relaxed);
+        DLL_HMODULE.store(hinst.0 as usize, Ordering::Relaxed);
     }
     BOOL(1)
 }
@@ -378,7 +378,7 @@ fn inproc_reg_path() -> Vec<u16> {
 #[no_mangle]
 pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
     let mut path_buf = [0u16; MAX_PATH as usize];
-    let hmod = HMODULE(DLL_HMODULE.load(Ordering::Relaxed) as usize as *mut c_void);
+    let hmod = HMODULE(DLL_HMODULE.load(Ordering::Relaxed) as *mut c_void);
     let len = GetModuleFileNameW(hmod, &mut path_buf) as usize;
     if len == 0 {
         return E_FAIL;

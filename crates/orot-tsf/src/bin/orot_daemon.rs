@@ -121,14 +121,36 @@ fn serve_windows_pipe(
     use std::fs::File;
     use std::io::BufReader;
     use std::os::windows::io::FromRawHandle;
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{BOOL, INVALID_HANDLE_VALUE};
+    use windows::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
     use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
         PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
     use orot_tsf::protocol::PIPE_NAME;
+
+    // 일반 앱(WD) + Windows 11 메모장/Edge 등 AppContainer 샌드박스(AC) 모두 접속 허용
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    let has_sd = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            w!("D:(A;;GRGW;;;WD)(A;;GRGW;;;AC)"),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+        .is_ok()
+    };
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.0,
+        bInheritHandle: BOOL(0),
+    };
+    let sa_ptr = if has_sd { Some(&sa as *const SECURITY_ATTRIBUTES) } else { None };
 
     let pipe_wide: Vec<u16> = PIPE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
     loop {
@@ -141,7 +163,7 @@ fn serve_windows_pipe(
                 4096,
                 4096,
                 0,
-                None,
+                sa_ptr,
             );
             if handle == INVALID_HANDLE_VALUE {
                 std::thread::sleep(std::time::Duration::from_millis(50));
@@ -168,6 +190,12 @@ fn main() {
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| {
+            if let Ok(pf) = std::env::var("ProgramFiles") {
+                let p = PathBuf::from(pf).join("Orot").join("model.orot");
+                if p.exists() {
+                    return p;
+                }
+            }
             if let Ok(appdata) = std::env::var("APPDATA") {
                 let p = PathBuf::from(appdata).join("orot").join("model.orot");
                 if p.exists() {
