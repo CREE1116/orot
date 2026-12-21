@@ -33,7 +33,7 @@ jobs:
           RUSTFLAGS: "-C target-feature=+crt-static"
         run: cargo build --release -p orot-tsf
 
-      - name: Verify DLL load and regsvr32 registration on Windows
+      - name: Verify DLL load, regsvr32, and Named Pipe daemon E2E on Windows
         shell: pwsh
         run: |
           $dll = (Resolve-Path target\release\orot_tsf.dll).Path
@@ -41,6 +41,36 @@ jobs:
           $p = Start-Process regsvr32.exe -ArgumentList "/s `"$dll`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "regsvr32 register failed with exit code $($p.ExitCode)" }
           Write-Host "regsvr32 register succeeded (exit 0)!"
+
+          # 실제 Named Pipe 데몬 E2E 테스트 (prdmf + Space -> pr을 )
+          $daemon = Start-Process (Resolve-Path target\release\orot-daemon.exe).Path -ArgumentList "`"$((Resolve-Path models\model.orot).Path)`"" -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 2
+          try {
+            $keys = @(
+              "K`t1`t0`t112`t0",
+              "K`t1`t0`t114`t0",
+              "K`t1`t0`t100`t0",
+              "K`t1`t0`t109`t0",
+              "K`t1`t0`t102`t0",
+              "K`t1`t1`t0`t0"
+            )
+            $last = ""
+            foreach ($k in $keys) {
+              $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", "orot-ime-v6", [System.IO.Pipes.PipeDirection]::InOut)
+              $pipe.Connect(3000)
+              $sw = New-Object System.IO.StreamWriter($pipe)
+              $sw.AutoFlush = $true
+              $sr = New-Object System.IO.StreamReader($pipe)
+              $sw.WriteLine($k)
+              $last = $sr.ReadLine()
+              $pipe.Dispose()
+            }
+            Write-Host "Named Pipe E2E final response: $last"
+            if (-not $last.Contains("pr을")) { throw "Expected 'pr을' in daemon response, got: $last" }
+          } finally {
+            Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue
+          }
+
           $u = Start-Process regsvr32.exe -ArgumentList "/u /s `"$dll`"" -Wait -PassThru
           if ($u.ExitCode -ne 0) { throw "regsvr32 unregister failed with exit code $($u.ExitCode)" }
           Write-Host "regsvr32 unregister succeeded (exit 0)!"
