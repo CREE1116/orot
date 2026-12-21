@@ -1,76 +1,52 @@
 <div align="center">
 
-<img width="108" alt="Orot" src="site/assets/AppIcon.svg" />
+<img width="96" alt="오롯" src="site/assets/AppIcon.svg" />
 
-# Orot (오롯)
+# 오롯
 
-**Type in Korean and English without breaking your flow.**
+**생각, 오롯이.**
 
-No subscriptions, no cloud uploads. Orot quietly handles language switching, common Korean typing slips, and Discord/Electron glitches — 100% locally on your Mac.
-
-[![Website](https://img.shields.io/badge/Website-cree1116.github.io/orot-15803D?style=for-the-badge)](https://cree1116.github.io/orot/)
-[![Platform](https://img.shields.io/badge/macOS-Apple_Silicon-1d1d1f?style=for-the-badge&logo=apple&logoColor=white)](#install)
-
-<b>English</b> · <a href="README.ko.md">한국어</a> &nbsp;|&nbsp;
-<a href="https://cree1116.github.io/orot/">Website</a> ·
-<a href="#install">Install</a> ·
-<a href="#for-developers">For Developers</a>
+<b>한국어</b> · <a href="README.en.md">English</a> &nbsp;|&nbsp;
+<a href="https://cree1116.github.io/orot/">직접 쳐보기</a> ·
+<a href="https://github.com/CREE1116/orot/releases/latest">다운로드</a> ·
+<a href="#설치">설치</a>
 
 </div>
 
 ---
 
-## Why Orot?
-
-Built to fix the three most annoying parts of typing Korean on macOS at the same time:
-
-- **Effortless Korean/English switching**: Zero delay, zero dropped keys on `Caps Lock`. Keep your Mac locked to Orot alone and see `한` / `A` right in your menu bar.
-- **Fewer everyday Korean typos**: Gently catches common Dubeolsik slips like missed Shift keys (`햇다` → `했다`) without ever messing up words you typed right.
-- **Less broken Korean in Discord, Slack, and Notion**: Reduces the infamous last-character duplication, disappearing syllables, and split letters when hitting Space or Enter in Electron apps.
-
-## How it types
-
-| What you type | What Orot enters |
-| :--- | :--- |
-| Typing `dkssud` while stuck in English | `안녕` |
-| Typing `shiftrk` without switching | `shift가` |
-| Missing Shift on `햇다` | `했다` |
-| Hyphenated words like `n-gram` or `don't` | Stays intact as `n-gram`, `don't` |
-| `shift` → Caps Lock → `가` | Keeps `shift` intact and outputs `shift가` |
-| Pressing `Enter` right after `안녕` in Discord | Sends `안녕` cleanly without duplication or loss |
-
-## Everyday details
-
-- **Backtick (`` ` ``) instead of `₩` in Korean mode**: No more broken code blocks or terminal commands (`Shift` still types `~`).
-- **Caps Lock**: Tap for instant switching, hold 0.5s for real Caps Lock. While Caps Lock is on, Korean mode types double consonants/vowels effortlessly.
-- **Familiar macOS Backspace (`⌫`)**: Deletes the active character jamo-by-jamo and earlier characters whole.
-- **ESC to English**: One tap returns to English for Vim and terminal users.
-- **100% on your Mac**: Nothing you type ever leaves your computer. Works completely offline.
+- **한/영 전환** — `dkssud` → `안녕`, `shiftrk` → `shift가`
+- **오타 교정** — `햇다` → `했다`, 맞게 친 글자는 건드리지 않음
+- **깨짐 완화** — 디스코드·슬랙·노션에서 끝 글자 증발·중복·분리 완화
+- **디테일** — 한글에서 `₩` 대신 `` ` `` · `Caps Lock` 짧게 전환 / 길게 대소문자 · `ESC` 영문 · 100% 로컬
 
 ---
 
-## Install
+## 설치
 
-> macOS (Apple Silicon) · Early source install
-
+### Homebrew
 ```sh
-git clone https://github.com/CREE1116/orot.git
-cd orot
-./macos/install.sh
+brew tap CREE1116/orot https://github.com/CREE1116/orot
+brew install --cask orot
 ```
 
-1. Open **System Settings → Keyboard → Input Sources → Edit → `+`** and add **Korean → Orot**.
-2. Turn off **"Use the Caps Lock key to switch to and from ABC"** and keep **Orot** selected.
-3. Click `한` / `A` in the menu bar anytime to open **Orot Settings…**.
+### DMG
+[최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 `.dmg`를 받아 `install.command`를 실행하세요.
+
+설치 후 **시스템 설정 → 키보드 → 입력 소스 → `+` → 한국어 → 오롯**을 추가하고,  
+**「Caps Lock 키로 ABC 입력 소스 전환」**을 끄면 지연 없이 동작합니다.
+
+> **모델(`.orot`) 핫스왑** — `~/Library/Application Support/orot/model.orot`에 덮어쓰거나 메뉴바 → 설정 → `교체…`로 재시작 없이 적용됩니다.  
+> **자동 업데이트 감지** — GitHub Releases에 새 버전이 올라오면 메뉴바에서 알려줍니다.
 
 ---
 
 <details>
-<summary id="for-developers"><strong>For Developers (Architecture & Docs)</strong></summary>
+<summary><strong>개발자 정보</strong></summary>
 
-- **Core**: Cross-platform Rust (`crates/orot-core`, `crates/orot-ffi`) — Dubeolsik composer, Electron-safe engine, non-neural ML `Advisor` trait, privacy-safe diagnostics ring buffer.
-- **macOS Shell**: Thin Swift `InputMethodKit` (`macos/OrotIM`) — app profile detection, HID Caps Lock remapping, menubar UI, Settings & Onboarding.
-- **Docs**: [docs/DESIGN.md](docs/DESIGN.md) · [docs/ML_HANDOFF.md](docs/ML_HANDOFF.md) · [docs/MODEL.md](docs/MODEL.md)
-- **Data**: Word frequency lists in `ark/data` are from [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018), CC-BY-SA 4.0.
+- **Core**: Rust (`crates/orot-core`, `crates/orot-ml`, `crates/orot-ffi`, `crates/orot-wasm`)
+- **macOS Shell**: Swift `InputMethodKit` (`macos/OrotIM`)
+- **Docs**: [DESIGN.md](docs/DESIGN.md) · [ML_HANDOFF.md](docs/ML_HANDOFF.md) · [MODEL.md](docs/MODEL.md)
+- **Data**: `ark/data` — [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (CC-BY-SA 4.0)
 
 </details>
