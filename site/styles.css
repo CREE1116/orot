@@ -1,4 +1,20 @@
 @font-face {
+  font-family: "Orot Gong";
+  src: url("assets/OrotGong.woff2?v=120") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Orot Clover";
+  src: url("assets/OrotClover.woff2?v=120") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: "Orot Direct";
   src: url("assets/OrotDirect.woff2?v=1015") format("woff2");
   font-weight: 400;
@@ -8,7 +24,10 @@
 
 :root {
   --font: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-  --direct: "Orot Direct", "Pretendard Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+  --gong: "Orot Gong", "Noto Serif KR", Georgia, serif;
+  --clover: "Orot Clover", "Noto Serif KR", Georgia, serif;
+  --direct-gothic: "Orot Direct", "Pretendard Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+  --direct: var(--gong);
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
 
   /* Strictly 3 inks on paper: Bond Paper, Carbon Ink, Red Typewriter Ribbon */

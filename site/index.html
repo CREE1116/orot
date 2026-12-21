@@ -16,7 +16,7 @@
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=18" />
+  <link rel="stylesheet" href="styles.css?v=19" />
 </head>
 <body>
 
@@ -28,7 +28,7 @@
       </a>
       <div class="nav-right">
         <a class="nav-link current" href="index.html" data-i18n="nav_ime">입력기</a>
-        <a class="nav-link" href="font.html" data-i18n="nav_font">직결체</a>
+        <a class="nav-link" href="font.html" data-i18n="nav_font">서체</a>
         <a class="nav-link hide-sm" href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer">GitHub</a>
         <button type="button" class="theme-btn" id="theme-btn" onclick="toggleTheme()" aria-label="Toggle dark mode" title="라이트/다크"></button>
         <div class="lang-toggle" role="group" aria-label="Language">
@@ -60,7 +60,7 @@
           <div class="hero-cta">
             <button type="button" class="btn btn-ribbon" onclick="focusPlayground()" data-i18n="cta_try">지금 직접 쳐보기</button>
             <a class="btn btn-outline" href="#install" data-i18n="cta_install">설치하기</a>
-            <a class="btn btn-outline" href="font.html" data-i18n="cta_font">오롯 직결체 보기 →</a>
+            <a class="btn btn-outline" href="font.html" data-i18n="cta_font">오롯 서체 보기 →</a>
           </div>
         </div>
 
@@ -273,15 +273,16 @@
       <div class="wrap">
         <div class="font-spotlight">
           <div>
-            <div class="sp-kicker">Orot Direct · Typeface v1.015 · SIL OFL 1.1</div>
+            <div class="sp-kicker">Orot Typeface · OrotGong · OrotClover · SIL OFL 1.1</div>
             <h2 class="sp-title" data-i18n="sp_title">이 페이지의 서체가<br>마음에 드셨나요?</h2>
             <p class="sp-desc" data-i18n="sp_desc">
-              오롯을 위해 직접 만든 1985년 공병우 직결식(빨랫줄 탈네모틀) 타자기 서체입니다.
-              한글 완성형 11,172자 전체를 WOFF2 18.6 KB에 담아 무료로 공개합니다.
+              본명조(Noto Serif KR)를 바탕으로 만든 공한영 3벌식(OrotGong)·클로버 4벌식(OrotClover) 타자기 명조와 직결 고딕(OrotDirect)까지.
+              한글 완성형 11,172자 전체를 31 KB 웹폰트에 담아 무료로 공개합니다.
             </p>
             <div class="hero-cta">
-              <a class="btn btn-light" href="font.html" data-i18n="sp_cta">오롯 직결체 구경하기 →</a>
-              <a class="btn btn-outline" style="color:inherit;border-color:rgba(255,255,255,0.28);" href="assets/OrotDirect.ttf" download="OrotDirect.ttf" data-i18n="sp_dl">TTF 바로 받기</a>
+              <a class="btn btn-light" href="font.html" data-i18n="sp_cta">오롯 서체 구경하기 →</a>
+              <a class="btn btn-outline" style="color:inherit;border-color:rgba(255,255,255,0.28);" href="assets/OrotGong.ttf" download="OrotGong.ttf" data-i18n="sp_dl">OrotGong TTF</a>
+              <a class="btn btn-outline" style="color:inherit;border-color:rgba(255,255,255,0.28);" href="assets/OrotClover.ttf" download="OrotClover.ttf" data-i18n="sp_dl_clover">OrotClover TTF</a>
             </div>
           </div>
           <div class="sp-preview">
@@ -289,7 +290,7 @@
               오롯이 우리 글씨로<br>
               Google<span class="red">에서</span> 찾은 <span class="red">값</span>
             </div>
-            <div class="sp-meta">WOFF2 18.6 KB · 11,172 Syllables · Noto Sans Mono</div>
+            <div class="sp-meta">OrotGong 31.4 KB · OrotClover 41.3 KB · Noto Serif KR (OFL 1.1)</div>
           </div>
         </div>
       </div>
@@ -323,11 +324,11 @@ brew install --cask orot</pre>
           <summary data-i18n="dev_summary">기술 문서 &amp; 소스코드</summary>
           <div class="dev-body">
             <div data-i18n="dev_desc">
-              Pure-std Rust 코어(orot-core), 비신경망 통계·확률 추론 엔진(orot-ml), LangPack 아키텍처, SIL OFL 1.1 Orot Direct 서체.
+              Pure-std Rust 코어(orot-core), 비신경망 통계·확률 추론 엔진(orot-ml), LangPack 아키텍처, SIL OFL 1.1 Orot 서체(Gong · Clover · Direct).
             </div>
             <div class="dev-links">
               <a href="https://github.com/CREE1116/orot/releases/latest" target="_blank" rel="noreferrer">DMG 다운로드</a>
-              <a href="font.html">Orot Direct 서체 페이지</a>
+              <a href="font.html">Orot 서체 페이지</a>
               <a href="https://github.com/CREE1116/orot/blob/master/docs/ARCHITECTURE.md" target="_blank" rel="noreferrer">ARCHITECTURE.md</a>
               <a href="https://github.com/CREE1116/orot/blob/master/docs/OROT_FORMAT.md" target="_blank" rel="noreferrer">OROT_FORMAT.md</a>
               <a href="https://github.com/CREE1116/orot/blob/master/docs/DESIGN.md" target="_blank" rel="noreferrer">DESIGN.md</a>
@@ -342,7 +343,7 @@ brew install --cask orot</pre>
   <footer class="footer">
     <div class="wrap footer-inner">
       <div>© 2026 Orot (오롯)</div>
-      <div><a href="font.html">Orot Direct 서체</a> · 100% Local · Zero Telemetry · Open Source</div>
+      <div><a href="font.html">Orot 서체 (Gong · Clover · Direct)</a> · 100% Local · Zero Telemetry · Open Source</div>
     </div>
   </footer>
 
@@ -389,14 +390,14 @@ brew install --cask orot</pre>
     const I18N = {
       ko: {
         nav_ime: '입력기',
-        nav_font: '직결체',
+        nav_font: '서체',
         nav_install: '설치',
         hero_kicker: '100% 로컬 · macOS · Windows · Linux · Rust + 통계 모델',
         hero_title: '생각, <span class="accent">오롯이</span>.<br>오타도 한/영도 알아서.',
         hero_sub: '한영 키를 깜빡해도, 급하게 치다 Shift가 밀려도 흐름을 끊지 않습니다. 신경망 없이 마이크로초 단위로 판단하는 범용 로컬 입력기.',
         cta_try: '지금 직접 쳐보기',
         cta_install: '설치하기',
-        cta_font: '오롯 직결체 보기 →',
+        cta_font: '오롯 서체 보기 →',
         t_switch: '한/영 자동 전환',
         t_typo: '두벌식 오타 교정',
         t_mixed: 'pr을 · github에서',
@@ -433,16 +434,17 @@ brew install --cask orot</pre>
         f4_t: '부가기능: 디스코드·슬랙·노션 끝 글자 깨짐 완화',
         f4_d: 'macOS 일렉트론 앱에서 스페이스/엔터가 넘어가기 전 조합을 동기 확정해 끝 글자 중복(“들어갈게요요”)과 자음 분리를 줄여줍니다.',
         sp_title: '이 페이지의 서체가<br>마음에 드셨나요?',
-        sp_desc: '오롯을 위해 직접 만든 1985년 공병우 직결식(빨랫줄 탈네모틀) 타자기 서체입니다. 한글 완성형 11,172자 전체를 WOFF2 18.6 KB에 담아 무료로 공개합니다.',
-        sp_cta: '오롯 직결체 구경하기 →',
-        sp_dl: 'TTF 바로 받기',
+        sp_desc: '본명조(Noto Serif KR)를 바탕으로 만든 공한영 3벌식(OrotGong)·클로버 4벌식(OrotClover) 타자기 명조와 직결 고딕(OrotDirect)까지. 한글 완성형 11,172자 전체를 31 KB 웹폰트에 담아 무료로 공개합니다.',
+        sp_cta: '오롯 서체 구경하기 →',
+        sp_dl: 'OrotGong TTF',
+        sp_dl_clover: 'OrotClover TTF',
         inst_title: '설치',
         inst_sub: '현재 macOS용 Homebrew와 DMG를 제공하며, Windows·Linux 버전은 같은 Rust 코어로 준비 중입니다.',
         s1: "1. 시스템 설정 → 키보드 → 입력 소스 → 편집 → [+] → 한국어 → '오롯' 추가.",
         s2: "2. 'Caps Lock 키로 ABC 입력 소스 전환'을 끄고 입력 소스를 오롯으로 선택.",
         s3: '3. 메뉴바 한 / A에서 설정, 배운 단어, 모델(.orot) 교체, 업데이트 확인.',
         dev_summary: '기술 문서 & 소스코드',
-        dev_desc: 'Pure-std Rust 코어(orot-core), 비신경망 통계·확률 추론 엔진(orot-ml), LangPack 아키텍처, SIL OFL 1.1 Orot Direct 서체.'
+        dev_desc: 'Pure-std Rust 코어(orot-core), 비신경망 통계·확률 추론 엔진(orot-ml), LangPack 아키텍처, SIL OFL 1.1 Orot 서체(Gong · Clover · Direct).'
       },
       en: {
         nav_ime: 'IME',
@@ -453,7 +455,7 @@ brew install --cask orot</pre>
         hero_sub: 'Never break flow when you forget to switch languages or miss Shift. A universal local IME deciding in microseconds without neural networks.',
         cta_try: 'Try live now',
         cta_install: 'Install',
-        cta_font: 'Explore Orot Direct →',
+        cta_font: 'Explore Orot Typefaces →',
         t_switch: 'Auto KO/EN',
         t_typo: 'Typo fix',
         t_mixed: 'pr을 · github에서',
@@ -490,16 +492,17 @@ brew install --cask orot</pre>
         f4_t: 'Bonus: Electron-safe final syllable commit',
         f4_d: 'Synchronously commits composition before Space/Enter in Discord, Slack, and Notion to prevent duplicated final syllables.',
         sp_title: 'Like the typeface<br>on this page?',
-        sp_desc: 'Meet Orot Direct—our 1985 Gong Byeong-woo non-square typewriter typeface. All 11,172 Hangul syllables in just 18.6 KB WOFF2, free under SIL OFL 1.1.',
-        sp_cta: 'Explore Orot Direct →',
-        sp_dl: 'Download TTF',
+        sp_desc: 'Meet OrotGong (3-set) & OrotClover (4-set) editorial typewriter serifs derived from Noto Serif KR, alongside OrotDirect Gothic. All 11,172 Hangul syllables from 31 KB WOFF2, free under SIL OFL 1.1.',
+        sp_cta: 'Explore Orot Typefaces →',
+        sp_dl: 'OrotGong TTF',
+        sp_dl_clover: 'OrotClover TTF',
         inst_title: 'Install',
         inst_sub: 'Available now for macOS via Homebrew or DMG; Windows and Linux shells are in progress on the same Rust core.',
         s1: '1. System Settings → Keyboard → Input Sources → Edit → [+] → Korean → Orot.',
         s2: '2. Turn off "Use Caps Lock to switch to/from ABC" and select Orot.',
         s3: '3. Click 한 / A for settings, learned words, .orot hot-swap, and updates.',
         dev_summary: 'Technical Docs & Source',
-        dev_desc: 'Pure-std Rust core (orot-core), non-neural probabilistic engine (orot-ml), LangPack architecture, SIL OFL 1.1 Orot Direct typeface.'
+        dev_desc: 'Pure-std Rust core (orot-core), non-neural probabilistic engine (orot-ml), LangPack architecture, SIL OFL 1.1 Orot Typeface family (Gong · Clover · Direct).'
       }
     };
 

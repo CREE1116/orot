@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>오롯 직결체 (Orot Direct) — 빨랫줄에 걸린 한글 타자기 서체</title>
-  <meta name="description" content="1985년 공병우 박사의 직결식(빨랫줄 탈네모틀) 감성을 현대적으로 재해석한 18.6 KB 초경량 SIL OFL 1.1 한글·영문 서체." />
+  <title>오롯 서체 (Orot Typeface) — 공한영 3벌식 · 클로버 4벌식 · 직결 고딕</title>
+  <meta name="description" content="본명조(Noto Serif KR)를 바탕으로 조형한 공한영 3벌식(OrotGong)·클로버 4벌식(OrotClover) 타자기 명조와 초경량 직결 고딕(OrotDirect). SIL OFL 1.1 무료 오픈소스 서체." />
   <link rel="icon" type="image/svg+xml" href="assets/AppIcon.svg" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
@@ -16,15 +16,52 @@
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=18" />
+  <link rel="stylesheet" href="styles.css?v=19" />
   <style>
     /* Foundry Hero */
     .foundry-hero {
-      padding: 64px 0 56px;
+      padding: 60px 0 56px;
     }
+
+    /* Typeface Family Switcher */
+    .face-switcher {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 5px;
+      background: var(--sheet);
+      border: 1px solid var(--rule-strong);
+      border-radius: 10px;
+      margin: 6px 0 18px;
+    }
+    .face-btn {
+      border: 0;
+      background: transparent;
+      color: var(--ink-2);
+      padding: 7px 14px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: background 0.14s, color 0.14s;
+    }
+    .face-btn:hover { color: var(--ink); }
+    .face-btn.active {
+      background: var(--ink);
+      color: var(--paper);
+    }
+    .face-btn .face-sub {
+      font-family: var(--mono);
+      font-size: 11px;
+      opacity: 0.72;
+      font-weight: 500;
+    }
+
     .editable-hero-wrap {
       position: relative;
-      margin: 22px 0 24px;
+      margin: 14px 0 24px;
       padding: 18px 0 14px;
       border-top: 1px solid var(--ribbon);
       border-bottom: 1px dashed var(--rule-strong);
@@ -43,8 +80,8 @@
       font-family: var(--direct);
       font-weight: 400;
       font-synthesis: none;
-      font-size: clamp(44px, 7.6vw, 84px);
-      line-height: 1.22;
+      font-size: clamp(42px, 7.2vw, 80px);
+      line-height: 1.24;
       letter-spacing: 0;
       color: var(--ink);
       outline: none;
@@ -126,8 +163,8 @@
       resize: vertical;
       background: transparent;
       font-family: var(--direct);
-      font-size: 52px;
-      line-height: 1.36;
+      font-size: 48px;
+      line-height: 1.44;
       letter-spacing: 0em;
       color: var(--ink);
       word-break: keep-all;
@@ -143,11 +180,11 @@
           rgba(214, 64, 38, 0.34) 0.24em,
           rgba(214, 64, 38, 0.34) calc(0.24em + 1px),
           transparent calc(0.24em + 1px),
-          transparent 0.78em,
-          rgba(128, 128, 128, 0.28) 0.78em,
-          rgba(128, 128, 128, 0.28) calc(0.78em + 1px),
-          transparent calc(0.78em + 1px),
-          transparent 1.36em
+          transparent 0.80em,
+          rgba(128, 128, 128, 0.28) 0.80em,
+          rgba(128, 128, 128, 0.28) calc(0.80em + 1px),
+          transparent calc(0.80em + 1px),
+          transparent 1.44em
         );
     }
     .toggle-pill {
@@ -167,18 +204,21 @@
       color: var(--ribbon);
     }
 
-    /* Square vs Clothesline Interactive Compare */
+    /* 3-Way Comparison Grid (Square vs Gong 3-set vs Clover 4-set) */
     .vs-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 16px;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
     }
     .vs-card {
       background: var(--sheet);
       border: 1px solid var(--rule);
       border-radius: 14px;
-      padding: 26px 26px 22px;
+      padding: 24px 22px 20px;
       position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
     }
     .vs-card.orot {
       border-color: var(--ribbon);
@@ -187,34 +227,38 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 18px;
+      gap: 8px;
+      margin-bottom: 16px;
       font-family: var(--mono);
-      font-size: 11.5px;
+      font-size: 11px;
       color: var(--ink-3);
       text-transform: uppercase;
     }
     .vs-card.orot .vs-head { color: var(--ribbon); font-weight: 700; }
     .vs-line {
       position: relative;
-      padding: 16px 0 20px;
+      padding: 14px 0 18px;
       border-top: 1px solid var(--ribbon);
       border-bottom: 1px dashed var(--rule-strong);
-      font-size: clamp(26px, 3.6vw, 36px);
-      line-height: 1.25;
+      font-size: clamp(24px, 3vw, 31px);
+      line-height: 1.3;
       margin-bottom: 14px;
     }
     .vs-line.square-font {
       font-family: var(--font);
       font-weight: 400;
     }
-    .vs-line.direct-font {
-      font-family: var(--direct);
+    .vs-line.gong-font {
+      font-family: var(--gong);
+    }
+    .vs-line.clover-font {
+      font-family: var(--clover);
     }
     .vs-desc {
       margin: 0;
-      font-size: 13.5px;
+      font-size: 13px;
       color: var(--ink-2);
-      line-height: 1.55;
+      line-height: 1.56;
     }
 
     /* Anatomy Diagram */
@@ -238,7 +282,7 @@
     }
     .anatomy-word {
       font-family: var(--direct);
-      font-size: clamp(48px, 7vw, 78px);
+      font-size: clamp(46px, 6.8vw, 74px);
       line-height: 1;
       color: var(--ink);
       position: relative;
@@ -264,7 +308,7 @@
       background: var(--sheet);
       padding: 0 4px;
     }
-    .guide-hang { top: 29%; border-top-color: var(--ribbon); border-top-style: solid; opacity: 0.78; }
+    .guide-hang { top: 27%; border-top-color: var(--ribbon); border-top-style: solid; opacity: 0.78; }
     .guide-hang span { color: var(--ribbon); }
     .guide-base { top: 68%; border-top-color: var(--ink-2); opacity: 0.55; }
     .guide-desc { top: 79%; border-top-color: var(--ink-3); opacity: 0.45; }
@@ -342,8 +386,8 @@
     }
     .mockup-poster .m-big {
       font-family: var(--direct);
-      font-size: 42px;
-      line-height: 1.18;
+      font-size: 40px;
+      line-height: 1.22;
     }
     .mockup-poster .m-sub {
       font-family: var(--mono);
@@ -358,8 +402,8 @@
     }
     .mockup-term .m-big {
       font-family: var(--direct);
-      font-size: 24px;
-      line-height: 1.48;
+      font-size: 23px;
+      line-height: 1.5;
     }
     .mockup-term .m-big .accent { color: #ef5a3f; }
     .mockup-term .m-sub {
@@ -373,8 +417,8 @@
     }
     .mockup-book .m-big {
       font-family: var(--direct);
-      font-size: 23px;
-      line-height: 1.58;
+      font-size: 22px;
+      line-height: 1.62;
     }
     .mockup-book .m-sub {
       font-family: var(--mono);
@@ -407,7 +451,7 @@
     .wf-text {
       font-family: var(--direct);
       color: var(--ink);
-      line-height: 1.38;
+      line-height: 1.44;
       overflow-wrap: break-word;
     }
 
@@ -440,7 +484,7 @@
     }
     .loupe-char {
       font-family: var(--direct);
-      font-size: 96px;
+      font-size: 92px;
       line-height: 1;
       color: var(--ink);
     }
@@ -480,8 +524,44 @@
       transform: translateY(-2px);
     }
 
+    /* Download Family Cards */
+    .dl-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .dl-card {
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 12px;
+      padding: 18px 18px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .dl-card.featured {
+      border-color: var(--ribbon);
+    }
+    .dl-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0 0 4px;
+    }
+    .dl-sub {
+      font-size: 12.5px;
+      color: var(--ink-2);
+      margin: 0;
+    }
+    .dl-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
     @media (max-width: 820px) {
-      .vs-grid, .anatomy-notes, .mockup-grid, .glyph-shell {
+      .vs-grid, .anatomy-notes, .mockup-grid, .glyph-shell, .dl-grid {
         grid-template-columns: 1fr;
       }
       .anatomy-note + .anatomy-note { border-left: 0; border-top: 1px solid var(--rule); }
@@ -502,7 +582,7 @@
       </a>
       <div class="nav-right">
         <a class="nav-link" href="index.html" data-i18n="nav_ime">입력기</a>
-        <a class="nav-link current" href="font.html" data-i18n="nav_font">직결체</a>
+        <a class="nav-link current" href="font.html" data-i18n="nav_font">서체</a>
         <a class="nav-link hide-sm" href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer">GitHub</a>
         <button type="button" class="theme-btn" id="theme-btn" onclick="toggleTheme()" aria-label="Toggle dark mode" title="라이트/다크"></button>
         <div class="lang-toggle" role="group" aria-label="Language">
@@ -519,41 +599,53 @@
     <section class="foundry-hero">
       <div class="wrap">
         <div class="hero-mark">
-          <img src="assets/AppIcon.svg" alt="Orot Direct" />
+          <img src="assets/AppIcon.svg" alt="Orot Typeface" />
           <div>
             <div class="ribbon-rule" aria-hidden="true"><span class="carbon"></span><span class="red"></span></div>
-            <div class="hero-kicker" data-i18n="hero_kicker">Orot Direct · v1.015 · SIL OFL 1.1 · 18.6 KB WOFF2</div>
+            <div class="hero-kicker" id="hero-kicker">OrotGong · 공한영 3벌식 v1.2 · SIL OFL 1.1 · 31.4 KB WOFF2</div>
           </div>
+        </div>
+
+        <div class="face-switcher" role="tablist" aria-label="Orot typeface family">
+          <button type="button" class="face-btn active" data-face="gong" onclick="setFace('gong')">
+            <span>OrotGong</span><span class="face-sub" data-i18n="f_gong_sub">공한영 3벌식</span>
+          </button>
+          <button type="button" class="face-btn" data-face="clover" onclick="setFace('clover')">
+            <span>OrotClover</span><span class="face-sub" data-i18n="f_clover_sub">클로버 4벌식</span>
+          </button>
+          <button type="button" class="face-btn" data-face="direct" onclick="setFace('direct')">
+            <span>OrotDirect</span><span class="face-sub" data-i18n="f_direct_sub">직결 고딕</span>
+          </button>
         </div>
 
         <div class="editable-hero-wrap" id="hero-edit-wrap">
           <span class="editable-tag" data-i18n="edit_tag">클릭해서 직접 써보세요</span>
-          <h1 class="editable-hero" id="editable-hero" contenteditable="true" spellcheck="false" aria-label="Editable Orot Direct headline">빨랫줄에 걸린 한글,<br>오롯 직결체.</h1>
+          <h1 class="editable-hero" id="editable-hero" contenteditable="true" spellcheck="false" aria-label="Editable Orot Typeface headline">명조의 칼끝을 살린<br>오롯 타자기 서체.</h1>
         </div>
 
-        <p class="hero-sub" data-i18n="hero_sub">
-          1985년 공병우 박사의 직결식(빨랫줄 탈네모틀) 타자기 감성을 현대적으로 재해석한 오픈소스 서체.
-          유니코드 완성형 11,172자 전체를 단 18.6 KB 웹폰트에 담았습니다.
+        <p class="hero-sub" id="hero-sub">
+          본명조(Noto Serif KR)의 날카로운 부리와 대비를 그대로 살려 조형한 공한영 3벌식(OrotGong)·클로버 4벌식(OrotClover) 타자기 명조.
+          완성형 한글 11,172자 전체를 31 KB 웹폰트에 담아 무료로 공개합니다.
         </p>
 
         <div class="hero-cta">
-          <a class="btn btn-ribbon" href="assets/OrotDirect.ttf" download="OrotDirect.ttf" data-i18n="cta_ttf">TTF 무료 다운로드 (418 KB)</a>
-          <a class="btn btn-outline" href="assets/OrotDirect.woff2" download="OrotDirect.woff2" data-i18n="cta_woff2">WOFF2 (18.6 KB)</a>
+          <a class="btn btn-ribbon" id="cta-ttf" href="assets/OrotGong.ttf" download="OrotGong.ttf">OrotGong.ttf 받기 (518 KB)</a>
+          <a class="btn btn-outline" id="cta-woff2" href="assets/OrotGong.woff2" download="OrotGong.woff2">WOFF2 (31.4 KB)</a>
           <a class="btn btn-outline" href="#tester" data-i18n="cta_try">시편 테스트</a>
         </div>
 
         <div class="stat-row">
           <div class="stat-card">
-            <div class="stat-val"><span class="accent">18.6</span> KB</div>
+            <div class="stat-val" id="st-woff2-val"><span class="accent">31.4</span> KB</div>
             <div class="stat-lbl" data-i18n="st_woff2">WOFF2 초경량 웹폰트</div>
           </div>
           <div class="stat-card">
             <div class="stat-val">11,172자</div>
-            <div class="stat-lbl" data-i18n="st_syll">한글 완성형 전체 지원</div>
+            <div class="stat-lbl" data-i18n="st_syll">한글 완성형 전체 + 호환·NFD 자모</div>
           </div>
           <div class="stat-card">
-            <div class="stat-val">202개</div>
-            <div class="stat-lbl" data-i18n="st_comp">자모 컴포넌트 TrueType 합성</div>
+            <div class="stat-val" id="st-base-val">본명조</div>
+            <div class="stat-lbl" id="st-base-lbl">Noto Serif KR 기반 샤프 조형</div>
           </div>
           <div class="stat-card">
             <div class="stat-val">OFL 1.1</div>
@@ -571,17 +663,17 @@
             <div class="tester-controls">
               <label class="ctrl-group">
                 <span data-i18n="ctrl_size">크기</span>
-                <input id="size-range" type="range" min="16" max="104" value="52" />
-                <span id="size-val">52px</span>
+                <input id="size-range" type="range" min="14" max="104" value="48" />
+                <span id="size-val">48px</span>
               </label>
               <label class="ctrl-group">
                 <span data-i18n="ctrl_lh">행간</span>
-                <input id="lh-range" type="range" min="110" max="180" value="136" />
-                <span id="lh-val">1.36</span>
+                <input id="lh-range" type="range" min="115" max="190" value="144" />
+                <span id="lh-val">1.44</span>
               </label>
               <label class="ctrl-group">
                 <span data-i18n="ctrl_ls">자간</span>
-                <input id="ls-range" type="range" min="-4" max="10" value="0" />
+                <input id="ls-range" type="range" min="-8" max="15" value="0" />
                 <span id="ls-val">0.00em</span>
               </label>
               <button type="button" class="toggle-pill" id="guide-btn" onclick="toggleGuides()" data-i18n="btn_guides">빨랫줄 보조선</button>
@@ -596,32 +688,32 @@
           </div>
 
           <div class="tester-stage" id="tester-stage">
-            <textarea id="tester-area" class="tester-area" rows="3" spellcheck="false" aria-label="Orot Direct live specimen">오롯이 우리 글씨로, 생각의 속도 그대로.
-Google에서 찾은 값 · Notion에서 정리한 글</textarea>
+            <textarea id="tester-area" class="tester-area" rows="3" spellcheck="false" aria-label="Orot Typeface live specimen">쌍둥이, 과일깎기, 명조 특유의 깔끔함 · 「한글 타자기」
+Google에서 찾은 값 · `Orot` v1.2 — 100% 로컬</textarea>
             <div class="sheet-meta">
               <div class="keys-row">
-                <button type="button" class="keycap" onclick="setSample('오롯이 우리 글씨로, 생각의 속도 그대로.\nGoogle에서 찾은 값 · Notion에서 정리한 글')">기본</button>
-                <button type="button" class="keycap" onclick="setSample('닭·갊·삶·밞·값·쌋·없·읊·앉·닳\n겹받침도 옆 글자와 엉키지 않게.')">겹받침</button>
-                <button type="button" class="keycap" onclick="setSample('가나다라마바사아 · 고노도로모보소오\n구누두루무부수우 · 과귀왜웨외위의')">모음 리듬</button>
+                <button type="button" class="keycap" onclick="setSample('쌍둥이, 과일깎기, 명조 특유의 깔끔함 · 「한글 타자기」\nGoogle에서 찾은 값 · `Orot` v1.2 — 100% 로컬')">기본</button>
+                <button type="button" class="keycap" onclick="setSample('읽 앉 않 삶 밟 없 닳 뚫 값 깎 있\n쌍자음과 13종 겹받침도 엉키지 않게.')">쌍자음·겹받침</button>
+                <button type="button" class="keycap" onclick="setSample('동해물과 백두산이 마르고 닳도록\n작은 일도 무시하지 않고 최선을 다해야 한다.')">본문 호흡</button>
                 <button type="button" class="keycap" onclick="setSample('GitHub에 PR을 올리고 Slack으로 공유했습니다.\nNotion에서 정리한 문서를 PDF로 내보냈어요.')">한영 혼용</button>
                 <button type="button" class="keycap" onclick="setSample('네모에 가두지 않은 글자는\n종이 위에서 비로소 숨을 쉰다.')">에세이</button>
               </div>
-              <span class="meta-note" data-i18n="tester_hint">크기·행간·배경색을 바꿔가며 자유롭게 입력해 보세요.</span>
+              <span class="meta-note" data-i18n="tester_hint">상단에서 공한영 3벌식·클로버 4벌식·직결 고딕을 바꿔가며 비교해 보세요.</span>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 01. Square vs Clothesline -->
+    <!-- 01. Square vs Gong 3-set vs Clover 4-set -->
     <section class="sec" id="compare">
       <div class="wrap">
         <div class="sec-head">
           <div class="sec-num">01 / Philosophy</div>
           <div>
-            <h2 data-i18n="vs_title">네모틀 vs 빨랫줄 탈네모틀.</h2>
+            <h2 data-i18n="vs_title">네모틀 vs 공한영 3벌식 vs 클로버 4벌식.</h2>
             <p data-i18n="vs_sub">
-              모든 글자를 같은 정사각형에 욱여넣는 대신, 받침 없는 글자는 가볍게 매달리고 받침이 있는 글자만 아래로 내려옵니다.
+              정사각형에 모든 글자를 맞추는 대신, 타자기 활자처럼 자모가 제자리에 앉아 문장 아래쪽에 경쾌한 호흡을 만듭니다.
             </p>
           </div>
         </div>
@@ -629,8 +721,8 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
         <div class="vs-grid">
           <div class="vs-card">
             <div class="vs-head">
-              <span data-i18n="vs_sq_lbl">일반 네모틀 고딕 (Pretendard)</span>
-              <span>Square Frame</span>
+              <span data-i18n="vs_sq_lbl">일반 네모틀 (Pretendard)</span>
+              <span>Square</span>
             </div>
             <div class="vs-line square-font">오롯이 우리 글씨로 값이</div>
             <p class="vs-desc" data-i18n="vs_sq_d">
@@ -640,12 +732,23 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
 
           <div class="vs-card orot">
             <div class="vs-head">
-              <span data-i18n="vs_or_lbl">오롯 직결체 (Orot Direct)</span>
-              <span>Clothesline Rhythm</span>
+              <span data-i18n="vs_gong_lbl">OrotGong · 공한영 3벌식</span>
+              <span>3-Set Rail</span>
             </div>
-            <div class="vs-line direct-font">오롯이 우리 글씨로 값이</div>
-            <p class="vs-desc" data-i18n="vs_or_d">
-              윗선(빨랫줄)을 기준으로 글자가 걸리고 받침만 아래로 내려와, 타자기로 찍어낸 듯한 경쾌한 리듬과 여백이 생깁니다.
+            <div class="vs-line gong-font">오롯이 우리 글씨로 값이</div>
+            <p class="vs-desc" data-i18n="vs_gong_d">
+              초성과 중성이 윗선(빨랫줄)에 고정되고 받침만 아래로 내려와, 공병우 타자기 특유의 리듬이 가장 선명하게 드러납니다.
+            </p>
+          </div>
+
+          <div class="vs-card orot">
+            <div class="vs-head">
+              <span data-i18n="vs_clover_lbl">OrotClover · 클로버 4벌식</span>
+              <span>4-Set Editorial</span>
+            </div>
+            <div class="vs-line clover-font">오롯이 우리 글씨로 값이</div>
+            <p class="vs-desc" data-i18n="vs_clover_d">
+              받침 없는 글자는 초성·모음이 넉넉하게 내려오고 받침이 붙을 때만 위로 올라가, 장문 독서에서도 편안한 출판 명조 결을 만듭니다.
             </p>
           </div>
         </div>
@@ -658,9 +761,9 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
         <div class="sec-head">
           <div class="sec-num">02 / Anatomy</div>
           <div>
-            <h2 data-i18n="ana_title">한글과 영어가 같은 줄에 서는 법.</h2>
+            <h2 data-i18n="ana_title">본명조의 칼끝과 타자기의 리듬.</h2>
             <p data-i18n="ana_sub">
-              받침 없는 한글 몸통에 라틴 대문자를, 받침 영역에 디센더를 대응시켜 “Google에서”, “Notion으로” 같은 한영 혼용에서 조사가 떠 보이지 않습니다.
+              단일 굵기(wght=520) 본명조 벡터의 날카로운 부리를 그대로 유지하고, 겹받침·쌍자음·영문·문장부호까지 한 호흡으로 맞췄습니다.
             </p>
           </div>
         </div>
@@ -672,21 +775,21 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
               <div class="guide-line guide-base"><span>Baseline · 몸통 바닥 / 라틴 기준선</span></div>
               <div class="guide-line guide-desc"><span>Descender · g y p</span></div>
               <div class="guide-line guide-jong"><span>Jongseong · 받침 하단</span></div>
-              <div class="anatomy-word">Google<span class="hl">에서</span> 찾은 <span class="hl">값</span></div>
+              <div class="anatomy-word">Google<span class="hl">에서</span> 찾은 <span class="hl">깎·값</span></div>
             </div>
           </div>
           <div class="anatomy-notes">
             <div class="anatomy-note">
-              <h4 data-i18n="an1_t">조사가 위첨자처럼 뜨지 않게</h4>
-              <p data-i18n="an1_d">라틴 대문자 높이(485)를 받침 없는 한글 몸통(에·서·로)에 대응시켜 Google에서, Notion으로, PDF로 같은 일상 조합이 자연스럽게 이어집니다.</p>
+              <h4 data-i18n="an1_t">둥글어지지 않은 날카로운 명조 부리</h4>
+              <p data-i18n="an1_d">주 획에 인위적인 외곽선 확장을 쓰지 않아 본명조 고유의 날카로운 세리프와 가로/세로 획 대비가 살아 있습니다.</p>
             </div>
             <div class="anatomy-note">
-              <h4 data-i18n="an2_t">받침보다 얕은 디센더</h4>
-              <p data-i18n="an2_d">소문자 g·y·p의 디센더 깊이를 받침보다 얕게 설계해, 영문과 한글을 나란히 놓아도 하단 균형이 무너지지 않습니다.</p>
+              <h4 data-i18n="an2_t">13종 겹받침·5종 쌍자음 타격 조립</h4>
+              <p data-i18n="an2_d">ㄲ·ㄸ·ㅃ·ㅆ·ㅉ과 ㄳ·ㄵ·ㄺ·ㄻ·ㅄ 등 13종 겹받침을 실제 타자기 두 번 타격 비율로 압축 조립해 옆 글자와 부딪히지 않습니다.</p>
             </div>
             <div class="anatomy-note">
-              <h4 data-i18n="an3_t">Noto Sans Mono + 자체 낫표</h4>
-              <p data-i18n="an3_d">무게감이 맞는 Noto Sans Mono(SIL OFL 1.1)에 문장부호 여백을 조이고, 낫표(「」『』)를 직접 조형했습니다.</p>
+              <h4 data-i18n="an3_t">한영 기준선·백틱(`)·문장부호 정렬</h4>
+              <p data-i18n="an3_d">영문·숫자·백틱(`)·쉼표·마침표·낫표(「」『』)를 한글 몸통 기준선에 맞춰 Google에서, `Orot` v1.2 같은 개발 문장도 정돈됩니다.</p>
             </div>
           </div>
         </div>
@@ -700,7 +803,7 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
                 <span class="on">ㅇ</span> → <span>오</span> → <span>옷</span>
               </div>
               <p class="meta-note" style="margin:6px 0 0;" data-i18n="motion_desc">
-                호환 자모(ㄱ..ㅎ)가 초성과 정확히 같은 좌표에 고정돼 타이핑 중 글자가 위아래로 튀지 않습니다.
+                호환 자모(ㄱ..ㅎ)와 macOS NFD 자모(U+1100..U+11C2)를 모두 매핑해 타이핑 중 글자가 위아래로 튀지 않습니다.
               </p>
             </div>
           </div>
@@ -716,32 +819,32 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
           <div class="sec-num">03 / In Use</div>
           <div>
             <h2 data-i18n="use_title">어디에 놓아도 또렷한 인상.</h2>
-            <p data-i18n="use_sub">포스터 헤드라인부터 개발 터미널·에세이 본문까지, 실제 화면에서의 질감을 확인해 보세요.</p>
+            <p data-i18n="use_sub">포스터 헤드라인부터 개발 터미널·에세이 본문까지, 상단 서체 스위처로 질감을 바로 바꿔 보세요.</p>
           </div>
         </div>
 
         <div class="mockup-grid">
           <div class="mockup-card mockup-poster">
             <div class="m-sub">EXHIBITION · 1985—2026</div>
-            <div class="m-big">생각,<br>오롯이.<br>直結式</div>
-            <div class="m-sub">OROT DIRECT REGULAR · 42PX</div>
+            <div class="m-big">생각,<br>오롯이.<br>한글 타자기</div>
+            <div class="m-sub" id="mockup-poster-sub">OROT GONG · 3-SET SERIF · 40PX</div>
           </div>
 
           <div class="mockup-card mockup-term">
             <div class="m-sub">~/code/orot · main</div>
             <div class="m-big">
-              $ git commit -m <span class="accent">"오롯이 우리 글씨로"</span><br>
+              $ git commit -m <span class="accent">"`Orot` v1.2"</span><br>
               GitHub에 PR을 올리고<br>
               Slack으로 바로 공유.
             </div>
-            <div class="m-sub">MIXED KO/EN · NOTO SANS MONO BASE</div>
+            <div class="m-sub">MIXED KO/EN · BACKTICK READY</div>
           </div>
 
           <div class="mockup-card mockup-book">
-            <div class="m-sub">ESSAY SPECIMEN · 23PX</div>
+            <div class="m-sub">ESSAY SPECIMEN · 22PX</div>
             <div class="m-big">
               「네모에 가두지 않은 글자는 종이 위에서 비로소 숨을 쉰다.」<br>
-              타자기 활자가 남긴 호흡을 18.6 KB 웹폰트에 담았다.
+              명조의 칼끝과 타자기의 호흡을 31 KB 웹폰트에 담았다.
             </div>
             <div class="m-sub">SIL OFL 1.1 · 11,172 SYLLABLES</div>
           </div>
@@ -763,19 +866,19 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
         <div class="waterfall" style="margin-bottom:24px;">
           <div class="wf-row">
             <div class="wf-size">64px</div>
-            <div class="wf-text" style="font-size:clamp(36px,6vw,64px);">오롯이 우리 글씨로</div>
+            <div class="wf-text" style="font-size:clamp(34px,5.6vw,64px);">쌍둥이, 과일깎기</div>
           </div>
           <div class="wf-row">
             <div class="wf-size">40px</div>
-            <div class="wf-text" style="font-size:clamp(26px,4vw,40px);">Google에서 찾은 값 · Slack으로 공유한 문서</div>
+            <div class="wf-text" style="font-size:clamp(24px,3.8vw,40px);">Google에서 찾은 값 · 「한글 타자기」</div>
           </div>
           <div class="wf-row">
             <div class="wf-size">26px</div>
-            <div class="wf-text" style="font-size:clamp(20px,2.8vw,26px);">고노도로모보소오 · 구누두루무부수우 · 닭·갊·삶·값·닳</div>
+            <div class="wf-text" style="font-size:clamp(19px,2.6vw,26px);">읽 앉 않 삶 밟 없 닳 뚫 값 깎 있 · `Orot` v1.2 (2026)</div>
           </div>
           <div class="wf-row">
             <div class="wf-size">15px</div>
-            <div class="wf-text" style="font-size:15px;">1985년 공병우 박사의 직결식(빨랫줄 탈네모틀) 타자기 감성을 현대적으로 재해석한 SIL OFL 1.1 서체입니다. macOS CoreText, Font Book, MS Word에서 깨짐 없이 동작합니다.</div>
+            <div class="wf-text" style="font-size:15px;">본명조(Noto Serif KR)의 날카로운 부리와 획 대비를 살려 조형한 공한영 3벌식·클로버 4벌식 타자기 명조입니다. macOS CoreText, Font Book, 웹 브라우저에서 깨짐 없이 동작합니다.</div>
           </div>
         </div>
 
@@ -783,7 +886,7 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
           <div class="sheet-bar">
             <div class="sheet-tabs" role="tablist">
               <button type="button" class="sheet-tab active" data-gset="jamo" onclick="showGlyphs('jamo')" data-i18n="gt_jamo">자음 · 모음</button>
-              <button type="button" class="sheet-tab" data-gset="double" onclick="showGlyphs('double')" data-i18n="gt_double">겹받침 · 예글자</button>
+              <button type="button" class="sheet-tab" data-gset="double" onclick="showGlyphs('double')" data-i18n="gt_double">쌍자음 · 겹받침</button>
               <button type="button" class="sheet-tab" data-gset="latin" onclick="showGlyphs('latin')" data-i18n="gt_latin">라틴 · 숫자</button>
               <button type="button" class="sheet-tab" data-gset="punct" onclick="showGlyphs('punct')" data-i18n="gt_punct">부호 · 낫표</button>
             </div>
@@ -792,9 +895,9 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
           <div class="glyph-shell">
             <div class="glyph-loupe">
               <div class="loupe-box">
-                <div class="loupe-char" id="loupe-char">값</div>
+                <div class="loupe-char" id="loupe-char">깎</div>
               </div>
-              <div class="loupe-code" id="loupe-code">U+AC12</div>
+              <div class="loupe-code" id="loupe-code">U+AE4E</div>
               <div class="loupe-hint" data-i18n="loupe_hint">클릭 시 시편에 추가</div>
             </div>
             <div class="glyph-grid" id="glyph-grid"></div>
@@ -815,22 +918,55 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
         </div>
 
         <div class="install-sheet">
-          <div class="hero-cta" style="margin-bottom:20px;">
-            <a class="btn btn-ribbon" href="assets/OrotDirect.ttf" download="OrotDirect.ttf">OrotDirect.ttf (418 KB)</a>
-            <a class="btn btn-outline" href="assets/OrotDirect.woff2" download="OrotDirect.woff2">OrotDirect.woff2 (18.6 KB)</a>
-            <a class="btn btn-outline" href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer" data-i18n="btn_source">GitHub 저장소</a>
+          <div class="dl-grid">
+            <div class="dl-card featured">
+              <div>
+                <h3 class="dl-title">OrotGong · 공한영 3벌식</h3>
+                <p class="dl-sub" data-i18n="dl_gong_d">v1.2 · 본명조 기반 빨랫줄 3벌식 타자기 명조</p>
+              </div>
+              <div class="dl-actions">
+                <a class="btn btn-ribbon btn-sm" href="assets/OrotGong.ttf" download="OrotGong.ttf">TTF (518 KB)</a>
+                <a class="btn btn-outline btn-sm" href="assets/OrotGong.woff2" download="OrotGong.woff2">WOFF2 (31.4 KB)</a>
+              </div>
+            </div>
+
+            <div class="dl-card featured">
+              <div>
+                <h3 class="dl-title">OrotClover · 클로버 4벌식</h3>
+                <p class="dl-sub" data-i18n="dl_clover_d">v1.2 · 본명조 기반 4벌식 출판 타자기 명조</p>
+              </div>
+              <div class="dl-actions">
+                <a class="btn btn-sm" href="assets/OrotClover.ttf" download="OrotClover.ttf">TTF (533 KB)</a>
+                <a class="btn btn-outline btn-sm" href="assets/OrotClover.woff2" download="OrotClover.woff2">WOFF2 (41.3 KB)</a>
+              </div>
+            </div>
+
+            <div class="dl-card">
+              <div>
+                <h3 class="dl-title">OrotDirect · 직결 고딕</h3>
+                <p class="dl-sub" data-i18n="dl_direct_d">v1.015 · 초경량 직결식 산세리프</p>
+              </div>
+              <div class="dl-actions">
+                <a class="btn btn-outline btn-sm" href="assets/OrotDirect.ttf" download="OrotDirect.ttf">TTF (418 KB)</a>
+                <a class="btn btn-outline btn-sm" href="assets/OrotDirect.woff2" download="OrotDirect.woff2">WOFF2 (18.6 KB)</a>
+              </div>
+            </div>
           </div>
 
           <div class="cmd-wrap">
-            <pre id="css-snippet"><span class="dim">/* CSS @font-face (18.6 KB WOFF2) */</span>
+            <pre id="css-snippet"><span class="dim">/* CSS @font-face (31.4 KB WOFF2) */</span>
 @font-face {
-  font-family: "Orot Direct";
-  src: url("./OrotDirect.woff2") format("woff2");
+  font-family: "Orot Gong";
+  src: url("./OrotGong.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }</pre>
             <button type="button" class="btn btn-outline btn-sm" id="copy-css-btn" onclick="copyCss()" data-i18n="btn_copy">복사</button>
+          </div>
+          <div style="margin-top:14px;display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--ink-2);">
+            <a href="assets/OFL.txt" target="_blank" rel="noreferrer" style="border-bottom:1px solid var(--rule-strong);color:var(--ink);font-weight:600;">SIL OFL 1.1 라이선스 전문 (OFL.txt)</a>
+            <a href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer" style="border-bottom:1px solid var(--rule-strong);color:var(--ink);font-weight:600;" data-i18n="btn_source">GitHub 저장소</a>
           </div>
         </div>
 
@@ -838,22 +974,22 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
           <div class="spec-row">
             <div class="spec-key"><span>01</span>Structure</div>
             <div class="spec-val">
-              <h3 data-i18n="sp1_t">202개 컴포넌트 + 11,191개 TrueType 합성 글리프</h3>
-              <p data-i18n="sp1_d">post 테이블 format 3.0과 윤곽선 공선점 제거로 완성형 한글 11,172자 전체를 WOFF2 18.6 KB에 담았습니다.</p>
+              <h3 data-i18n="sp1_t">TrueType 합성 글리프로 11,172자 완성형 전체 지원</h3>
+              <p data-i18n="sp1_d">OrotGong(31.4 KB WOFF2)과 OrotClover(41.3 KB WOFF2) 모두 한글 11,172자, 호환 자모 51자, macOS NFD 자모, 백틱(`) 포함 ASCII, 출판 기호 32종을 담았습니다.</p>
             </div>
           </div>
           <div class="spec-row">
             <div class="spec-key"><span>02</span>Compatibility</div>
             <div class="spec-val">
-              <h3 data-i18n="sp2_t">macOS CoreText · Font Book · MS Word 검증</h3>
-              <p data-i18n="sp2_d">hmtx LSB = glyf xMin 일치, 합성 플래그 0x0002, OS/2 Korean Wansung 코드페이지를 모두 충족해 글자 밀림이 없습니다.</p>
+              <h3 data-i18n="sp2_t">macOS CoreText · Font Book · 웹 브라우저 검증</h3>
+              <p data-i18n="sp2_d">hmtx LSB = glyf xMin 일치, 합성 플래그 0x0002, post format 3.0을 모두 충족해 작은 본문 크기에서도 글자 밀림이나 겹침이 없습니다.</p>
             </div>
           </div>
           <div class="spec-row">
             <div class="spec-key"><span>03</span>License</div>
             <div class="spec-val">
               <h3 data-i18n="sp3_t">SIL Open Font License 1.1</h3>
-              <p data-i18n="sp3_d">자체 제작 한글 컴포넌트와 SIL OFL 1.1 Noto Sans Mono 라틴을 결합했습니다. 출처 표기 시 자유롭게 배포·수정 가능합니다.</p>
+              <p data-i18n="sp3_d">OrotGong·OrotClover는 Noto Serif KR(Copyright 2017-2024 Adobe / Google, SIL OFL 1.1) 파생 서체이며, OrotDirect는 자체 한글 자모와 Noto Sans Mono(SIL OFL 1.1)를 결합했습니다.</p>
             </div>
           </div>
         </div>
@@ -863,7 +999,7 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <div>© 2026 Orot (오롯) · Orot Direct v1.015</div>
+      <div>© 2026 Orot (오롯) · OrotGong · OrotClover v1.2 · OrotDirect v1.015</div>
       <div><a href="index.html">← 오롯 입력기로 돌아가기</a> · SIL OFL 1.1 · Open Source</div>
     </div>
   </footer>
@@ -874,6 +1010,101 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
       const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', next);
       try { localStorage.setItem('orot-theme', next); } catch (e) {}
+    }
+
+    const FACES = {
+      gong: {
+        cssVar: 'var(--gong)',
+        family: 'Orot Gong',
+        fileStem: 'OrotGong',
+        ttfSize: '518 KB',
+        woff2Size: '31.4 KB',
+        kickerKo: 'OrotGong · 공한영 3벌식 v1.2 · SIL OFL 1.1 · 31.4 KB WOFF2',
+        kickerEn: 'OrotGong · 3-Set Serif v1.2 · SIL OFL 1.1 · 31.4 KB WOFF2',
+        subKo: '본명조(Noto Serif KR)의 날카로운 부리와 대비를 그대로 살려 조형한 공한영 3벌식 타자기 명조. 완성형 한글 11,172자 전체를 31.4 KB 웹폰트에 담았습니다.',
+        subEn: 'A crisp 3-set clothesline typewriter serif derived from Noto Serif KR. All 11,172 Unicode Hangul syllables packed into a 31.4 KB WOFF2 webfont.',
+        baseValKo: '본명조',
+        baseValEn: 'Noto Serif',
+        baseLblKo: 'Noto Serif KR 기반 3벌식 샤프 조형',
+        baseLblEn: 'Sharp 3-set derived from Noto Serif KR',
+        posterSub: 'OROT GONG · 3-SET SERIF · 40PX'
+      },
+      clover: {
+        cssVar: 'var(--clover)',
+        family: 'Orot Clover',
+        fileStem: 'OrotClover',
+        ttfSize: '533 KB',
+        woff2Size: '41.3 KB',
+        kickerKo: 'OrotClover · 클로버 4벌식 v1.2 · SIL OFL 1.1 · 41.3 KB WOFF2',
+        kickerEn: 'OrotClover · 4-Set Editorial Serif v1.2 · SIL OFL 1.1 · 41.3 KB WOFF2',
+        subKo: '받침 유무에 따라 초성·모음이 자연스럽게 내려앉는 클로버 4벌식 출판 타자기 명조. 본명조(Noto Serif KR) 기반으로 긴 글에서도 편안한 리듬을 만듭니다.',
+        subEn: 'A 4-set editorial typewriter serif derived from Noto Serif KR, adapting initial consonants and vowels to batchim for comfortable long-form reading.',
+        baseValKo: '본명조',
+        baseValEn: 'Noto Serif',
+        baseLblKo: 'Noto Serif KR 기반 4벌식 출판 조형',
+        baseLblEn: 'Editorial 4-set derived from Noto Serif KR',
+        posterSub: 'OROT CLOVER · 4-SET SERIF · 40PX'
+      },
+      direct: {
+        cssVar: 'var(--direct-gothic)',
+        family: 'Orot Direct',
+        fileStem: 'OrotDirect',
+        ttfSize: '418 KB',
+        woff2Size: '18.6 KB',
+        kickerKo: 'OrotDirect · 직결 고딕 v1.015 · SIL OFL 1.1 · 18.6 KB WOFF2',
+        kickerEn: 'OrotDirect · Direct Gothic v1.015 · SIL OFL 1.1 · 18.6 KB WOFF2',
+        subKo: '1985년 공병우 박사의 직결식(빨랫줄 탈네모틀) 감성을 산세리프로 재해석한 초경량 오롯 오리지널 서체. 한글 11,172자 전체를 18.6 KB에 담았습니다.',
+        subEn: 'Our ultralight 1985 Gong Byeong-woo non-square sans-serif original. All 11,172 Hangul syllables in just 18.6 KB WOFF2.',
+        baseValKo: '202개',
+        baseValEn: '202',
+        baseLblKo: '자체 자모 + Noto Sans Mono 합성',
+        baseLblEn: 'Original Jamo + Noto Sans Mono',
+        posterSub: 'OROT DIRECT · GOTHIC · 40PX'
+      }
+    };
+
+    let activeFace = 'gong';
+
+    function renderFaceMeta() {
+      const f = FACES[activeFace];
+      document.documentElement.style.setProperty('--direct', f.cssVar);
+      document.querySelectorAll('.face-btn').forEach(b => b.classList.toggle('active', b.dataset.face === activeFace));
+      document.getElementById('hero-kicker').textContent = lang === 'ko' ? f.kickerKo : f.kickerEn;
+      document.getElementById('hero-sub').textContent = lang === 'ko' ? f.subKo : f.subEn;
+
+      const ctaTtf = document.getElementById('cta-ttf');
+      ctaTtf.href = `assets/${f.fileStem}.ttf`;
+      ctaTtf.download = `${f.fileStem}.ttf`;
+      ctaTtf.textContent = lang === 'ko'
+        ? `${f.fileStem}.ttf 받기 (${f.ttfSize})`
+        : `Download ${f.fileStem}.ttf (${f.ttfSize})`;
+
+      const ctaWoff2 = document.getElementById('cta-woff2');
+      ctaWoff2.href = `assets/${f.fileStem}.woff2`;
+      ctaWoff2.download = `${f.fileStem}.woff2`;
+      ctaWoff2.textContent = `WOFF2 (${f.woff2Size})`;
+
+      const kbNum = f.woff2Size.replace(' KB', '');
+      document.getElementById('st-woff2-val').innerHTML = `<span class="accent">${kbNum}</span> KB`;
+      document.getElementById('st-base-val').textContent = lang === 'ko' ? f.baseValKo : f.baseValEn;
+      document.getElementById('st-base-lbl').textContent = lang === 'ko' ? f.baseLblKo : f.baseLblEn;
+      document.getElementById('mockup-poster-sub').textContent = f.posterSub;
+
+      document.getElementById('css-snippet').innerHTML =
+`<span class="dim">/* CSS @font-face (${f.woff2Size} WOFF2) */</span>
+@font-face {
+  font-family: "${f.family}";
+  src: url("./${f.fileStem}.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}`;
+    }
+
+    function setFace(key) {
+      if (!FACES[key]) return;
+      activeFace = key;
+      renderFaceMeta();
     }
 
     // Playground controls
@@ -934,8 +1165,8 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
     // Zero-jump typing motion loop
     const MOTION_SEQS = [
       ['ㅇ', '오', '옷'],
-      ['ㅎ', '하', '한'],
-      ['ㄱ', '가', '각']
+      ['ㄲ', '까', '깎'],
+      ['ㅎ', '하', '한']
     ];
     let mSeq = 0;
     let mStep = 0;
@@ -976,9 +1207,9 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
     // Glyph Inspector
     const GLYPH_SETS = {
       jamo: ['ㄱ','ㄲ','ㄴ','ㄷ','ㄸ','ㄹ','ㅁ','ㅂ','ㅃ','ㅅ','ㅆ','ㅇ','ㅈ','ㅉ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ','가','나','다','라','마','바','사','아','자','차','카','타','파','하','고','노','도','로','구','누','두','루','과','귀','왜','웨','의'],
-      double: ['값','닭','갊','삶','밞','쌋','없','읊','앉','닳','맑','읽','넓','짧','밟','싫','많','끊','몫','넋','얹','훑','핥','괜','했','됐','있','었','겠','왔'],
+      double: ['깎','쌍','짱','값','닭','삶','밟','없','읊','앉','않','닳','뚫','맑','읽','넓','짧','싫','많','끊','몫','넋','얹','훑','핥','괜','했','됐','있','었'],
       latin: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'.split(''),
-      punct: ['「','」','『','』','·','–','—','…','~','(',')','[',']','{','}','.',',',';',':','!','?','\'','"','-','/','→','%','@','#','&','+','=']
+      punct: ['`','「','」','『','』','·','–','—','…','~','(',')','[',']','{','}','.',',',';',':','!','?','\'','"','-','/','→','%','@','#','&','+','=']
     };
 
     const glyphGrid = document.getElementById('glyph-grid');
@@ -1017,7 +1248,8 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
     }
 
     function copyCss() {
-      const css = '@font-face {\n  font-family: "Orot Direct";\n  src: url("./OrotDirect.woff2") format("woff2");\n  font-weight: 400;\n  font-style: normal;\n  font-display: swap;\n}';
+      const f = FACES[activeFace];
+      const css = `@font-face {\n  font-family: "${f.family}";\n  src: url("./${f.fileStem}.woff2") format("woff2");\n  font-weight: 400;\n  font-style: normal;\n  font-display: swap;\n}`;
       navigator.clipboard?.writeText(css);
       const btn = document.getElementById('copy-css-btn');
       btn.textContent = lang === 'ko' ? '복사됨' : 'Copied';
@@ -1027,111 +1259,117 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
     const I18N = {
       ko: {
         nav_ime: '입력기',
-        nav_font: '직결체',
+        nav_font: '서체',
         nav_download: '다운로드',
-        hero_kicker: 'Orot Direct · v1.015 · SIL OFL 1.1 · 18.6 KB WOFF2',
+        f_gong_sub: '공한영 3벌식',
+        f_clover_sub: '클로버 4벌식',
+        f_direct_sub: '직결 고딕',
         edit_tag: '클릭해서 직접 써보세요',
-        hero_sub: '1985년 공병우 박사의 직결식(빨랫줄 탈네모틀) 타자기 감성을 현대적으로 재해석한 오픈소스 서체. 유니코드 완성형 11,172자 전체를 단 18.6 KB 웹폰트에 담았습니다.',
-        cta_ttf: 'TTF 무료 다운로드 (418 KB)',
-        cta_woff2: 'WOFF2 (18.6 KB)',
         cta_try: '시편 테스트',
         st_woff2: 'WOFF2 초경량 웹폰트',
-        st_syll: '한글 완성형 전체 지원',
-        st_comp: '자모 컴포넌트 TrueType 합성',
+        st_syll: '한글 완성형 전체 + 호환·NFD 자모',
         st_lic: '상업·웹·수정 자유 라이선스',
         ctrl_size: '크기',
         ctrl_lh: '행간',
         ctrl_ls: '자간',
         btn_guides: '빨랫줄 보조선',
-        tester_hint: '크기·행간·배경색을 바꿔가며 자유롭게 입력해 보세요.',
-        vs_title: '네모틀 vs 빨랫줄 탈네모틀.',
-        vs_sub: '모든 글자를 같은 정사각형에 욱여넣는 대신, 받침 없는 글자는 가볍게 매달리고 받침이 있는 글자만 아래로 내려옵니다.',
-        vs_sq_lbl: '일반 네모틀 고딕 (Pretendard)',
+        tester_hint: '상단에서 공한영 3벌식·클로버 4벌식·직결 고딕을 바꿔가며 비교해 보세요.',
+        vs_title: '네모틀 vs 공한영 3벌식 vs 클로버 4벌식.',
+        vs_sub: '정사각형에 모든 글자를 맞추는 대신, 타자기 활자처럼 자모가 제자리에 앉아 문장 아래쪽에 경쾌한 호흡을 만듭니다.',
+        vs_sq_lbl: '일반 네모틀 (Pretendard)',
         vs_sq_d: '‘로’와 ‘값’이 같은 정사각형 높이를 채우도록 늘어나거나 눌려, 문장 하단이 직선 벽돌처럼 닫힙니다.',
-        vs_or_lbl: '오롯 직결체 (Orot Direct)',
-        vs_or_d: '윗선(빨랫줄)을 기준으로 글자가 걸리고 받침만 아래로 내려와, 타자기로 찍어낸 듯한 경쾌한 리듬과 여백이 생깁니다.',
-        ana_title: '한글과 영어가 같은 줄에 서는 법.',
-        ana_sub: '받침 없는 한글 몸통에 라틴 대문자를, 받침 영역에 디센더를 대응시켜 “Google에서”, “Notion으로” 같은 한영 혼용에서 조사가 떠 보이지 않습니다.',
-        an1_t: '조사가 위첨자처럼 뜨지 않게',
-        an1_d: '라틴 대문자 높이(485)를 받침 없는 한글 몸통(에·서·로)에 대응시켜 Google에서, Notion으로, PDF로 같은 일상 조합이 자연스럽게 이어집니다.',
-        an2_t: '받침보다 얕은 디센더',
-        an2_d: '소문자 g·y·p의 디센더 깊이를 받침보다 얕게 설계해, 영문과 한글을 나란히 놓아도 하단 균형이 무너지지 않습니다.',
-        an3_t: 'Noto Sans Mono + 자체 낫표',
-        an3_d: '무게감이 맞는 Noto Sans Mono(SIL OFL 1.1)에 문장부호 여백을 조이고, 낫표(「」『』)를 직접 조형했습니다.',
-        motion_desc: '호환 자모(ㄱ..ㅎ)가 초성과 정확히 같은 좌표에 고정돼 타이핑 중 글자가 위아래로 튀지 않습니다.',
+        vs_gong_lbl: 'OrotGong · 공한영 3벌식',
+        vs_gong_d: '초성과 중성이 윗선(빨랫줄)에 고정되고 받침만 아래로 내려와, 공병우 타자기 특유의 리듬이 가장 선명하게 드러납니다.',
+        vs_clover_lbl: 'OrotClover · 클로버 4벌식',
+        vs_clover_d: '받침 없는 글자는 초성·모음이 넉넉하게 내려오고 받침이 붙을 때만 위로 올라가, 장문 독서에서도 편안한 출판 명조 결을 만듭니다.',
+        ana_title: '본명조의 칼끝과 타자기의 리듬.',
+        ana_sub: '단일 굵기(wght=520) 본명조 벡터의 날카로운 부리를 그대로 유지하고, 겹받침·쌍자음·영문·문장부호까지 한 호흡으로 맞췄습니다.',
+        an1_t: '둥글어지지 않은 날카로운 명조 부리',
+        an1_d: '주 획에 인위적인 외곽선 확장을 쓰지 않아 본명조 고유의 날카로운 세리프와 가로/세로 획 대비가 살아 있습니다.',
+        an2_t: '13종 겹받침·5종 쌍자음 타격 조립',
+        an2_d: 'ㄲ·ㄸ·ㅃ·ㅆ·ㅉ과 ㄳ·ㄵ·ㄺ·ㄻ·ㅄ 등 13종 겹받침을 실제 타자기 두 번 타격 비율로 압축 조립해 옆 글자와 부딪히지 않습니다.',
+        an3_t: '한영 기준선·백틱(`)·문장부호 정렬',
+        an3_d: '영문·숫자·백틱(`)·쉼표·마침표·낫표(「」『』)를 한글 몸통 기준선에 맞춰 Google에서, `Orot` v1.2 같은 개발 문장도 정돈됩니다.',
+        motion_desc: '호환 자모(ㄱ..ㅎ)와 macOS NFD 자모(U+1100..U+11C2)를 모두 매핑해 타이핑 중 글자가 위아래로 튀지 않습니다.',
         use_title: '어디에 놓아도 또렷한 인상.',
-        use_sub: '포스터 헤드라인부터 개발 터미널·에세이 본문까지, 실제 화면에서의 질감을 확인해 보세요.',
+        use_sub: '포스터 헤드라인부터 개발 터미널·에세이 본문까지, 상단 서체 스위처로 질감을 바로 바꿔 보세요.',
         gl_title: '크기별 시편 & 글자 검사기.',
         gl_sub: '글자에 마우스를 올리면 크게 확대되고, 클릭하면 상단 시편 입력창에 바로 추가됩니다.',
         gt_jamo: '자음 · 모음',
-        gt_double: '겹받침 · 예글자',
+        gt_double: '쌍자음 · 겹받침',
         gt_latin: '라틴 · 숫자',
         gt_punct: '부호 · 낫표',
         loupe_hint: '클릭 시 시편에 추가',
         dl_title: '내려받기 & 웹폰트.',
         dl_sub: 'SIL OFL 1.1 라이선스로 개인·상업 프로젝트와 웹 임베딩에 자유롭게 사용할 수 있습니다.',
+        dl_gong_d: 'v1.2 · 본명조 기반 빨랫줄 3벌식 타자기 명조',
+        dl_clover_d: 'v1.2 · 본명조 기반 4벌식 출판 타자기 명조',
+        dl_direct_d: 'v1.015 · 초경량 직결식 산세리프',
         btn_source: 'GitHub 저장소',
         btn_copy: '복사',
-        sp1_t: '202개 컴포넌트 + 11,191개 TrueType 합성 글리프',
-        sp1_d: 'post 테이블 format 3.0과 윤곽선 공선점 제거로 완성형 한글 11,172자 전체를 WOFF2 18.6 KB에 담았습니다.',
-        sp2_t: 'macOS CoreText · Font Book · MS Word 검증',
-        sp2_d: 'hmtx LSB = glyf xMin 일치, 합성 플래그 0x0002, OS/2 Korean Wansung 코드페이지를 모두 충족해 글자 밀림이 없습니다.',
+        sp1_t: 'TrueType 합성 글리프로 11,172자 완성형 전체 지원',
+        sp1_d: 'OrotGong(31.4 KB WOFF2)과 OrotClover(41.3 KB WOFF2) 모두 한글 11,172자, 호환 자모 51자, macOS NFD 자모, 백틱(`) 포함 ASCII, 출판 기호 32종을 담았습니다.',
+        sp2_t: 'macOS CoreText · Font Book · 웹 브라우저 검증',
+        sp2_d: 'hmtx LSB = glyf xMin 일치, 합성 플래그 0x0002, post format 3.0을 모두 충족해 작은 본문 크기에서도 글자 밀림이나 겹침이 없습니다.',
         sp3_t: 'SIL Open Font License 1.1',
-        sp3_d: '자체 제작 한글 컴포넌트와 SIL OFL 1.1 Noto Sans Mono 라틴을 결합했습니다. 출처 표기 시 자유롭게 배포·수정 가능합니다.'
+        sp3_d: 'OrotGong·OrotClover는 Noto Serif KR(Copyright 2017-2024 Adobe / Google, SIL OFL 1.1) 파생 서체이며, OrotDirect는 자체 한글 자모와 Noto Sans Mono(SIL OFL 1.1)를 결합했습니다.'
       },
       en: {
         nav_ime: 'IME',
         nav_font: 'Typeface',
         nav_download: 'Download',
-        hero_kicker: 'Orot Direct · v1.015 · SIL OFL 1.1 · 18.6 KB WOFF2',
+        f_gong_sub: '3-Set Serif',
+        f_clover_sub: '4-Set Serif',
+        f_direct_sub: 'Direct Gothic',
         edit_tag: 'Click to edit live',
-        hero_sub: 'A modern open-source reinterpretation of Dr. Gong Byeong-woo’s 1985 non-square Hangul typewriter. All 11,172 syllables packed into 18.6 KB WOFF2.',
-        cta_ttf: 'Download TTF (418 KB)',
-        cta_woff2: 'WOFF2 (18.6 KB)',
         cta_try: 'Specimen tester',
         st_woff2: 'Ultralight WOFF2 webfont',
-        st_syll: 'Full Unicode Hangul syllables',
-        st_comp: 'Composite Jamo components',
+        st_syll: 'Full Hangul + Compat & NFD Jamo',
         st_lic: 'Free for web & commercial use',
         ctrl_size: 'Size',
         ctrl_lh: 'Leading',
         ctrl_ls: 'Tracking',
         btn_guides: 'Hang-line Guides',
-        tester_hint: 'Adjust size, leading, tracking, or paper colorway and type anything.',
-        vs_title: 'Square frame vs. clothesline rhythm.',
-        vs_sub: 'Instead of stretching every syllable into a rigid box, open syllables hang lightly from the top rail while batchim drops below.',
-        vs_sq_lbl: 'Standard Square Gothic (Pretendard)',
+        tester_hint: 'Switch between OrotGong, OrotClover, and OrotDirect above to compare live.',
+        vs_title: 'Square frame vs. Gong 3-set vs. Clover 4-set.',
+        vs_sub: 'Instead of forcing every syllable into a rigid box, typewriter proportions give the lower rhythm room to breathe.',
+        vs_sq_lbl: 'Standard Square (Pretendard)',
         vs_sq_d: 'Every character fills the same square height, locking the lower edge into a uniform wall.',
-        vs_or_lbl: 'Orot Direct (Non-square)',
-        vs_or_d: 'Hanging from the upper rail lets open syllables breathe while final consonants create an unmistakable typewriter cadence.',
-        ana_title: 'How Hangul & Latin share one rail.',
-        ana_sub: 'Latin capitals match open Hangul bodies and descenders sit shallower than batchim—no floating Korean particles after English words.',
-        an1_t: 'No floating Korean particles',
-        an1_d: 'Cap height (485) aligns with open Hangul bodies so everyday mixes like Google에서, Notion으로, and PDF로 flow seamlessly.',
-        an2_t: 'Descenders above batchim',
-        an2_d: 'Lowercase g, y, and p stay shallower than Hangul final consonants for a balanced lower rhythm.',
-        an3_t: 'Noto Sans Mono + custom brackets',
-        an3_d: 'Built on SIL OFL 1.1 Noto Sans Mono with tightened punctuation and hand-sculpted CJK corner brackets (「」『』).',
-        motion_desc: 'Compatibility Jamo (ㄱ..ㅎ) lock to exact initial consonant coordinates for zero vertical jump while typing.',
+        vs_gong_lbl: 'OrotGong · 3-Set Rail',
+        vs_gong_d: 'Initials and vowels stay locked to the upper rail while final consonants drop below for crisp typewriter cadence.',
+        vs_clover_lbl: 'OrotClover · 4-Set Editorial',
+        vs_clover_d: 'Open syllables relax downward and lift only when batchim appears, balancing typewriter character with long-form comfort.',
+        ana_title: 'Razor-sharp Myeongjo serifs meets typewriter cadence.',
+        ana_sub: 'Built from a single uniform wght=520 Noto Serif KR base to keep crisp serifs intact across double consonants, compound batchim, Latin, and punctuation.',
+        an1_t: 'Crisp, unrounded Myeongjo serifs',
+        an1_d: 'Primary strokes preserve untouched Noto Serif KR vector sharpness without round-join puffing.',
+        an2_t: 'Twin-strike double consonants & 13 compound batchim',
+        an2_d: 'All 5 double initials and 13 compound final consonants are compactly assembled so adjacent syllables never collide.',
+        an3_t: 'Aligned Latin, backtick (`) & CJK punctuation',
+        an3_d: 'Latin letters, digits, backticks, commas, periods, and corner brackets sit cleanly on the Hangul body rail.',
+        motion_desc: 'Compatibility Jamo and macOS NFD Jamo (U+1100..U+11C2) align cleanly for zero vertical jump while typing.',
         use_title: 'Distinctive in every setting.',
-        use_sub: 'From bold editorial posters to developer terminals and essay typography.',
+        use_sub: 'Switch the typeface above to preview posters, developer terminals, and essay pages live.',
         gl_title: 'Size waterfall & glyph inspector.',
         gl_sub: 'Hover any glyph to inspect it up close; click to append it to the live playground.',
         gt_jamo: 'Consonants & Vowels',
-        gt_double: 'Double Batchim',
+        gt_double: 'Doubles & Clusters',
         gt_latin: 'Latin & Digits',
         gt_punct: 'Punctuation',
         loupe_hint: 'Click to add to tester',
         dl_title: 'Download & Webfont.',
         dl_sub: 'Licensed under SIL OFL 1.1 for personal, commercial, and web embedding use.',
+        dl_gong_d: 'v1.2 · 3-set clothesline serif derived from Noto Serif KR',
+        dl_clover_d: 'v1.2 · 4-set editorial serif derived from Noto Serif KR',
+        dl_direct_d: 'v1.015 · Ultralight non-square sans-serif',
         btn_source: 'GitHub Repository',
         btn_copy: 'Copy',
-        sp1_t: '202 components + 11,191 TrueType composites',
-        sp1_d: 'post format 3.0 and lossless collinear simplification pack all 11,172 Hangul syllables into 18.6 KB WOFF2.',
-        sp2_t: 'Verified on macOS CoreText, Font Book & MS Word',
-        sp2_d: 'Strict hmtx LSB = xMin parity, composite flag 0x0002, and OS/2 Korean Wansung codepage support.',
+        sp1_t: 'All 11,172 Hangul syllables via TrueType composites',
+        sp1_d: 'Both OrotGong (31.4 KB WOFF2) and OrotClover (41.3 KB WOFF2) ship full Unicode Hangul, 51 Compat Jamo, NFD Jamo, ASCII incl. backtick, and 32 editorial symbols.',
+        sp2_t: 'Verified on macOS CoreText, Font Book & browsers',
+        sp2_d: 'Strict hmtx LSB = xMin parity, composite flag 0x0002, and post format 3.0 ensure clean rendering down to small body sizes.',
         sp3_t: 'SIL Open Font License 1.1',
-        sp3_d: 'Original Hangul Jamo contours paired with SIL OFL 1.1 Noto Sans Mono Latin.'
+        sp3_d: 'OrotGong & OrotClover are derived from Noto Serif KR (Copyright 2017-2024 Adobe / Google, SIL OFL 1.1); OrotDirect pairs original Hangul Jamo with Noto Sans Mono (SIL OFL 1.1).'
       }
     };
 
@@ -1145,6 +1383,7 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
         const k = el.getAttribute('data-i18n');
         if (I18N[next][k]) el.innerHTML = I18N[next][k];
       });
+      renderFaceMeta();
       alignBtn.textContent = centered
         ? (next === 'ko' ? '가운데 정렬' : 'Centered')
         : (next === 'ko' ? '좌측 정렬' : 'Left Align');
@@ -1186,6 +1425,7 @@ Google에서 찾은 값 · Notion에서 정리한 글</textarea>
     bindTypewriter(testerArea, testerStage);
     bindTypewriter(editableHero, heroEditWrap);
 
+    renderFaceMeta();
     syncSoundBtn();
     showGlyphs('jamo');
     renderMotion();
