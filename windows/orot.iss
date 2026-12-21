@@ -33,8 +33,8 @@ Source: "..\target\release\orot-daemon.exe"; DestDir: "{app}"; Flags: ignorevers
 Source: "..\models\model.orot"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
-; Windows 로그인 시 orot-daemon.exe 자동 시작
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "OrotDaemon"; ValueData: """{app}\orot-daemon.exe"" ""{app}\model.orot"""; Flags: uninsdeletevalue
+; 모든 사용자 Windows 로그인 시 orot-daemon.exe 자동 시작
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "OrotDaemon"; ValueData: """{app}\orot-daemon.exe"" ""{app}\model.orot"""; Flags: uninsdeletevalue
 
 [Run]
 ; 설치 직후 데몬 백그라운드 실행

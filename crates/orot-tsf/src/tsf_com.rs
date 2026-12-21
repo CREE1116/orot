@@ -16,7 +16,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-use orot_core::{EngineOutput, KeyEvent};
+use orot_core::{EngineOutput, KeyEvent, OrotEngine};
 use windows::core::{implement, w, Interface, BSTR, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{BOOL, CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_INVALIDARG, HMODULE, LPARAM, MAX_PATH, S_FALSE, S_OK, WPARAM};
 use windows::Win32::System::Com::{
@@ -34,7 +34,8 @@ use windows::Win32::UI::TextServices::{
     ITfCompositionSink, ITfCompositionSink_Impl, ITfContext, ITfContextComposition,
     ITfDocumentMgr, ITfEditSession, ITfEditSession_Impl, ITfInputProcessorProfileMgr,
     ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfRange,
-    ITfTextInputProcessor, ITfTextInputProcessor_Impl, ITfThreadMgr, TF_AE_NONE, TF_ES_ASYNCDONTCARE,
+    ITfTextInputProcessor, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
+    ITfTextInputProcessor_Impl, ITfThreadMgr, TF_AE_NONE, TF_ES_ASYNCDONTCARE,
     TF_ES_READWRITE, TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE,
     TF_ST_CORRECTION,
 };
@@ -137,13 +138,15 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
     }
 }
 
-#[implement(ITfTextInputProcessor, ITfKeyEventSink, ITfCompositionSink)]
+#[implement(ITfTextInputProcessorEx, ITfKeyEventSink, ITfCompositionSink)]
 pub struct OrotTextService {
     session_id: u32,
     client_id: Cell<u32>,
     is_korean: Cell<bool>,
     thread_mgr: RefCell<Option<ITfThreadMgr>>,
     composition: Rc<RefCell<Option<ITfComposition>>>,
+    /// 데몬 미연결 시에도 기본 두벌식 한글 입력이 끊기지 않도록 인프로세스 폴백 엔진 유지
+    fallback_engine: RefCell<OrotEngine>,
 }
 
 impl OrotTextService {
@@ -154,6 +157,7 @@ impl OrotTextService {
             is_korean: Cell::new(true),
             thread_mgr: RefCell::new(None),
             composition: Rc::new(RefCell::new(None)),
+            fallback_engine: RefCell::new(OrotEngine::new()),
         }
     }
 
@@ -211,6 +215,17 @@ impl ITfTextInputProcessor_Impl for OrotTextService_Impl {
     }
 }
 
+impl ITfTextInputProcessorEx_Impl for OrotTextService_Impl {
+    fn ActivateEx(
+        &self,
+        ptim: Option<&ITfThreadMgr>,
+        tid: u32,
+        _dwflags: u32,
+    ) -> windows::core::Result<()> {
+        self.Activate(ptim, tid)
+    }
+}
+
 impl ITfKeyEventSink_Impl for OrotTextService_Impl {
     fn OnSetFocus(&self, _fforeground: BOOL) -> windows::core::Result<()> {
         Ok(())
@@ -247,12 +262,11 @@ impl ITfKeyEventSink_Impl for OrotTextService_Impl {
         let Some(event) = self.key_event_from_win(wparam, lparam) else {
             return Ok(BOOL(0));
         };
-        let Some(out) = send_to_daemon(&Request::Key {
+        let out = send_to_daemon(&Request::Key {
             session: self.session_id,
             event,
-        }) else {
-            return Ok(BOOL(0));
-        };
+        })
+        .unwrap_or_else(|| self.fallback_engine.borrow_mut().handle_key(event));
         self.is_korean.set(out.mode == orot_core::Mode::Korean);
         let consumed = out.consume_key;
 

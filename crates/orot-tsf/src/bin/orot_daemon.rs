@@ -118,16 +118,16 @@ fn serve_windows_pipe(
     sessions: &mut HashMap<u32, OrotEngine<SharedV6Advisor>>,
     dec: &Arc<V6Decoder>,
 ) {
-    use std::fs::File;
-    use std::io::BufReader;
-    use std::os::windows::io::FromRawHandle;
+    use std::ffi::c_void;
     use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{BOOL, INVALID_HANDLE_VALUE};
+    use windows::Win32::Foundation::{BOOL, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE};
     use windows::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
     use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
-    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows::Win32::Storage::FileSystem::{
+        FlushFileBuffers, ReadFile, WriteFile, PIPE_ACCESS_DUPLEX,
+    };
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
         PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
@@ -150,39 +150,59 @@ fn serve_windows_pipe(
         lpSecurityDescriptor: sd.0,
         bInheritHandle: BOOL(0),
     };
-    let sa_ptr = if has_sd { Some(&sa as *const SECURITY_ATTRIBUTES) } else { None };
+    let sa_ptr = if has_sd {
+        Some(&sa as *const SECURITY_ATTRIBUTES)
+    } else {
+        None
+    };
 
     let pipe_wide: Vec<u16> = PIPE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
+    // 파이프 핸들을 1개 영구 유지해 요청 사이 틈(ERROR_FILE_NOT_FOUND) 제거
+    let handle = unsafe {
+        CreateNamedPipeW(
+            PCWSTR(pipe_wide.as_ptr()),
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+            PIPE_UNLIMITED_INSTANCES,
+            4096,
+            4096,
+            0,
+            sa_ptr,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return;
+    }
+
+    let mut rbuf = [0u8; 4096];
     loop {
         unsafe {
-            let handle = CreateNamedPipeW(
-                PCWSTR(pipe_wide.as_ptr()),
-                PIPE_ACCESS_DUPLEX,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                PIPE_UNLIMITED_INSTANCES,
-                4096,
-                4096,
-                0,
-                sa_ptr,
-            );
-            if handle == INVALID_HANDLE_VALUE {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                continue;
-            }
-            let _ = ConnectNamedPipe(handle, None);
-            let mut file = File::from_raw_handle(handle.0 as *mut std::ffi::c_void);
-            let mut reader = BufReader::new(file.try_clone().unwrap());
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_ok() {
-                if let Some(req) = decode_request(&line) {
-                    let out = dispatch(sessions, dec, req);
-                    let _ = file.write_all(encode_output(&out).as_bytes());
-                    let _ = file.flush();
+            let connected = ConnectNamedPipe(handle, None).is_ok()
+                || GetLastError() == ERROR_PIPE_CONNECTED;
+            if connected {
+                let mut nread = 0u32;
+                if ReadFile(handle, Some(&mut rbuf), Some(&mut nread), None).is_ok() && nread > 0 {
+                    if let Ok(line) = std::str::from_utf8(&rbuf[..nread as usize]) {
+                        if let Some(req) = decode_request(line) {
+                            let out = dispatch(sessions, dec, req);
+                            let resp = encode_output(&out);
+                            let mut nwritten = 0u32;
+                            let _ = WriteFile(
+                                handle,
+                                Some(resp.as_bytes()),
+                                Some(&mut nwritten),
+                                None,
+                            );
+                            let _ = FlushFileBuffers(handle);
+                        }
+                    }
                 }
             }
             let _ = DisconnectNamedPipe(handle);
         }
     }
+    #[allow(unreachable_code)]
+    let _ = std::ptr::null::<c_void>();
 }
 
 fn main() {
