@@ -799,16 +799,27 @@ def import_latin_glyphs(
                 rec.replay(TransformPen(tt_pen2, (scale, 0, 0, scale, dx, y_shift)))
                 g = tt_pen2.glyph()
                 adv = round(gw + pad * 2)
-        # Apostrophe / quote / hyphen: slightly trimmer than full mono cell
-        elif code in (ord("'"), ord('"'), ord('-')):
+        # Apostrophe / quote / hyphen / tilde / ellipsis: compact sidebearings
+        elif code in (ord("'"), ord('"'), ord('-'), ord('~'), 0x2026):
             if hasattr(g, "xMin") and g.numberOfContours != 0:
                 gw = g.xMax - g.xMin
-                pad = 45
+                pad = 36 if code == 0x2026 else 44
                 dx = pad - g.xMin
                 tt_pen2 = TTGlyphPen(None)
                 rec.replay(TransformPen(tt_pen2, (scale, 0, 0, scale, dx, y_shift)))
                 g = tt_pen2.glyph()
                 adv = round(gw + pad * 2)
+        # Semi-proportional tightening for skinny mono letters (i, l, f, t, j, r, 1) so "Shift" isn't gappy
+        elif code in (ord('i'), ord('l'), ord('f'), ord('t'), ord('j'), ord('r'), ord('1'), ord('I')):
+            if hasattr(g, "xMin") and g.numberOfContours != 0:
+                gw = g.xMax - g.xMin
+                new_adv = round(adv * (0.80 if code in (ord('i'), ord('l'), ord('I')) else 0.88))
+                target_lsb = max(24, round((new_adv - gw) * 0.5))
+                dx = target_lsb - g.xMin
+                tt_pen2 = TTGlyphPen(None)
+                rec.replay(TransformPen(tt_pen2, (scale, 0, 0, scale, dx, y_shift)))
+                g = tt_pen2.glyph()
+                adv = new_adv
 
         result[code] = (g, adv)
 
@@ -987,7 +998,7 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
 
     # 6. Verified SIL OFL 1.1 Latin / Digits / Punctuation
     chosen_latin = find_latin_font(latin_font_path)
-    latin_glyphs, latin_family = import_latin_glyphs(chosen_latin, target_cap=535.0, y_shift=165.0)
+    latin_glyphs, latin_family = import_latin_glyphs(chosen_latin, target_cap=515.0, y_shift=172.0)
 
     if 0x2192 not in latin_glyphs:
         arr_shapes: List[Polygon] = []
@@ -995,6 +1006,39 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
         add_line_stroke(arr_shapes, (335, 550), (468, 435), 28, 26)
         add_line_stroke(arr_shapes, (335, 320), (468, 435), 28, 26)
         latin_glyphs[0x2192] = (shapes_to_ttglyph(arr_shapes), 520)
+
+    # Native sculpted CJK corner brackets 「 」 『 』
+    # 「 (0x300C): top-left corner bracket
+    b_shapes: List[Polygon] = []
+    add_sculpted_hline(b_shapes, 120, 320, 775, 22, left_flare=0.04, right_flare=0.08, waist=0.04)
+    add_sculpted_vline(b_shapes, 132, 470, 785, 24, top_shoulder=0.04, bot_flare=0.06, waist=0.04)
+    latin_glyphs[0x300C] = (shapes_to_ttglyph(b_shapes), 355)
+
+    # 」 (0x300D): bottom-right corner bracket
+    b_shapes = []
+    add_sculpted_hline(b_shapes, 35, 235, 110, 22, left_flare=0.08, right_flare=0.04, waist=0.04)
+    add_sculpted_vline(b_shapes, 223, 100, 415, 24, top_shoulder=0.06, bot_flare=0.04, waist=0.04)
+    latin_glyphs[0x300D] = (shapes_to_ttglyph(b_shapes), 355)
+
+    # 『 (0x300E): double top-left corner bracket
+    b_shapes = []
+    add_sculpted_hline(b_shapes, 90, 340, 785, 18, left_flare=0.03, right_flare=0.06, waist=0.03)
+    add_sculpted_vline(b_shapes, 100, 450, 795, 19, top_shoulder=0.03, bot_flare=0.05, waist=0.03)
+    add_sculpted_hline(b_shapes, 165, 340, 710, 18, left_flare=0.03, right_flare=0.06, waist=0.03)
+    add_sculpted_vline(b_shapes, 175, 450, 720, 19, top_shoulder=0.03, bot_flare=0.05, waist=0.03)
+    add_sculpted_hline(b_shapes, 95, 180, 460, 17, left_flare=0.0, right_flare=0.0, waist=0.0)
+    add_sculpted_vline(b_shapes, 330, 705, 790, 17, top_shoulder=0.0, bot_flare=0.0, waist=0.0)
+    latin_glyphs[0x300E] = (shapes_to_ttglyph(b_shapes), 375)
+
+    # 』 (0x300F): double bottom-right corner bracket
+    b_shapes = []
+    add_sculpted_hline(b_shapes, 35, 285, 100, 18, left_flare=0.06, right_flare=0.03, waist=0.03)
+    add_sculpted_vline(b_shapes, 275, 90, 435, 19, top_shoulder=0.05, bot_flare=0.03, waist=0.03)
+    add_sculpted_hline(b_shapes, 35, 210, 175, 18, left_flare=0.06, right_flare=0.03, waist=0.03)
+    add_sculpted_vline(b_shapes, 200, 165, 435, 19, top_shoulder=0.05, bot_flare=0.03, waist=0.03)
+    add_sculpted_hline(b_shapes, 195, 280, 425, 17, left_flare=0.0, right_flare=0.0, waist=0.0)
+    add_sculpted_vline(b_shapes, 45, 95, 180, 17, top_shoulder=0.0, bot_flare=0.0, waist=0.0)
+    latin_glyphs[0x300F] = (shapes_to_ttglyph(b_shapes), 375)
 
     for code, (g, adv) in sorted(latin_glyphs.items()):
         name = f"u{code:04X}"
@@ -1022,14 +1066,14 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
     fb.setupNameTable({
         "familyName": "Orot Direct",
         "styleName": "Regular",
-        "uniqueFontIdentifier": "OrotDirect-Regular-1.010",
+        "uniqueFontIdentifier": "OrotDirect-Regular-1.011",
         "fullName": "Orot Direct Regular",
-        "version": "Version 1.010",
+        "version": "Version 1.011",
         "psName": "OrotDirect-Regular",
         "copyright": f"Copyright 2026 Orot Project (Latin based on {latin_family}). Licensed under SIL Open Font License 1.1.",
         "licenseDescription": "SIL Open Font License 1.1",
     })
-    fb.font["head"].fontRevision = 1.010
+    fb.font["head"].fontRevision = 1.011
     fb.setupOS2(
         version=4,
         sTypoAscender=ASCENT,
@@ -1041,8 +1085,8 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
         usWidthClass=5,
         fsType=0,           # 0 = Installable Embedding (required for Font Book!)
         fsSelection=0x0040, # REGULAR bit (required for Font Book!)
-        sxHeight=404,
-        sCapHeight=535,
+        sxHeight=389,
+        sCapHeight=515,
         achVendID="OROT",
         ulUnicodeRange1=(1 << 0) | (1 << 28),
         ulUnicodeRange2=(1 << (52 - 32)) | (1 << (56 - 32)),
