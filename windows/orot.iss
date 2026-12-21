@@ -21,7 +21,9 @@ OutputBaseFilename=OrotIM-{#AppVersion}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=yes
+; TSF DLL은 explorer.exe에도 로드되므로 절대 자동 종료(CloseApplications)를 켜면 안 된다!
+CloseApplications=no
+RestartApplications=no
 
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
