@@ -40,6 +40,10 @@ final class AppDetector {
             ?? ""
         guard !bundleID.isEmpty else { return UInt8(OROT_APP_NORMAL) }
 
+        if SettingsStore.shared.passthroughBundleIDs.contains(bundleID) {
+            return UInt8(OROT_APP_TERMINAL)
+        }
+
         if let cached = cache[bundleID] {
             return cached
         }

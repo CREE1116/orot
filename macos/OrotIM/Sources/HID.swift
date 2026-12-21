@@ -63,6 +63,68 @@ final class HIDMapper {
     private let dstKey = "HIDKeyboardModifierMappingDst"
 
     private var clearWorkItem: DispatchWorkItem?
+    private var f19Tap: CFMachPort?
+    private var f19RunLoopSource: CFRunLoopSource?
+    private var f19TapHandler: ((Bool, Bool) -> Void)? // (isKeyDown, isRepeat)
+
+    var isF19TapActive: Bool { f19Tap != nil }
+
+    /// 터미널(iTerm2 등)처럼 F19를 IMK로 넘기지 않고 가로채는 앱에서도 Caps Lock이 동작하도록
+    /// CGEventTap으로 F19만 앱보다 먼저 가로챈다. (손쉬운 사용 권한 미허용 시 기존 IMK 경로 fallback)
+    func startF19Tap(handler: @escaping (Bool, Bool) -> Void) {
+        f19TapHandler = handler
+        guard f19Tap == nil else { return }
+        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: CGEventMask(mask),
+            callback: { _, type, event, refcon in
+                guard let refcon else { return Unmanaged.passUnretained(event) }
+                let mapper = Unmanaged<HIDMapper>.fromOpaque(refcon).takeUnretainedValue()
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    if let t = mapper.f19Tap {
+                        CGEvent.tapEnable(tap: t, enable: true)
+                    }
+                    return Unmanaged.passUnretained(event)
+                }
+                guard type == .keyDown || type == .keyUp else {
+                    return Unmanaged.passUnretained(event)
+                }
+                let kc = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+                guard kc == KeyCode.f19, mapper.isOrotCurrentInputSource() else {
+                    return Unmanaged.passUnretained(event)
+                }
+                let isDown = (type == .keyDown)
+                let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+                DispatchQueue.main.async {
+                    mapper.f19TapHandler?(isDown, isRepeat)
+                }
+                return nil
+            },
+            userInfo: refcon
+        ) else {
+            return
+        }
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        f19Tap = tap
+        f19RunLoopSource = source
+    }
+
+    func stopF19Tap() {
+        if let tap = f19Tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+        }
+        if let source = f19RunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+        f19Tap = nil
+        f19RunLoopSource = nil
+    }
 
     /// 오롯이 활성화될 때 Caps Lock → F19 매핑을 켠다.
     func enableCapsLockMapping() {

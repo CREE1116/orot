@@ -129,14 +129,14 @@ final class StatusBarController: NSObject {
         guard let item = statusItem else { return }
         let menu = NSMenu(title: "오롯")
 
-        let modeTitle = store.isKorean ? "오롯 — 한글 (클릭해 영문으로)" : "오롯 — 영문 (클릭해 한글로)"
+        let modeTitle = store.isKorean ? "오롯 · 한글" : "오롯 · 영문"
         let toggleModeItem = NSMenuItem(title: modeTitle, action: #selector(toggleModeAction), keyEquivalent: "")
         toggleModeItem.target = self
         menu.addItem(toggleModeItem)
 
         if !store.activeAppName.isEmpty {
             let appItem = NSMenuItem(
-                title: "현재 앱: \(store.activeAppName) (\(store.profileLabel))",
+                title: "\(store.activeAppName) · \(store.profileLabel)",
                 action: nil,
                 keyEquivalent: ""
             )
@@ -146,25 +146,29 @@ final class StatusBarController: NSObject {
 
         menu.addItem(.separator())
 
-        menu.addItem(makeToggle("자동 한/영 전환 (shift가 · ㅇㅇ)", on: store.autoLangSwitch, action: #selector(toggleAutoSwitch)))
-        menu.addItem(makeToggle("두벌식 오타 교정 (햇다 → 했다)", on: store.typoCorrection, action: #selector(toggleTypo)))
-        menu.addItem(makeToggle("일렉트론 1글자 안전 모드", on: store.electronOneSyllableSafe, action: #selector(toggleElectronSafe)))
+        menu.addItem(makeToggle("자동 한/영 전환", on: store.autoLangSwitch, action: #selector(toggleAutoSwitch)))
+        menu.addItem(makeToggle("두벌식 오타 교정", on: store.typoCorrection, action: #selector(toggleTypo)))
+        menu.addItem(makeToggle("일렉트론 안전 모드", on: store.electronOneSyllableSafe, action: #selector(toggleElectronSafe)))
+        if !store.activeAppBundleID.isEmpty {
+            let label = store.activeAppName.isEmpty ? "이 앱" : store.activeAppName
+            menu.addItem(makeToggle("\(label) 영문 즉시 통과", on: store.isActiveAppPassthrough, action: #selector(toggleAppPassthrough)))
+        }
 
         menu.addItem(.separator())
 
-        menu.addItem(makeToggle("한글에서 ₩ 대신 ` 입력", on: store.backtickInKorean, action: #selector(toggleBacktick)))
-        menu.addItem(makeToggle("Caps Lock으로 쌍자음·쌍모음", on: store.capsLockDoubleJamo, action: #selector(toggleCapsDouble)))
-        menu.addItem(makeToggle("ESC 누르면 영문 전환", on: store.escToEnglish, action: #selector(toggleEsc)))
-        menu.addItem(makeToggle("Caps Lock 길게 눌러 대소문자", on: store.capsLockLongPress, action: #selector(toggleCapsLong)))
+        menu.addItem(makeToggle("₩ 대신 ` 입력", on: store.backtickInKorean, action: #selector(toggleBacktick)))
+        menu.addItem(makeToggle("Caps Lock 쌍자음", on: store.capsLockDoubleJamo, action: #selector(toggleCapsDouble)))
+        menu.addItem(makeToggle("ESC 영문 전환", on: store.escToEnglish, action: #selector(toggleEsc)))
+        menu.addItem(makeToggle("Caps Lock 길게 대소문자", on: store.capsLockLongPress, action: #selector(toggleCapsLong)))
 
         menu.addItem(.separator())
 
-        let settingsItem = NSMenuItem(title: "오롯 설정…", action: #selector(openSettings), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: "설정…", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
         let learnedItem = NSMenuItem(
-            title: "배운 단어 보기… (\(store.learnedWordCount))",
+            title: "배운 단어… (\(store.learnedWordCount))",
             action: #selector(openLearnedWords),
             keyEquivalent: ""
         )
@@ -173,7 +177,7 @@ final class StatusBarController: NSObject {
 
         if !store.availableUpdateTag.isEmpty {
             let updateItem = NSMenuItem(
-                title: "● 새 업데이트 (\(store.availableUpdateTag)) — 열기",
+                title: "● 업데이트 있음 (\(store.availableUpdateTag))",
                 action: #selector(openAvailableUpdate),
                 keyEquivalent: ""
             )
@@ -185,11 +189,11 @@ final class StatusBarController: NSObject {
         checkUpdateItem.target = self
         menu.addItem(checkUpdateItem)
 
-        let onboardingItem = NSMenuItem(title: "처음 설정 안내…", action: #selector(openOnboarding), keyEquivalent: "")
+        let onboardingItem = NSMenuItem(title: "설정 안내…", action: #selector(openOnboarding), keyEquivalent: "")
         onboardingItem.target = self
         menu.addItem(onboardingItem)
 
-        let diagItem = NSMenuItem(title: "진단 로그 저장 (diag.tsv)", action: #selector(saveDiag), keyEquivalent: "")
+        let diagItem = NSMenuItem(title: "디버그 로그 저장", action: #selector(saveDebugSnapshot), keyEquivalent: "")
         diagItem.target = self
         menu.addItem(diagItem)
 
@@ -227,6 +231,11 @@ final class StatusBarController: NSObject {
 
     @objc private func toggleElectronSafe() {
         store.electronOneSyllableSafe.toggle()
+        rebuildMenu()
+    }
+
+    @objc private func toggleAppPassthrough() {
+        store.toggleActiveAppPassthrough()
         rebuildMenu()
     }
 
@@ -316,6 +325,12 @@ final class StatusBarController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    @objc func saveDebugSnapshot() {
+        if let url = DebugLogger.shared.saveSnapshot() {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
     @objc func saveDiag() {
         if let url = EngineBridge.shared.dumpDiagnostics() {
             NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -396,22 +411,22 @@ struct OrotSettingsView: View {
             }
 
             Section {
-                Toggle("자동 한/영 전환 (shift가 · ㅇㅇ)", isOn: binding({ store.autoLangSwitch }, { store.autoLangSwitch = $0 }))
-                Toggle("두벌식 오타 교정 (햇다 → 했다)", isOn: binding({ store.typoCorrection }, { store.typoCorrection = $0 }))
-                Toggle("일렉트론 1글자 안전 모드 (디스코드 증발 방지)", isOn: binding({ store.electronOneSyllableSafe }, { store.electronOneSyllableSafe = $0 }))
+                Toggle("자동 한/영 전환", isOn: binding({ store.autoLangSwitch }, { store.autoLangSwitch = $0 }))
+                Toggle("두벌식 오타 교정", isOn: binding({ store.typoCorrection }, { store.typoCorrection = $0 }))
+                Toggle("일렉트론 안전 모드", isOn: binding({ store.electronOneSyllableSafe }, { store.electronOneSyllableSafe = $0 }))
             } header: {
                 Text("지능형 입력")
             }
 
             Section {
-                Toggle("한글에서 ₩ 대신 ` 입력", isOn: binding({ store.backtickInKorean }, { store.backtickInKorean = $0 }))
-                Toggle("Caps Lock으로 쌍자음·쌍모음", isOn: binding({ store.capsLockDoubleJamo }, { store.capsLockDoubleJamo = $0 }))
-                Toggle("ESC 누르면 영문 전환", isOn: binding({ store.escToEnglish }, { store.escToEnglish = $0 }))
-                Toggle("Caps Lock 길게(0.5초) 눌러 대소문자", isOn: binding({ store.capsLockLongPress }, { store.capsLockLongPress = $0 }))
+                Toggle("₩ 대신 ` 입력", isOn: binding({ store.backtickInKorean }, { store.backtickInKorean = $0 }))
+                Toggle("Caps Lock 쌍자음", isOn: binding({ store.capsLockDoubleJamo }, { store.capsLockDoubleJamo = $0 }))
+                Toggle("ESC 영문 전환", isOn: binding({ store.escToEnglish }, { store.escToEnglish = $0 }))
+                Toggle("Caps Lock 길게 대소문자", isOn: binding({ store.capsLockLongPress }, { store.capsLockLongPress = $0 }))
             } header: {
                 Text("입력 기능")
             } footer: {
-                Text("시스템 설정 → 키보드 → 입력 소스에서 'Caps Lock 키로 ABC 입력 소스 전환'을 끄고, 입력 소스를 오롯 하나로 고정해 쓰면 전환 지연이 사라집니다.")
+                Text("Caps Lock으로 ABC 전환을 끄고 입력 소스를 오롯으로 고정하면 지연 없이 전환됩니다.")
             }
 
             Section {
@@ -438,6 +453,16 @@ struct OrotSettingsView: View {
                     Text("처음 설정 안내")
                     Spacer()
                     Button("안내 열기") { StatusBarController.shared.openOnboarding() }
+                }
+                Toggle("상시 디버그 로그 기록 (debug.tsv)", isOn: binding({ store.debugLogEnabled }, { store.debugLogEnabled = $0 }))
+                HStack {
+                    Text("디버그 스냅샷 (최근 500개 이벤트)")
+                    Spacer()
+                    Button("debug.tsv 저장") {
+                        if let url = DebugLogger.shared.saveSnapshot() {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                    }
                 }
                 HStack {
                     Text("일렉트론/디스코드 깨짐 진단 로그")

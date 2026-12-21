@@ -567,6 +567,19 @@ pub unsafe extern "C" fn orot_engine_model_label(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn orot_engine_sync_context(
+    handle: *mut OrotEngineHandle,
+    utf8_before: *const c_char,
+) {
+    let (Some(h), false) = (handle.as_mut(), utf8_before.is_null()) else {
+        return;
+    };
+    if let Ok(text) = CStr::from_ptr(utf8_before).to_str() {
+        h.inner.sync_context_before_cursor(text);
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn orot_engine_model_version(
     handle: *const OrotEngineHandle,
 ) -> *mut c_char {

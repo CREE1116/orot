@@ -12,6 +12,7 @@ final class EngineBridge {
     private let handle: OpaquePointer
     private let settings = SettingsStore.shared
     private var lastMarkedText: String = ""
+    private var needsContextSync: Bool = true
     private weak var lastClient: (AnyObject & IMKTextInput)?
     private var lastPersonalSave = Date.distantPast
     private let supportDir: URL
@@ -183,10 +184,28 @@ final class EngineBridge {
             lastClient = c
         }
         updateActiveApp(for: client)
-        syncModeUI(mode: orot_engine_get_mode(handle))
+        let mode = orot_engine_get_mode(handle)
+        DebugLogger.shared.record(
+            src: "activate",
+            app: client?.bundleIdentifier() ?? settings.activeAppName,
+            profile: settings.activeAppProfile,
+            mode: mode,
+            lastMarked: lastMarkedText,
+            clientOK: client != nil,
+            extraFlags: lastMarkedText.isEmpty ? [] : ["STALE_MARKED_ON_ACTIVATE"]
+        )
+        syncModeUI(mode: mode)
     }
 
     func deactivate(client: IMKTextInput?) {
+        DebugLogger.shared.record(
+            src: "deactivate",
+            app: client?.bundleIdentifier() ?? settings.activeAppName,
+            profile: settings.activeAppProfile,
+            mode: orot_engine_get_mode(handle),
+            lastMarked: lastMarkedText,
+            clientOK: (client ?? lastClient) != nil
+        )
         commit(client: client ?? lastClient)
         savePersonal(force: false)
     }
@@ -246,7 +265,19 @@ final class EngineBridge {
         let target = client ?? lastClient
         let res = orot_engine_force_commit(handle)
         _ = apply(res, to: target)
+        needsContextSync = true
         savePersonal(force: false)
+    }
+
+    private func syncContextFromClient(_ client: IMKTextInput) {
+        let sel = client.selectedRange()
+        guard sel.location != NSNotFound, sel.location > 0 else { return }
+        let len = min(sel.location, 64)
+        let reqRange = NSRange(location: sel.location - len, length: len)
+        guard let attr = client.attributedSubstring(from: reqRange),
+              !attr.string.isEmpty
+        else { return }
+        attr.string.withCString { orot_engine_sync_context(handle, $0) }
     }
 
     func handle(_ event: NSEvent, client: IMKTextInput) -> Bool {
@@ -290,18 +321,26 @@ final class EngineBridge {
 
         // 1. QWERTY 알파벳 키
         if let ascii = qwertyLetterKeys[kc] {
+            if lastMarkedText.isEmpty && needsContextSync {
+                needsContextSync = false
+                syncContextFromClient(client)
+            }
+            if settings.isActiveAppPassthrough && !isKorean && lastMarkedText.isEmpty {
+                return false
+            }
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_LETTER), ascii, upperOrDouble)
-            return apply(res, to: client)
+            let ch = UnicodeScalar(ascii).map { String($0) } ?? "\(kc)"
+            return apply(res, to: client, src: "letter", key: upperOrDouble ? ch.uppercased() : ch)
         }
 
         // 2. 한글 모드에서도 ₩ 대신 백틱(`) 입력 (Shift+`는 ~)
         if kc == KeyCode.grave && settings.backtickInKorean {
             if shift {
                 let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_FORCED_PUNCT), 0x7E, true) // ~
-                return apply(res, to: client)
+                return apply(res, to: client, src: "fpunct", key: "~")
             } else {
                 let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_FORCED_PUNCT), 0x60, false) // `
-                return apply(res, to: client)
+                return apply(res, to: client, src: "fpunct", key: "`")
             }
         }
 
@@ -309,23 +348,30 @@ final class EngineBridge {
         switch kc {
         case KeyCode.space:
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_SPACE), 0, shift)
-            return apply(res, to: client)
+            return apply(res, to: client, src: "space", key: "Space")
         case KeyCode.returnKey, KeyCode.enterPad:
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_ENTER), 0, shift)
-            return apply(res, to: client)
+            return apply(res, to: client, src: "enter", key: "Enter")
         case KeyCode.tab:
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_TAB), 0, shift)
-            return apply(res, to: client)
+            let consumed = apply(res, to: client, src: "tab", key: "Tab")
+            // 조합 중 Tab으로 방금 확정한 경우: 같은 틱 경합을 피하기 위해
+            // 다음 런루프 틱에 synthetic Tab 1회를 분리 전달한다.
+            if consumed {
+                postDeferredTab(shift: shift)
+            }
+            return consumed
         case KeyCode.backspace:
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_BACKSPACE), 0, shift)
-            return apply(res, to: client)
+            return apply(res, to: client, src: "bs", key: "BS")
         case KeyCode.escape:
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_ESCAPE), 0, shift)
-            return apply(res, to: client)
+            return apply(res, to: client, src: "esc", key: "ESC")
         case KeyCode.leftArrow, KeyCode.rightArrow, KeyCode.upArrow, KeyCode.downArrow,
              KeyCode.home, KeyCode.end, KeyCode.pageUp, KeyCode.pageDown, KeyCode.forwardDelete:
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_NAV_BOUNDARY), 0, shift)
-            return apply(res, to: client)
+            needsContextSync = true
+            return apply(res, to: client, src: "nav", key: "kc:\(kc)")
         default:
             break
         }
@@ -334,7 +380,7 @@ final class EngineBridge {
         if let chars = event.characters, chars.unicodeScalars.count == 1,
            let scalar = chars.unicodeScalars.first, scalar.value >= 0x21 && scalar.value != 0x7F {
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_PUNCT), scalar.value, shift)
-            return apply(res, to: client)
+            return apply(res, to: client, src: "punct", key: chars)
         }
 
         // 그 외 기능키: 조합 중이면 확정 후 통과
@@ -344,8 +390,21 @@ final class EngineBridge {
         return false
     }
 
+    func handleCapsLockFromTap(isKeyDown: Bool, isRepeat: Bool) {
+        if !isKeyDown {
+            capsHoldWork?.cancel()
+            capsHoldWork = nil
+            return
+        }
+        _ = handleCapsLockTrigger(isRepeat: isRepeat, client: lastClient)
+    }
+
     private func handleCapsLockF19(_ event: NSEvent, client: IMKTextInput) -> Bool {
-        if event.isARepeat {
+        handleCapsLockTrigger(isRepeat: event.isARepeat, client: client)
+    }
+
+    private func handleCapsLockTrigger(isRepeat: Bool, client: IMKTextInput?) -> Bool {
+        if isRepeat {
             return true
         }
         capsHoldWork?.cancel()
@@ -353,7 +412,7 @@ final class EngineBridge {
 
         // 짧은 누름은 즉시 한/영 전환 (체감 지연 0)
         let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_LANG_SWITCH), 0, false)
-        let consumed = apply(res, to: client)
+        let consumed = apply(res, to: client, src: "caps", key: "F19")
 
         // 0.5초 뒤에도 실제로 F19(Caps Lock)가 눌려 있으면 방금 한 한/영 전환을 되돌리고 Caps Lock만 토글
         if settings.capsLockLongPress {
@@ -361,7 +420,7 @@ final class EngineBridge {
                 guard let self else { return }
                 guard CGEventSource.keyState(.hidSystemState, key: CGKeyCode(KeyCode.f19)) else { return }
                 let reverted = orot_engine_revert_lang_switch(self.handle)
-                _ = self.apply(reverted, to: client)
+                _ = self.apply(reverted, to: client, src: "caps_hold", key: "F19")
                 HIDMapper.shared.capsLock(set: !capsWas)
             }
             capsHoldWork = work
@@ -371,12 +430,26 @@ final class EngineBridge {
         return consumed
     }
 
-    private func apply(_ result: OrotResult, to client: IMKTextInput?) -> Bool {
+    private func apply(_ result: OrotResult, to client: IMKTextInput?, src: String = "apply", key: String = "") -> Bool {
         defer { orot_result_free(result) }
 
         let commitStr = result.commit.map { String(cString: $0) }
         let preeditStr = result.preedit.map { String(cString: $0) } ?? ""
         let notFoundRange = NSRange(location: NSNotFound, length: NSNotFound)
+        let prevMarked = lastMarkedText
+
+        DebugLogger.shared.record(
+            src: src,
+            app: client?.bundleIdentifier() ?? settings.activeAppName,
+            profile: settings.activeAppProfile,
+            key: key,
+            mode: result.mode,
+            commit: commitStr,
+            preedit: preeditStr,
+            lastMarked: prevMarked,
+            consumed: result.consume_key,
+            clientOK: client != nil
+        )
 
         if let client {
             if let commitStr, !commitStr.isEmpty {
@@ -405,10 +478,29 @@ final class EngineBridge {
         return result.consume_key
     }
 
+    private func postDeferredTab(shift: Bool) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
+            guard let src = CGEventSource(stateID: .hidSystemState),
+                  let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(KeyCode.tab), keyDown: true),
+                  let up = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(KeyCode.tab), keyDown: false) else {
+                return
+            }
+            if shift {
+                down.flags = .maskShift
+                up.flags = .maskShift
+            }
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+        }
+    }
+
     private func updateActiveApp(for client: IMKTextInput?) {
         let profile = AppDetector.shared.detectProfile(for: client)
         orot_engine_set_app_profile(handle, profile)
         settings.activeAppProfile = profile
+        if let bid = client?.bundleIdentifier() ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
+            settings.activeAppBundleID = bid
+        }
         if let app = NSWorkspace.shared.frontmostApplication, let name = app.localizedName {
             settings.activeAppName = name
         }

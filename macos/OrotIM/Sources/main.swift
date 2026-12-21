@@ -20,6 +20,9 @@ final class OrotController: IMKInputController {
 
     override func activateServer(_ sender: Any!) {
         HIDMapper.shared.enableCapsLockMapping()
+        HIDMapper.shared.startF19Tap { isDown, isRepeat in
+            EngineBridge.shared.handleCapsLockFromTap(isKeyDown: isDown, isRepeat: isRepeat)
+        }
         bridge.activate(client: sender as? IMKTextInput)
     }
 
@@ -77,10 +80,14 @@ NotificationCenter.default.addObserver(
     queue: .main
 ) { _ in
     EngineBridge.shared.savePersonal(force: true)
+    HIDMapper.shared.stopF19Tap()
     HIDMapper.shared.disableCapsLockMappingNow()
 }
 DispatchQueue.main.async {
     HIDMapper.shared.enableCapsLockMapping()
+    HIDMapper.shared.startF19Tap { isDown, isRepeat in
+        EngineBridge.shared.handleCapsLockFromTap(isKeyDown: isDown, isRepeat: isRepeat)
+    }
     StatusBarController.shared.setup()
     UpdateChecker.shared.start()
     if !SettingsStore.shared.onboarded {

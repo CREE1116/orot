@@ -227,6 +227,7 @@ def train_one(
     typo_noise_set: set[str],
     oof_mode: bool,
     channel_data: dict,
+    deploy_mode: bool = False,
 ) -> None:
     ko_grams: dict[str, float] = {}
     en_grams: dict[str, float] = {}
@@ -236,7 +237,7 @@ def train_one(
     ko_vocab: dict[str, float] = {}
     en_vocab: dict[str, float] = {}
 
-    excluded_word_buckets = {0, 1} if oof_mode else {0}
+    excluded_word_buckets = set() if deploy_mode else ({0, 1} if oof_mode else {0})
 
     # 1. ko_50k.txt
     for line in (ROOT / "ark/data/ko_50k.txt").read_text(encoding="utf-8").splitlines():
@@ -272,8 +273,10 @@ def train_one(
             if len(parts) < 2:
                 continue
             w, raw_freq = parts[0].strip(), int(parts[1])
-            # 2글자 웹 노이즈(fh, dp, dk, dh 등 URL/코드 조각) 제외 -> 2글자는 en_50k 정제 어휘만 사용
-            if not EN_ONLY_RE.match(w) or len(w) < 3 or len(w) > 20:
+            # 2글자 웹 노이즈(fh, dp, dk, dh 등)는 제외하되, en_50k에 이미 등재된 정제 2글자(pr, ip, ai 등)는 현대 빈도 반영
+            if not EN_ONLY_RE.match(w) or len(w) < 2 or len(w) > 20:
+                continue
+            if len(w) == 2 and w not in en_vocab:
                 continue
             if word_hash(w) % 10 in excluded_word_buckets:
                 continue
@@ -355,27 +358,25 @@ def train_one(
         add_syllable_ngrams(syll_uni, syll_bi, syll_tri, tok, wt)
         ko_vocab[tok] = ko_vocab.get(tok, 0.0) + cnt * 0.5
 
-    # 경량화 필터링: 어절 바이그램(빈도 >= 3), 어절 경계 음절 바이그램(빈도 >= 4)
-    word_bi_out = {k: round(math.log1p(v), 3) for k, v in word_bi_counts.items() if v >= 3}
-    bound_bi_out = {k: round(float(v), 1) for k, v in bound_syll_bi.items() if v >= 4}
+    # 경량화 필터링: 핵심 어절 바이그램(빈도 >= 8), 미사용 bound_syll_bi 제거
+    word_bi_out = {k: round(math.log1p(v), 3) for k, v in word_bi_counts.items() if v >= 8}
+    bound_bi_out: dict[str, float] = {}
 
     # 4. 채팅 초성
     for cs in CHOSEONG_SLANG:
         add_key_ngrams(ko_grams, text_to_keys(cs), math.log1p(20000), preserve_ko_shift=True)
 
-    # 5. 어휘 로그 확률 변환 (빈도 2 이상만 유지해 모델 크기 경량화)
+    # 5. 어휘 로그 확률 변환 (KO 전체 유지해 SymSpell 커버리지 보존, EN 상위 45,000어)
     ko_tot = sum(ko_vocab.values()) + len(ko_vocab)
     ko_word_logp = {
         w: round(math.log((c + 1.0) / ko_tot), 4)
         for w, c in ko_vocab.items()
         if c >= 2.0
     }
+
     en_tot = sum(en_vocab.values()) + len(en_vocab)
-    en_word_logp = {
-        w: round(math.log((c + 1.0) / en_tot), 4)
-        for w, c in en_vocab.items()
-        if c >= 2.0
-    }
+    en_sorted = sorted(((w, c) for w, c in en_vocab.items() if c >= 2.0), key=lambda x: x[1], reverse=True)[:45_000]
+    en_word_logp = {w: round(math.log((c + 1.0) / en_tot), 4) for w, c in en_sorted}
 
     # 6. 경량화 필터링 (음절 3-gram은 가중 빈도 >= 6.0만 유지해 메모리/속도 최적화)
     ko_grams_out = {g: round(v, 2) for g, v in ko_grams.items() if v >= 2.0}
@@ -473,6 +474,17 @@ def main() -> None:
         f"typo_noise_filter={len(typo_noise_set):,})"
     )
     ch = build_channel()
+    if "--deploy-only" in sys.argv:
+        train_one(
+            ROOT / "ml/models/orot_v2_deploy.json",
+            clean_sents,
+            colloquial_sents,
+            typo_noise_set,
+            oof_mode=False,
+            channel_data=ch,
+            deploy_mode=True,
+        )
+        return
     train_one(ROOT / "ml/models/orot_v2_oof.json", clean_sents, colloquial_sents, typo_noise_set, oof_mode=True, channel_data=ch)
     train_one(ROOT / "ml/models/orot_v2_full.json", clean_sents, colloquial_sents, typo_noise_set, oof_mode=False, channel_data=ch)
 

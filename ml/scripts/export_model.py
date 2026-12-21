@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "ml" / "models" / "orot_v2_full.json"
-WEIGHTS = ROOT / "ml" / "models" / "orot_v4_weights.json"
+WEIGHTS = ROOT / "ml" / "models" / "orot_v5_weights.json"
 DST = ROOT / "models" / "orot_v2.dat"
 
 
@@ -19,11 +19,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Export Orot model (.orot)")
     parser.add_argument("--name", default="orot", help="Model name stored in [META]")
     parser.add_argument("--version", default=None, help="Model version stored in [META] (e.g. v4.0)")
-    parser.add_argument("--weights", default=None, help="Weights JSON path (default: ml/models/orot_v4_weights.json)")
+    parser.add_argument("--src", default=None, help="Source model JSON path (default: ml/models/orot_v2_full.json)")
+    parser.add_argument("--weights", default=None, help="Weights JSON path (default: ml/models/orot_v5_weights.json)")
     parser.add_argument("--out", default=None, help="Output path (default: models/orot_v2.dat)")
     args = parser.parse_args()
 
-    data = json.loads(SRC.read_text(encoding="utf-8"))
+    src_path = Path(args.src) if args.src else SRC
+    data = json.loads(src_path.read_text(encoding="utf-8"))
     w_path = Path(args.weights) if args.weights else WEIGHTS
     w_data = json.loads(w_path.read_text(encoding="utf-8"))
     dst = Path(args.out) if args.out else DST
@@ -36,6 +38,8 @@ def main() -> None:
     lines.append("format\torot/1")
     lines.append(f"name\t{args.name}")
     lines.append(f"version\t{version}")
+    if "tau" in w_data:
+        lines.append(f"tau\t{w_data['tau']}")
     lines.append(f"beta_key\t{meta['beta_key']}")
     lines.append(f"beta_syll\t{meta['beta_syll']}")
     lines.append(f"beta_syll_tri\t{meta.get('beta_syll_tri', 10.0)}")

@@ -69,6 +69,7 @@ void orot_engine_clear_personal(OrotEngineHandle *handle);
 int32_t orot_engine_reload_model(OrotEngineHandle *handle, const char *path);
 char *orot_engine_model_label(const OrotEngineHandle *handle);
 char *orot_engine_model_version(const OrotEngineHandle *handle);
+void orot_engine_sync_context(OrotEngineHandle *handle, const char *utf8_before);
 
 #ifdef __cplusplus
 }

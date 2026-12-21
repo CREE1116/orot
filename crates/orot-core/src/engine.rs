@@ -30,6 +30,8 @@ pub struct OrotEngine<A: Advisor = NoopAdvisor> {
     composer: HangulComposer,
     /// 현재 조합 단어의 원시 키 시퀀스 (한영 뒤집기 + Advisor 판단용)
     raw_keys: Vec<KeyStroke>,
+    /// `/`, `@`, `#`, `:`, `-`, `.` 뒤 명령어/멘션/경로 토큰은 영문에서 markedText 없이 통과
+    raw_passthrough_token: bool,
     /// Advisor가 중간에 텍스트를 덮어쓴 경우 표시용 오버라이드
     override_preedit: Option<String>,
     /// 사용자가 직접 한영 키를 누른 직후인지
@@ -67,6 +69,7 @@ impl<A: Advisor> OrotEngine<A> {
             app_profile: AppProfile::Normal,
             composer: HangulComposer::new(),
             raw_keys: Vec::new(),
+            raw_passthrough_token: false,
             override_preedit: None,
             manual_switch: false,
             auto_changed: None,
@@ -126,6 +129,7 @@ impl<A: Advisor> OrotEngine<A> {
         let committed = self.commit_internal(false);
         self.mode = mode;
         self.manual_switch = true;
+        self.raw_passthrough_token = false;
         let out = EngineOutput {
             commit: committed,
             preedit: String::new(),
@@ -137,11 +141,60 @@ impl<A: Advisor> OrotEngine<A> {
         out
     }
 
+    /// 인라인 편집·커서 이동 직후 앱 버퍼에서 읽은 커서 앞 문자열로 `prev_words` 문맥을 복원한다.
+    pub fn sync_context_before_cursor(&mut self, text_before: &str) {
+        self.prev_words.clear();
+        if text_before.is_empty() {
+            return;
+        }
+        // 마지막 문자가 줄바꿈이면 새 줄 시작이므로 이전 문장 문맥을 끌고 오지 않음
+        if text_before.ends_with('\n') || text_before.ends_with('\r') {
+            return;
+        }
+        // 마지막 줄만 사용
+        let line = text_before.rsplit(['\n', '\r']).next().unwrap_or(text_before);
+        let ends_with_sep = line
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_whitespace() || c.is_ascii_punctuation());
+        let mut tokens: Vec<&str> = line.split_whitespace().collect();
+        // 커서가 단어 끝에 바로 붙어 있으면 마지막 토큰은 편집 중인 앞 조각이므로 문맥에서 제외
+        if !ends_with_sep && !tokens.is_empty() {
+            tokens.pop();
+        }
+        // 숫자·기호만 있는 토큰은 건너뛰므로, 거른 뒤 마지막 MAX_PREV_WORDS개를 남긴다
+        for raw_tok in &tokens {
+            let tok = raw_tok.trim_matches(|c: char| c.is_ascii_punctuation());
+            if tok.is_empty() {
+                continue;
+            }
+            let has_ko = tok
+                .chars()
+                .any(|c| ('가'..='힣').contains(&c) || ('ㄱ'..='ㅣ').contains(&c));
+            let has_en = tok.chars().any(|c| c.is_ascii_alphabetic());
+            let mode = if has_ko {
+                Mode::Korean
+            } else if has_en {
+                Mode::English
+            } else {
+                continue;
+            };
+            self.prev_words.push_back(PrevWord {
+                text: tok.to_string(),
+                mode,
+            });
+            if self.prev_words.len() > MAX_PREV_WORDS {
+                self.prev_words.pop_front();
+            }
+        }
+    }
+
     /// 포커스 이동·마우스 클릭·앱 전환 시 강제 확정 (`commitComposition`)
     pub fn force_commit(&mut self) -> EngineOutput {
         let committed = self.commit_internal(true);
         self.prev_words.clear();
         self.manual_switch = false;
+        self.raw_passthrough_token = false;
         let out = EngineOutput {
             commit: committed,
             preedit: String::new(),
@@ -159,10 +212,10 @@ impl<A: Advisor> OrotEngine<A> {
             KeyEvent::Space => ("space", self.handle_space()),
             KeyEvent::Punct(ch) => ("punct", self.handle_punct(ch, false)),
             KeyEvent::ForcedPunct(ch) => ("forced_punct", self.handle_punct(ch, true)),
-            KeyEvent::Enter => ("enter", self.handle_boundary_passthrough(true)),
-            KeyEvent::Tab => ("tab", self.handle_boundary_passthrough(false)),
+            KeyEvent::Enter => ("enter", self.handle_boundary_passthrough(true, true, false)),
+            KeyEvent::Tab => ("tab", self.handle_boundary_passthrough(false, false, true)),
             KeyEvent::Escape => ("esc", self.handle_escape()),
-            KeyEvent::NavOrBoundary => ("nav", self.handle_boundary_passthrough(true)),
+            KeyEvent::NavOrBoundary => ("nav", self.handle_boundary_passthrough(true, true, false)),
             KeyEvent::Backspace => ("bs", self.handle_backspace()),
             KeyEvent::LangSwitch => ("lang", self.handle_lang_switch()),
         };
@@ -202,10 +255,13 @@ impl<A: Advisor> OrotEngine<A> {
     fn handle_letter(&mut self, ks: KeyStroke) -> EngineOutput {
         let electron_safe = self.app_profile == AppProfile::Electron && !self.advisor.needs_word_preedit();
 
-        // 일렉트론 안전 모드에서 영문은 조합(markedText) 없이 즉시 앱으로 통과
+        // 구문 접두사(`/`, `@`, `#`, `:`, `-`, `.`) 뒤 또는 일렉트론 안전 모드에서
+        // 영문은 조합(markedText) 없이 즉시 앱으로 통과
         if self.mode == Mode::English
             && !self.is_composing()
-            && (electron_safe || !self.advisor.wants_english_preedit())
+            && (self.raw_passthrough_token
+                || electron_safe
+                || !self.advisor.wants_english_preedit())
         {
             return EngineOutput {
                 commit: None,
@@ -258,6 +314,7 @@ impl<A: Advisor> OrotEngine<A> {
     /// 스페이스: 일렉트론/디스코드에서 compositionend + keydown(Space) 경합을 막기 위해
     /// 조합 중이면 `insertText(확정단어 + " ")`로 원자적 커밋하고 Space 키를 소비한다.
     fn handle_space(&mut self) -> EngineOutput {
+        self.raw_passthrough_token = false;
         if !self.is_composing() {
             return EngineOutput {
                 commit: None,
@@ -303,6 +360,9 @@ impl<A: Advisor> OrotEngine<A> {
 
         if !self.is_composing() {
             if !force {
+                if matches!(ch, '/' | '@' | '#' | ':' | '-' | '.') {
+                    self.raw_passthrough_token = true;
+                }
                 return EngineOutput {
                     commit: None,
                     preedit: String::new(),
@@ -311,6 +371,7 @@ impl<A: Advisor> OrotEngine<A> {
                     sync_mode_icon: false,
                 };
             }
+            self.raw_passthrough_token = false;
             self.prev_words.clear();
             return EngineOutput {
                 commit: Some(ch.to_string()),
@@ -324,6 +385,7 @@ impl<A: Advisor> OrotEngine<A> {
         let mut text = self.commit_internal(true).unwrap_or_default();
         text.push(ch);
         self.prev_words.clear();
+        self.raw_passthrough_token = matches!(ch, '/' | '@' | '#' | ':' | '-' | '.');
         EngineOutput {
             commit: Some(text),
             preedit: String::new(),
@@ -335,6 +397,7 @@ impl<A: Advisor> OrotEngine<A> {
 
     /// ESC: 조합 중이면 확정하고, 설정이 켜져 있으면 한글 모드에서 영어 모드로 전환한다 (ESC 키 자체는 앱으로 통과).
     fn handle_escape(&mut self) -> EngineOutput {
+        self.raw_passthrough_token = false;
         let committed = self.commit_internal(true);
         self.prev_words.clear();
         let mut switched = false;
@@ -354,7 +417,13 @@ impl<A: Advisor> OrotEngine<A> {
     /// Enter / Tab / Esc / 방향키:
     /// 조합 중이면 동기적으로 먼저 확정(commit)한 뒤 키 이벤트는 앱으로 통과(`consume_key: false`).
     /// 이렇게 해야 일렉트론에서 앱이 Enter 등을 받을 때 isComposing == false 상태가 보장된다.
-    fn handle_boundary_passthrough(&mut self, reset_context: bool) -> EngineOutput {
+    fn handle_boundary_passthrough(
+        &mut self,
+        reset_context: bool,
+        consult_advisor: bool,
+        consume_when_composing: bool,
+    ) -> EngineOutput {
+        self.raw_passthrough_token = false;
         if !self.is_composing() {
             if reset_context {
                 self.prev_words.clear();
@@ -368,7 +437,7 @@ impl<A: Advisor> OrotEngine<A> {
             };
         }
 
-        let committed = self.commit_internal(true);
+        let committed = self.commit_internal(consult_advisor);
         if reset_context {
             self.prev_words.clear();
         }
@@ -376,7 +445,7 @@ impl<A: Advisor> OrotEngine<A> {
             commit: committed,
             preedit: String::new(),
             mode: self.mode,
-            consume_key: false,
+            consume_key: consume_when_composing,
             sync_mode_icon: true,
         }
     }
@@ -454,6 +523,7 @@ impl<A: Advisor> OrotEngine<A> {
     /// - 일반 입력 중에 누른 거라면: 지금까지 친 글자는 그대로 확정하고, 여기부터 반대 언어로 전환한다 (`shift` + 한영 + `가`).
     /// - 단어 사이면 모드만 전환한다.
     fn handle_lang_switch(&mut self) -> EngineOutput {
+        self.raw_passthrough_token = false;
         // 0.5초 길게 누르기 시 되돌릴 수 있게 직전 상태 저장
         self.lang_switch_undo = Some((
             self.mode,
@@ -825,5 +895,103 @@ mod tests {
         let s: String = got.0.iter().map(|k| k.as_english_char()).collect();
         assert_eq!(s, "hello");
         assert_eq!(got.1, Mode::Korean);
+    }
+
+    #[test]
+    fn tab_commits_raw_without_consulting_advisor() {
+        struct RewriteOnWordEnd;
+        impl Advisor for RewriteOnWordEnd {
+            fn wants_english_preedit(&self) -> bool {
+                true
+            }
+            fn needs_word_preedit(&self) -> bool {
+                true
+            }
+            fn on_word_end(&mut self, _ctx: &AdvisorContext) -> Option<Suggestion> {
+                Some(Suggestion {
+                    text: "WRONG".to_string(),
+                    mode: Mode::Korean,
+                    reason: SuggestionReason::AutoLangSwitch,
+                    score: 100.0,
+                })
+            }
+        }
+
+        let mut eng = OrotEngine::with_advisor(RewriteOnWordEnd);
+        eng.set_mode(Mode::English);
+        type_letters(&mut eng, "gi");
+
+        let out = eng.handle_key(KeyEvent::Tab);
+        assert_eq!(out.commit.as_deref(), Some("gi"));
+        assert!(out.preedit.is_empty());
+        assert!(out.consume_key);
+    }
+
+    #[test]
+    fn slash_command_passes_through_without_preedit_until_space() {
+        struct AlwaysEnglishPreedit;
+        impl Advisor for AlwaysEnglishPreedit {
+            fn wants_english_preedit(&self) -> bool {
+                true
+            }
+            fn needs_word_preedit(&self) -> bool {
+                true
+            }
+        }
+
+        let mut eng = OrotEngine::with_advisor(AlwaysEnglishPreedit);
+        eng.set_mode(Mode::English);
+
+        let slash = eng.handle_key(KeyEvent::Punct('/'));
+        assert!(!slash.consume_key);
+        for ch in "comp".chars() {
+            let out = eng.handle_key(KeyEvent::Letter(KeyStroke::new(ch, false)));
+            assert!(!out.consume_key);
+            assert!(out.preedit.is_empty());
+        }
+        let tab = eng.handle_key(KeyEvent::Tab);
+        assert!(!tab.consume_key);
+        assert!(tab.commit.is_none());
+
+        // Tab 이후에는 다시 일반 영문 조합 복귀
+        let after = eng.handle_key(KeyEvent::Letter(KeyStroke::new('h', false)));
+        assert!(after.consume_key);
+        assert_eq!(after.preedit, "h");
+    }
+
+    fn ctx_texts<A: Advisor>(engine: &OrotEngine<A>) -> Vec<(String, Mode)> {
+        engine.prev_words.iter().map(|w| (w.text.clone(), w.mode)).collect()
+    }
+
+    #[test]
+    fn sync_context_before_cursor_parses_last_line() {
+        let mut eng = OrotEngine::new();
+        let ko = Mode::Korean;
+        let en = Mode::English;
+
+        // 구분자로 끝나면 마지막 토큰까지 문맥, 구두점은 벗겨내고 언어 판별
+        eng.sync_context_before_cursor("어제 git, 배포했다 ");
+        assert_eq!(
+            ctx_texts(&eng),
+            vec![("어제".into(), ko), ("git".into(), en), ("배포했다".into(), ko)]
+        );
+
+        // 커서가 단어에 붙어 있으면 편집 중인 조각은 제외
+        eng.sync_context_before_cursor("hello wor");
+        assert_eq!(ctx_texts(&eng), vec![("hello".into(), en)]);
+
+        // 마지막 줄만 쓰고, 최대 MAX_PREV_WORDS개만 유지, 숫자·기호만 있는 토큰은 버림
+        eng.sync_context_before_cursor("윗줄\na b 123 c d e ");
+        assert_eq!(
+            ctx_texts(&eng).iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
+            vec!["b", "c", "d", "e"]
+        );
+
+        // 줄바꿈 직후·빈 문자열이면 문맥을 비움
+        eng.sync_context_before_cursor("문장 끝\n");
+        assert!(ctx_texts(&eng).is_empty());
+        eng.sync_context_before_cursor("a b ");
+        eng.sync_context_before_cursor("");
+        assert!(ctx_texts(&eng).is_empty());
     }
 }

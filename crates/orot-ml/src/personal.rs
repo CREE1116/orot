@@ -13,7 +13,15 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
+use crate::decoder::NUM_FEATURES;
 use crate::types::{Feedback, Mode};
+
+#[derive(Debug, Clone)]
+pub struct OnlineExample {
+    pub cands: Vec<[f32; NUM_FEATURES]>,
+    pub gold_idx: usize,
+    pub weight: f32,
+}
 
 #[derive(Debug, Clone, Default)]
 struct Evidence {
@@ -32,6 +40,10 @@ pub struct PersonalModel {
     decay: f32,
     recent_cap: usize,
     updates: u64,
+    /// L2-SP 온디바이스 주기적 습관 학습용 개인 가중치 델타 (w = w_0 + delta_w).
+    delta_w: [f32; NUM_FEATURES],
+    online_buf: VecDeque<OnlineExample>,
+    online_pending: usize,
 }
 
 impl Default for PersonalModel {
@@ -46,6 +58,9 @@ impl Default for PersonalModel {
             decay: 0.995,
             recent_cap: 128,
             updates: 0,
+            delta_w: [0.0; NUM_FEATURES],
+            online_buf: VecDeque::with_capacity(64),
+            online_pending: 0,
         }
     }
 }
@@ -180,11 +195,88 @@ impl PersonalModel {
         self.exact.len()
     }
 
+    pub fn delta_weights(&self) -> &[f32; NUM_FEATURES] {
+        &self.delta_w
+    }
+
+    /// 유저 피드백 예제를 버퍼에 적재하고, 주기(16건) 또는 강한 되돌림 시
+    /// L2-SP 정규화 Softmax CRF 경사하강으로 `delta_w`를 갱신한다.
+    pub fn record_online_example(
+        &mut self,
+        base_w: &[f32; NUM_FEATURES],
+        ex: OnlineExample,
+        immediate: bool,
+    ) {
+        if ex.cands.len() < 2 || ex.gold_idx >= ex.cands.len() {
+            return;
+        }
+        if self.online_buf.len() >= 64 {
+            self.online_buf.pop_front();
+        }
+        self.online_buf.push_back(ex);
+        self.online_pending += 1;
+
+        if immediate || self.online_pending >= 16 {
+            self.fit_online_l2sp(base_w);
+            self.online_pending = 0;
+        }
+    }
+
+    /// L2-SP (Anchor-Regularized) Softmax CRF 온디바이스 미세학습:
+    /// L(Δw) = -Σ c_i log P_{w0 + Δw}(y_i* | x_i) + (λ/2) ||Δw||^2
+    fn fit_online_l2sp(&mut self, base_w: &[f32; NUM_FEATURES]) {
+        if self.online_buf.is_empty() {
+            return;
+        }
+        let lambda = 0.5f32;
+        let lr = 0.04f32;
+        let steps = 5usize;
+        let inv_n = 1.0f32 / (self.online_buf.len() as f32);
+
+        for _ in 0..steps {
+            let mut grad = [0.0f32; NUM_FEATURES];
+            for ex in &self.online_buf {
+                let mut scores = Vec::with_capacity(ex.cands.len());
+                let mut max_s = f32::NEG_INFINITY;
+                for feats in &ex.cands {
+                    let mut s = 0.0f32;
+                    for j in 0..NUM_FEATURES {
+                        s += (base_w[j] + self.delta_w[j]) * feats[j];
+                    }
+                    if s > max_s {
+                        max_s = s;
+                    }
+                    scores.push(s);
+                }
+                let mut z = 0.0f32;
+                for s in &mut scores {
+                    *s = (*s - max_s).exp();
+                    z += *s;
+                }
+                let gf = &ex.cands[ex.gold_idx];
+                for j in 0..NUM_FEATURES {
+                    let mut exp_f = 0.0f32;
+                    for (ci, feats) in ex.cands.iter().enumerate() {
+                        exp_f += (scores[ci] / z) * feats[j];
+                    }
+                    grad[j] += ex.weight * (exp_f - gf[j]) * inv_n;
+                }
+            }
+            for j in 0..NUM_FEATURES {
+                let g = grad[j] + lambda * self.delta_w[j];
+                self.delta_w[j] = (self.delta_w[j] - lr * g).clamp(-1.5, 1.5);
+            }
+        }
+    }
+
     pub fn clear(&mut self) {
         self.exact.clear();
         self.trigrams.clear();
         self.recent.clear();
         self.updates = 0;
+        self.delta_w = [0.0; NUM_FEATURES];
+        self.online_buf.clear();
+        self.online_pending = 0;
     }
 
     pub fn remove_exact(&mut self, key: &str) -> bool {
@@ -231,6 +323,11 @@ impl PersonalModel {
         for (g, ev) in tri_items {
             writeln!(f, "TRI\t{}\t{:.4}\t{:.4}", g, ev.ko, ev.en)?;
         }
+        for (idx, &dw) in self.delta_w.iter().enumerate() {
+            if dw.abs() >= 1e-4 {
+                writeln!(f, "W_DELTA\t{}\t{:.5}", idx, dw)?;
+            }
+        }
         f.flush()?;
         drop(f);
         fs::rename(&tmp, path)?;
@@ -272,9 +369,109 @@ impl PersonalModel {
                         }
                     }
                 }
+                ["W_DELTA", idx_s, val_s] => {
+                    if let (Ok(idx), Ok(val)) = (idx_s.parse::<usize>(), val_s.parse::<f32>()) {
+                        if idx < NUM_FEATURES && val.is_finite() {
+                            self.delta_w[idx] = val.clamp(-1.5, 1.5);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
         Ok(self.exact.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feat(idx: usize) -> [f32; NUM_FEATURES] {
+        let mut f = [0.0; NUM_FEATURES];
+        f[idx] = 1.0;
+        f
+    }
+
+    fn ex(gold_idx: usize) -> OnlineExample {
+        OnlineExample { cands: vec![feat(0), feat(1)], gold_idx, weight: 1.0 }
+    }
+
+    #[test]
+    fn online_fit_moves_toward_gold_and_stays_clamped() {
+        let base = [0.0; NUM_FEATURES];
+        let mut pm = PersonalModel::default();
+        pm.record_online_example(&base, ex(1), true);
+        let dw = *pm.delta_weights();
+        assert!(dw[1] > 0.0 && dw[0] < 0.0, "gold feature must gain weight: {dw:?}");
+        assert!(dw[2..].iter().all(|&v| v == 0.0), "unused features must stay 0");
+
+        for _ in 0..200 {
+            pm.record_online_example(&base, ex(1), true);
+        }
+        assert!(pm.delta_weights().iter().all(|v| v.abs() <= 1.5));
+    }
+
+    #[test]
+    fn online_fit_waits_for_batch_unless_immediate() {
+        let base = [0.0; NUM_FEATURES];
+        let mut pm = PersonalModel::default();
+        for _ in 0..15 {
+            pm.record_online_example(&base, ex(1), false);
+        }
+        assert!(pm.delta_weights().iter().all(|&v| v == 0.0), "no fit before 16 examples");
+        pm.record_online_example(&base, ex(1), false);
+        assert!(pm.delta_weights()[1] > 0.0, "16th example triggers fit");
+    }
+
+    #[test]
+    fn online_fit_ignores_invalid_examples() {
+        let base = [0.0; NUM_FEATURES];
+        let mut pm = PersonalModel::default();
+        pm.record_online_example(&base, ex(2), true); // gold out of range
+        pm.record_online_example(
+            &base,
+            OnlineExample { cands: vec![feat(0)], gold_idx: 0, weight: 1.0 }, // single cand
+            true,
+        );
+        assert!(pm.delta_weights().iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn delta_weights_roundtrip_and_clear() {
+        let base = [0.0; NUM_FEATURES];
+        let mut pm = PersonalModel::default();
+        pm.record_online_example(&base, ex(1), true);
+        let saved = *pm.delta_weights();
+
+        let path = std::env::temp_dir()
+            .join(format!("orot_personal_test_{}.tsv", std::process::id()));
+        pm.save_to_path(&path).expect("save");
+        let mut loaded = PersonalModel::default();
+        loaded.load_from_path(&path).expect("load");
+        let _ = fs::remove_file(&path);
+        for (a, b) in saved.iter().zip(loaded.delta_weights()) {
+            assert!((a - b).abs() < 1e-4, "{saved:?} vs {:?}", loaded.delta_weights());
+        }
+
+        loaded.clear();
+        assert!(loaded.delta_weights().iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn load_rejects_bad_delta_lines() {
+        let path = std::env::temp_dir()
+            .join(format!("orot_personal_bad_{}.tsv", std::process::id()));
+        fs::write(
+            &path,
+            format!("W_DELTA\t{NUM_FEATURES}\t1.0\nW_DELTA\t0\tNaN\nW_DELTA\t1\t99\n"),
+        )
+        .unwrap();
+        let mut pm = PersonalModel::default();
+        pm.load_from_path(&path).expect("load");
+        let _ = fs::remove_file(&path);
+        let dw = pm.delta_weights();
+        assert_eq!(dw[0], 0.0, "NaN must be ignored");
+        assert_eq!(dw[1], 1.5, "out-of-range value must be clamped");
     }
 }

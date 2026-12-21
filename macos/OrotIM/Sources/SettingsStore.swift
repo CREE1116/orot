@@ -21,6 +21,32 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    var activeAppBundleID: String = "" {
+        didSet {
+            if oldValue != activeAppBundleID { objectWillChange.send() }
+        }
+    }
+
+    var passthroughBundleIDs: Set<String> {
+        didSet {
+            defaults.set(Array(passthroughBundleIDs), forKey: "opt.passthroughBundleIDs")
+            objectWillChange.send()
+        }
+    }
+
+    var isActiveAppPassthrough: Bool {
+        !activeAppBundleID.isEmpty && passthroughBundleIDs.contains(activeAppBundleID)
+    }
+
+    func toggleActiveAppPassthrough() {
+        guard !activeAppBundleID.isEmpty else { return }
+        if passthroughBundleIDs.contains(activeAppBundleID) {
+            passthroughBundleIDs.remove(activeAppBundleID)
+        } else {
+            passthroughBundleIDs.insert(activeAppBundleID)
+        }
+    }
+
     var activeAppProfile: UInt8 = UInt8(OROT_APP_NORMAL) {
         didSet {
             if oldValue != activeAppProfile { objectWillChange.send() }
@@ -105,6 +131,13 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    var debugLogEnabled: Bool {
+        didSet {
+            defaults.set(debugLogEnabled, forKey: "opt.debugLogEnabled")
+            objectWillChange.send()
+        }
+    }
+
     var availableUpdateTag: String = "" {
         didSet {
             if oldValue != availableUpdateTag { objectWillChange.send() }
@@ -156,6 +189,8 @@ final class SettingsStore: ObservableObject {
         self.menuBarFont = defaults.string(forKey: "opt.menuBarFont") ?? "orotDirect"
         self.onboarded = defaults.bool(forKey: "onboarded")
         self.autoUpdateCheck = defaults.object(forKey: "opt.autoUpdateCheck") as? Bool ?? true
+        self.debugLogEnabled = defaults.object(forKey: "opt.debugLogEnabled") as? Bool ?? false
+        self.passthroughBundleIDs = Set(defaults.stringArray(forKey: "opt.passthroughBundleIDs") ?? [])
     }
 
     var profileLabel: String {

@@ -621,7 +621,7 @@ brew install --cask orot</pre>
       wasmLoading = (async () => {
         try {
           playStatus.textContent = lang === 'ko' ? '모델 불러오는 중…' : 'Loading model…';
-          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm?v=5'), fetch('assets/model.orot?v=5')]);
+          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm?v=6'), fetch('assets/model.orot?v=6')]);
           const { instance } = await WebAssembly.instantiate(await wasmRes.arrayBuffer(), {});
           wasm = instance.exports;
           const model = new Uint8Array(await modelRes.arrayBuffer());
@@ -824,7 +824,12 @@ brew install --cask orot</pre>
       } else if (code === 'CapsLock' || code === 'Lang1' || code === 'HangulMode' || e.key === 'HangulMode' || (code === 'Space' && e.shiftKey)) {
         action = () => applyResult(feedKey(KIND.LANG, 0, false));
       } else if (code === 'Space' || e.key === ' ') {
-        action = () => { strikeFeedback('space'); applyResult(feedKey(KIND.SPACE, 0, false)); };
+        action = () => {
+          strikeFeedback('space');
+          const res = feedKey(KIND.SPACE, 0, false);
+          applyResult(res);
+          if (res && !res.consume) appendCommitted(' ');
+        };
       } else if (/^Key[A-Z]$/.test(code)) {
         const ch = code.charAt(3);
         const shift = e.shiftKey;
