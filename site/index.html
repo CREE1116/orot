@@ -158,8 +158,8 @@
               <h3 data-i18n="p1_t">모드를 잊어도 괜찮습니다</h3>
               <p data-i18n="p1_d">눌린 키의 결을 읽어 한/영을 스스로 가릅니다. ㅋㅋ, ㅇㅇ 같은 짧은 호흡도 그대로 남깁니다.</p>
             </div>
-            <button type="button" class="pillar-demo" onclick="tryInPlayground('tordrkr flow ')" title="직접 쳐보기에서 실행">
-              <span class="raw">tordrkr flow</span>
+            <button type="button" class="pillar-demo" onclick="tryInPlayground('todrkr flow ')" title="직접 쳐보기에서 실행">
+              <span class="raw">todrkr flow</span>
               <span class="out">생각 flow</span>
             </button>
           </div>
@@ -168,11 +168,11 @@
             <div>
               <div class="pillar-tag">02 · Dubeolsik Typo Care</div>
               <h3 data-i18n="p2_t">급한 손끝의 오타까지</h3>
-              <p data-i18n="p2_d">밀린 Shift(햇다→했다), 어긋난 타건, 인접 키 실수를 단어 끝에서 조용히 다듬습니다.</p>
+              <p data-i18n="p2_d">밀린 Shift(잇엇어→있었어), 어긋난 순서(생가갷봐→생각해봐), 중복 연타를 단어 끝에서 조용히 다듬습니다.</p>
             </div>
-            <button type="button" class="pillar-demo" onclick="tryInPlayground('gotek ')" title="직접 쳐보기에서 실행">
-              <span class="raw">햇다 (gotek)</span>
-              <span class="out">했다</span>
+            <button type="button" class="pillar-demo" onclick="tryInPlayground('dltdjtdj ')" title="직접 쳐보기에서 실행">
+              <span class="raw">잇엇어 (dltdjtdj)</span>
+              <span class="out">있었어</span>
             </button>
           </div>
 
@@ -372,9 +372,9 @@ brew install --cask orot</pre>
     const PRESETS = {
       switch: {
         mode: '한',
-        keys: ['t','o','r','d','r','k','r','Space','d','h','f','h','t','d','l','Space','f','l','o','w','Space'],
+        keys: ['t','o','d','r','k','r','Space','d','h','f','h','t','d','l','Space','f','l','o','w','Space'],
         frames: [
-          ['t','',''], ['to','',''], ['tor','',''], ['tord','',''], ['tordr','',''], ['tordrk','',''], ['tordrkr','',''],
+          ['t','',''], ['to','',''], ['tod','',''], ['todr','',''], ['todrk','',''], ['todrkr','',''],
           ['','생각 ','한글 자동 전환'],
           ['생각 ','d',''], ['생각 ','dh',''], ['생각 ','dhf',''], ['생각 ','dhfh',''], ['생각 ','dhfht',''], ['생각 ','dhfhtd',''], ['생각 ','dhfhtdl',''],
           ['생각 ','오롯이 ','한글 자동 전환'],
@@ -386,10 +386,10 @@ brew install --cask orot</pre>
       },
       typo: {
         mode: '한',
-        keys: ['g','o','t','e','k','Space'],
+        keys: ['d','l','t','d','j','t','d','j','Space'],
         frames: [
-          ['ㅎ','',''], ['해','',''], ['햇','',''], ['햇ㄷ','',''], ['햇다','',''],
-          ['','했다 ','햇다 → 했다 보정']
+          ['ㅇ','',''], ['이','',''], ['잇','',''], ['잇ㅇ','',''], ['잇어','',''], ['잇엇','',''], ['잇엇ㅇ','',''], ['잇엇어','',''],
+          ['','있었어 ','잇엇어 → 있었어 보정']
         ],
         captionKo: '급한 손끝에 밀린 Shift도, 문장이 끝나는 자리에 조용히 바로잡습니다.',
         captionEn: 'Missed Shifts and rapid-typing slips settle quietly into place at the word boundary.'
@@ -437,7 +437,7 @@ brew install --cask orot</pre>
         p1_t: '모드를 잊어도 괜찮습니다',
         p1_d: '눌린 키의 결을 읽어 한/영을 스스로 가릅니다. ㅋㅋ, ㅇㅇ 같은 짧은 호흡도 그대로 남깁니다.',
         p2_t: '급한 손끝의 오타까지',
-        p2_d: '밀린 Shift(햇다→했다), 어긋난 타건, 인접 키 실수를 단어 끝에서 조용히 다듬습니다.',
+        p2_d: '밀린 Shift(잇엇어→있었어), 어긋난 순서(생가갷봐→생각해봐), 중복 연타를 단어 끝에서 조용히 다듬습니다.',
         p3_t: '섞어 써도 한 호흡으로',
         p3_d: 'pr을, github에서, slack으로. 한영 키 한 번 누르지 않고 일상의 문장을 이어갑니다.',
         os_title: '어느 책상 위에서나, 같은 감각으로.',
@@ -504,7 +504,7 @@ brew install --cask orot</pre>
         p1_t: 'Forget the language key',
         p1_d: 'Reads the shape of your keystrokes to resolve Korean and English automatically, while keeping chat slang (ㅋㅋ, ㅇㅇ) intact.',
         p2_t: 'Catches rapid-typing slips',
-        p2_d: 'Missed Shifts (햇다→했다), transpositions, and adjacent-key slips settle quietly at the word boundary.',
+        p2_d: 'Missed Shifts (잇엇어→있었어), transpositions (생가갷봐→생각해봐), and double-taps settle quietly at the word boundary.',
         p3_t: 'Mixed words in one breath',
         p3_d: 'Type pr을, github에서, and slack으로 smoothly without ever tapping the language switch key.',
         os_title: 'The same quiet feel on every desk.',
