@@ -709,8 +709,8 @@ def draw_vowel(shapes: List[Polygon], v_idx: int, rv: float):
 # ---------------------------------------------------------------------------
 
 DEFAULT_LATIN_CANDIDATES = [
-    "/usr/share/fonts/truetype/remy-style-packs/RobotoMono-Regular.ttf",
     "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+    "/usr/share/fonts/truetype/remy-style-packs/RobotoMono-Regular.ttf",
     "/Library/Fonts/IBMPlexMono-Regular.ttf",
     os.path.expanduser("~/Library/Fonts/IBMPlexMono-Regular.ttf"),
 ]
@@ -859,9 +859,9 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
     glyf_map[".notdef"] = shapes_to_ttglyph(nd_shapes)
     metrics[".notdef"] = (520, 80)
 
-    rv_cho = 30.0
-    rv_jung = 31.0
-    rv_jong = 28.0
+    rv_cho = 31.5
+    rv_jung = 32.5
+    rv_jong = 29.0
 
     # 1. UNIFIED 1-set Choseong with subtle 1985 mechanical typebar strike rhythm (dx, dy)
     # Prevents large display sizes (72px-160px) from looking laser-aligned / CAD-rigid
@@ -997,7 +997,7 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
 
     # 6. Verified SIL OFL 1.1 Latin / Digits / Punctuation
     chosen_latin = find_latin_font(latin_font_path)
-    latin_glyphs, latin_family = import_latin_glyphs(chosen_latin, target_cap=515.0, y_shift=172.0)
+    latin_glyphs, latin_family = import_latin_glyphs(chosen_latin, target_cap=485.0, y_shift=305.0)
 
     if 0x2192 not in latin_glyphs:
         arr_shapes: List[Polygon] = []
@@ -1065,14 +1065,14 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
     fb.setupNameTable({
         "familyName": "Orot Direct",
         "styleName": "Regular",
-        "uniqueFontIdentifier": "OrotDirect-Regular-1.012",
+        "uniqueFontIdentifier": "OrotDirect-Regular-1.013",
         "fullName": "Orot Direct Regular",
-        "version": "Version 1.012",
+        "version": "Version 1.013",
         "psName": "OrotDirect-Regular",
         "copyright": f"Copyright 2026 Orot Project (Latin based on {latin_family}). Licensed under SIL Open Font License 1.1.",
         "licenseDescription": "SIL Open Font License 1.1",
     })
-    fb.font["head"].fontRevision = 1.012
+    fb.font["head"].fontRevision = 1.013
     fb.setupOS2(
         version=4,
         sTypoAscender=ASCENT,
@@ -1084,8 +1084,8 @@ def build_font(ttf_path: str, woff2_path: str, latin_font_path: Optional[str] = 
         usWidthClass=5,
         fsType=0,           # 0 = Installable Embedding (required for Font Book!)
         fsSelection=0x0040, # REGULAR bit (required for Font Book!)
-        sxHeight=389,
-        sCapHeight=515,
+        sxHeight=366,
+        sCapHeight=485,
         achVendID="OROT",
         ulUnicodeRange1=(1 << 0) | (1 << 28),
         ulUnicodeRange2=(1 << (52 - 32)) | (1 << (56 - 32)),
