@@ -1,0 +1,29 @@
+[package]
+name = "orot-tsf"
+version = "0.6.0"
+edition = "2021"
+description = "Windows Text Services Framework (TSF) COM DLL + Named Pipe daemon for Orot IME"
+
+[lib]
+name = "orot_tsf"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "orot-daemon"
+path = "src/bin/orot_daemon.rs"
+
+[dependencies]
+orot-core = { path = "../orot-core" }
+orot-ml = { path = "../orot-ml" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_TextServices",
+] }

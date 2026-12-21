@@ -1,0 +1,1186 @@
+//! 오롯(Orot) v6 — 2단 Stateless 창 디코더 (`pure3`, Zero SymSpell, Zero External Deps).
+//!
+//! 아키텍처 (docs/V6_SPEC.md):
+//!   - 1단 (문제 A + 깨진 스페이스 병합):
+//!       LangPack 독립 `<X>`(`#`) 공백 포함 키 5-gram (Witten-Bell, u32 30-bit 패킹)
+//!       + 두벌식 조합 위반(broken_jamo) + 빈도 비례 어휘 보너스 + 초성 슬랭 + 1글자 EN 분리 차단.
+//!   - 2단 (문제 B — 순수 두벌식 타이밍 오타 3종 `pure3`):
+//!       Shift 토글 + 순서 바뀜(도치) + 중복키 삭제(더블탭/첫키반복/끝음절반복)만 허용.
+//!       7피처 Softmax CRF + Bayes Risk 문턱으로 정상어 훼손(오탐)과 환각(삽입)을 원천 차단.
+
+use std::fs::File;
+use std::io::{self, BufRead, BufReader};
+use std::path::Path;
+
+use crate::channel::key_geom;
+use crate::hangul::{choseong_to_keys, keys_to_hangul, shift_pair, text_to_keys};
+use crate::lang_pack::{logaddexp, FastMap, FastSet, SyllableLm, LN_2};
+use crate::types::{
+    Advisor, AdvisorContext, Feedback, KeyStroke, Mode, ScoreBreakdown, Suggestion,
+    SuggestionReason,
+};
+
+pub const NUM_S2_FEATURES: usize = 7;
+const KEY5_ORDER: usize = 5;
+
+const DEFAULT_S2_WEIGHTS: [f32; NUM_S2_FEATURES] = [
+    0.37,  // 0: lm_logp
+    -0.20, // 1: broken_jamo
+    -0.30, // 2: ed_shift
+    -2.68, // 3: ed_trans_cross
+    -2.94, // 4: ed_trans_same
+    -2.36, // 5: ed_del_dtap
+    2.39,  // 6: is_keep
+];
+
+/// 5-gram 문자 코드 (1..=37, 6비트에 쏙 들어가 5문자 = 30비트 -> u32 하나).
+#[inline]
+fn sym_code(b: u8) -> u32 {
+    match b {
+        b'a'..=b'z' => (b - b'a') as u32 + 1, // 1..=26
+        b'Q' => 27,
+        b'W' => 28,
+        b'E' => 29,
+        b'R' => 30,
+        b'T' => 31,
+        b'O' => 32,
+        b'P' => 33,
+        b' ' | b'_' => 34, // 공백
+        b'#' => 35,        // 외래 토큰 자리표시 <X>
+        b'^' => 36,        // BOS
+        b'$' => 37,        // EOS
+        _ => 38,           // OOV 기호 (예: KO 팩에 들어온 비유효 대문자)
+    }
+}
+
+#[inline]
+fn pack_key5(bytes: &[u8]) -> u32 {
+    let mut acc = 0u32;
+    for &b in bytes {
+        acc = (acc << 6) | sym_code(b);
+    }
+    acc
+}
+
+/// 4문자 문맥 슬라이딩 버퍼 (스택 고정 크기, 힙 할당 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Ctx4([u8; 4]);
+
+impl Ctx4 {
+    #[inline]
+    fn bos() -> Self {
+        Self([b'^'; 4])
+    }
+
+    #[inline]
+    fn push(self, b: u8) -> Self {
+        Self([self.0[1], self.0[2], self.0[3], b])
+    }
+}
+
+/// Witten-Bell 키 5-gram (단일 `FastMap<u32, (f32, f32)>`로 ctx_total과 ctx_types 통합).
+pub struct Key5Lm {
+    grams: FastMap<u32, f32>,
+    ctx_stats: FastMap<u32, (f32, f32)>, // (total_count, unique_types)
+    vocab_size: f32,
+}
+
+impl Key5Lm {
+    fn new(grams: FastMap<u32, f32>, ctx_stats: FastMap<u32, (f32, f32)>, vocab_size: f32) -> Self {
+        Self {
+            grams,
+            ctx_stats,
+            vocab_size: vocab_size.max(30.0),
+        }
+    }
+
+    #[inline]
+    fn logp(&self, ch: u8, ctx: Ctx4) -> f32 {
+        let mut p = 1.0f32 / self.vocab_size;
+        let mut buf = [0u8; 5];
+        buf[0..4].copy_from_slice(&ctx.0);
+        buf[4] = ch;
+        for k in 0..=4 {
+            let start = 4 - k;
+            let c_key = pack_key5(&buf[start..4]);
+            let Some(&(tot, types)) = self.ctx_stats.get(&c_key) else {
+                break;
+            };
+            if tot <= 0.0 {
+                break;
+            }
+            let g_key = pack_key5(&buf[start..5]);
+            let cnt = self.grams.get(&g_key).copied().unwrap_or(0.0);
+            p = (cnt + types * p) / (tot + types);
+        }
+        p.max(1e-12).ln()
+    }
+
+    #[inline]
+    fn unigram_logp(&self, ch: u8) -> f32 {
+        let mut p = 1.0f32 / self.vocab_size;
+        if let Some(&(tot, types)) = self.ctx_stats.get(&0u32) {
+            if tot > 0.0 {
+                let g_key = sym_code(ch);
+                let cnt = self.grams.get(&g_key).copied().unwrap_or(0.0);
+                p = (cnt + types * p) / (tot + types);
+            }
+        }
+        p.max(1e-12).ln()
+    }
+
+    fn seq_logp(&self, keys: &[u8]) -> f32 {
+        let mut ctx = Ctx4::bos();
+        let mut tot = 0.0f32;
+        for &b in keys {
+            tot += self.logp(b, ctx);
+            ctx = ctx.push(b);
+        }
+        tot += self.logp(b'$', ctx);
+        tot
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegKind {
+    Ko,
+    En,
+    Space,
+}
+
+#[derive(Debug, Clone)]
+pub struct V6Result {
+    pub text: String,
+    pub final_mode: Mode,
+    pub changed: bool,
+    pub segments: Vec<(SegKind, String)>,
+}
+
+#[inline]
+fn is_slang_jamo(text: &str) -> bool {
+    let mut cnt = 0usize;
+    for ch in text.chars() {
+        if !matches!(ch, 'ㅋ' | 'ㅎ' | 'ㅠ' | 'ㅜ' | 'ㅇ') {
+            return false;
+        }
+        cnt += 1;
+    }
+    cnt >= 2
+}
+
+#[inline]
+fn is_trailing_emo_jamo(ch: char) -> bool {
+    matches!(ch, 'ㅠ' | 'ㅜ' | 'ㅋ' | 'ㅎ')
+}
+
+#[inline]
+fn is_clean_en_case(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.is_empty() {
+        return false;
+    }
+    let all_lower = b.iter().all(|c| c.is_ascii_lowercase());
+    let all_upper = b.len() >= 2 && b.iter().all(|c| c.is_ascii_uppercase());
+    let title = b[0].is_ascii_uppercase() && b[1..].iter().all(|c| c.is_ascii_lowercase());
+    all_lower || all_upper || title
+}
+
+#[inline]
+fn pack_sym(is_ko: bool, b: u8) -> u8 {
+    if b == b' ' {
+        b' '
+    } else if is_ko {
+        b
+    } else {
+        b.to_ascii_lowercase()
+    }
+}
+
+/// DP 상태 키 (스택 값 타입, 힙 할당 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct BeamState {
+    cur: u8,         // 0=None, 1=KO, 2=EN
+    ko_ctx: Ctx4,
+    en_ctx: Ctx4,
+    ko_pend: u8,
+    en_pend: u8,
+    prev_key: u8,
+    att_l: bool,
+}
+
+#[derive(Debug, Clone)]
+struct BeamHyp {
+    score: f32,
+    cur: u8,
+    ko_ctx: Ctx4,
+    ko_used: bool,
+    ko_pend: u8,
+    en_ctx: Ctx4,
+    en_used: bool,
+    en_pend: u8,
+    prev_key: u8,
+    tok: String,
+    att_l: bool,
+    labels: Vec<u8>, // 1=KO, 2=EN
+}
+
+pub struct V6Decoder {
+    model_name: String,
+    model_version: String,
+    ko_lm: Key5Lm,
+    en_lm: Key5Lm,
+    ko_foreign_uni_lp: f32,
+    en_foreign_uni_lp: f32,
+    syll_lm: SyllableLm,
+    ko_vocab: FastMap<String, f32>,
+    en_vocab: FastMap<String, f32>,
+    ko_suffixes: FastSet<String>,
+    suf_logp: f32,
+    slang_keys: FastMap<String, String>,
+    s2_weights: [f32; NUM_S2_FEATURES],
+    tau_switch: f32,
+    tau_typo: f32,
+    beta: f32,
+    mode_bias: f32,
+}
+
+impl V6Decoder {
+    pub fn load_from_path<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+        let file = File::open(path)?;
+        Self::load_from_reader(BufReader::new(file))
+    }
+
+    pub fn load_from_reader<R: BufRead>(reader: R) -> io::Result<Self> {
+        let mut model_name = String::from("orot");
+        let mut model_version = String::from("v6.0");
+        let mut s2_weights = DEFAULT_S2_WEIGHTS;
+        let mut tau_switch = 0.70f32;
+        let mut tau_typo = 0.75f32;
+        let mut beta = -2.20f32;
+        let mut mode_bias = 0.20f32;
+
+        let mut ko_grams: FastMap<u32, f32> =
+            FastMap::with_capacity_and_hasher(180_000, Default::default());
+        let mut ko_ctx_stats: FastMap<u32, (f32, f32)> =
+            FastMap::with_capacity_and_hasher(80_000, Default::default());
+        let mut en_grams: FastMap<u32, f32> =
+            FastMap::with_capacity_and_hasher(120_000, Default::default());
+        let mut en_ctx_stats: FastMap<u32, (f32, f32)> =
+            FastMap::with_capacity_and_hasher(50_000, Default::default());
+
+        let mut syll_uni: FastMap<char, f32> =
+            FastMap::with_capacity_and_hasher(2_200, Default::default());
+        let mut syll_bi: FastMap<(char, char), f32> =
+            FastMap::with_capacity_and_hasher(36_000, Default::default());
+        let mut syll_ctx: FastMap<char, f32> =
+            FastMap::with_capacity_and_hasher(2_200, Default::default());
+        let mut syll_tri: FastMap<(char, char, char), f32> =
+            FastMap::with_capacity_and_hasher(50_000, Default::default());
+        let mut syll_tri_ctx: FastMap<(char, char), f32> =
+            FastMap::with_capacity_and_hasher(25_000, Default::default());
+
+        let mut ko_vocab: FastMap<String, f32> =
+            FastMap::with_capacity_and_hasher(170_000, Default::default());
+        let mut en_vocab: FastMap<String, f32> =
+            FastMap::with_capacity_and_hasher(45_000, Default::default());
+        let mut ko_suffixes: FastSet<String> =
+            FastSet::with_capacity_and_hasher(128, Default::default());
+        let mut slang_keys: FastMap<String, String> =
+            FastMap::with_capacity_and_hasher(64, Default::default());
+
+        let mut section = String::new();
+        let mut loaded_w: Vec<f32> = Vec::with_capacity(NUM_S2_FEATURES);
+
+        for line_res in reader.lines() {
+            let line = line_res?;
+            if line.is_empty() {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                section = line;
+                continue;
+            }
+            match section.as_str() {
+                "[META]" => {
+                    if let Some((k, v)) = line.split_once('\t') {
+                        match k {
+                            "name" => model_name = v.trim().to_string(),
+                            "version" => model_version = v.trim().to_string(),
+                            "tau_switch" => {
+                                if let Ok(x) = v.parse::<f32>() {
+                                    tau_switch = x;
+                                }
+                            }
+                            "tau_typo" => {
+                                if let Ok(x) = v.parse::<f32>() {
+                                    tau_typo = x;
+                                }
+                            }
+                            "beta" => {
+                                if let Ok(x) = v.parse::<f32>() {
+                                    beta = x;
+                                }
+                            }
+                            "mode_bias" => {
+                                if let Ok(x) = v.parse::<f32>() {
+                                    mode_bias = x;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                "[WEIGHTS_S2]" => {
+                    if let Some((_, v)) = line.split_once('\t') {
+                        if let Ok(x) = v.parse::<f32>() {
+                            loaded_w.push(x);
+                        }
+                    }
+                }
+                "[KO_KEY5]" => {
+                    if let Some((g, v)) = line.split_once('\t') {
+                        if let Ok(val) = v.parse::<f32>() {
+                            let gb = g.as_bytes();
+                            if !gb.is_empty() && gb.len() <= KEY5_ORDER {
+                                let ck = pack_key5(&gb[..gb.len() - 1]);
+                                let entry = ko_ctx_stats.entry(ck).or_insert((0.0, 0.0));
+                                entry.0 += val;
+                                entry.1 += 1.0;
+                                ko_grams.insert(pack_key5(gb), val);
+                            }
+                        }
+                    }
+                }
+                "[EN_KEY5]" => {
+                    if let Some((g, v)) = line.split_once('\t') {
+                        if let Ok(val) = v.parse::<f32>() {
+                            let gb = g.as_bytes();
+                            if !gb.is_empty() && gb.len() <= KEY5_ORDER {
+                                let ck = pack_key5(&gb[..gb.len() - 1]);
+                                let entry = en_ctx_stats.entry(ck).or_insert((0.0, 0.0));
+                                entry.0 += val;
+                                entry.1 += 1.0;
+                                en_grams.insert(pack_key5(gb), val);
+                            }
+                        }
+                    }
+                }
+                "[SYLL_UNI]" => {
+                    if let Some((s, v)) = line.split_once('\t') {
+                        if let (Some(ch), Ok(val)) = (s.chars().next(), v.parse::<f32>()) {
+                            syll_uni.insert(ch, val);
+                        }
+                    }
+                }
+                "[SYLL_BI]" => {
+                    if let Some((bg, v)) = line.split_once('\t') {
+                        let mut it = bg.chars();
+                        if let (Some(c1), Some(c2), Ok(val)) =
+                            (it.next(), it.next(), v.parse::<f32>())
+                        {
+                            *syll_ctx.entry(c1).or_insert(0.0) += val;
+                            syll_bi.insert((c1, c2), val);
+                        }
+                    }
+                }
+                "[SYLL_TRI]" => {
+                    if let Some((tg, v)) = line.split_once('\t') {
+                        let mut it = tg.chars();
+                        if let (Some(c1), Some(c2), Some(c3), Ok(val)) =
+                            (it.next(), it.next(), it.next(), v.parse::<f32>())
+                        {
+                            *syll_tri_ctx.entry((c1, c2)).or_insert(0.0) += val;
+                            syll_tri.insert((c1, c2, c3), val);
+                        }
+                    }
+                }
+                "[KO_WORD]" => {
+                    if let Some((w, v)) = line.split_once('\t') {
+                        if let Ok(val) = v.parse::<f32>() {
+                            ko_vocab.insert(w.to_string(), val);
+                        }
+                    }
+                }
+                "[EN_WORD]" => {
+                    if let Some((w, v)) = line.split_once('\t') {
+                        if let Ok(val) = v.parse::<f32>() {
+                            en_vocab.insert(w.to_string(), val);
+                        }
+                    }
+                }
+                "[KO_SUFFIX]" => {
+                    ko_suffixes.insert(line);
+                }
+                "[CHOSEONG]" => {
+                    let k = choseong_to_keys(&line);
+                    if !k.is_empty() {
+                        slang_keys.insert(k, line);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if loaded_w.len() == NUM_S2_FEATURES {
+            s2_weights.copy_from_slice(&loaded_w);
+        }
+        if ko_grams.is_empty() || en_grams.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid orot/2 model: missing KO_KEY5 or EN_KEY5",
+            ));
+        }
+
+        let ko_v = ko_ctx_stats.get(&0u32).map(|x| x.1 + 1.0).unwrap_or(38.0);
+        let en_v = en_ctx_stats.get(&0u32).map(|x| x.1 + 1.0).unwrap_or(30.0);
+        let ko_lm = Key5Lm::new(ko_grams, ko_ctx_stats, ko_v);
+        let en_lm = Key5Lm::new(en_grams, en_ctx_stats, en_v);
+        let ko_foreign_uni_lp = ko_lm.unigram_logp(b'#');
+        let en_foreign_uni_lp = en_lm.unigram_logp(b'#');
+        let syll_lm = SyllableLm::build(syll_uni, syll_bi, syll_ctx, syll_tri, syll_tri_ctx);
+        let suf_logp = -((ko_suffixes.len().max(1)) as f32).ln();
+
+        Ok(Self {
+            model_name,
+            model_version,
+            ko_lm,
+            en_lm,
+            ko_foreign_uni_lp,
+            en_foreign_uni_lp,
+            syll_lm,
+            ko_vocab,
+            en_vocab,
+            ko_suffixes,
+            suf_logp,
+            slang_keys,
+            s2_weights,
+            tau_switch,
+            tau_typo,
+            beta,
+            mode_bias,
+        })
+    }
+
+    pub fn model_label(&self) -> String {
+        format!("{} {}", self.model_name, self.model_version)
+    }
+
+    pub fn model_version(&self) -> &str {
+        &self.model_version
+    }
+
+    pub fn morph_vocab_logp(&self, word: &str) -> f32 {
+        if let Some(&lp) = self.ko_vocab.get(word) {
+            return lp;
+        }
+        let n = word.chars().count();
+        if n >= 3 && !self.ko_suffixes.is_empty() {
+            for sl in [3usize, 2, 1] {
+                if n >= sl + 2 {
+                    let split = word
+                        .char_indices()
+                        .nth(n - sl)
+                        .map(|(i, _)| i)
+                        .unwrap_or(word.len());
+                    if self.ko_suffixes.contains(&word[split..]) {
+                        if let Some(&slp) = self.ko_vocab.get(&word[..split]) {
+                            return slp + self.suf_logp;
+                        }
+                    }
+                }
+            }
+        }
+        f32::NEG_INFINITY
+    }
+
+    fn ko_lm_logp(&self, word: &str, tok_keys: &str, viols: usize) -> f32 {
+        if viols > 0 {
+            return self.ko_lm.seq_logp(tok_keys.as_bytes()) - LN_2;
+        }
+        let vlp = self.morph_vocab_logp(word);
+        let slp = self.syll_lm.seq_logp(word);
+        logaddexp(vlp, slp) - LN_2
+    }
+
+    #[inline]
+    fn foreign_logp(&self, is_ko: bool, mut ctx: Ctx4, pend: u8) -> (f32, Ctx4) {
+        let (lm, uni_lp) = if is_ko {
+            (&self.ko_lm, self.ko_foreign_uni_lp)
+        } else {
+            (&self.en_lm, self.en_foreign_uni_lp)
+        };
+        let mut s = 0.0f32;
+        if pend == 2 {
+            s += lm.logp(b' ', ctx);
+            ctx = ctx.push(b' ');
+        }
+        s += lm.logp(b'#', ctx) - uni_lp + self.beta;
+        (s, ctx.push(b'#'))
+    }
+
+    fn token_boundary_score_a(&self, lab: u8, tok_keys: &str, attached: bool) -> f32 {
+        if tok_keys.is_empty() {
+            return 0.0;
+        }
+        if lab == 1 {
+            // KO
+            let low = tok_keys.to_ascii_lowercase();
+            if self.slang_keys.contains_key(&low) {
+                return 3.2;
+            }
+            let (text, viols) = keys_to_hangul(tok_keys);
+            if !viols.is_empty() {
+                return if is_slang_jamo(&text) {
+                    0.5
+                } else {
+                    -5.5 * viols.len() as f32
+                };
+            }
+            if let Some(&vlp) = self.ko_vocab.get(&text) {
+                return (5.2 + 0.22 * vlp).clamp(2.0, 3.6);
+            }
+            if self.morph_vocab_logp(&text) > f32::NEG_INFINITY {
+                return 2.2;
+            }
+            if self.ko_suffixes.contains(&text) {
+                return 2.0;
+            }
+            0.0
+        } else {
+            // EN
+            let b = tok_keys.as_bytes();
+            if b.len() == 1 {
+                let low_b = b[0].to_ascii_lowercase();
+                if attached || (low_b != b'a' && low_b != b'i') {
+                    return -14.0;
+                }
+                return 1.2;
+            }
+            let is_upper = b.len() >= 2 && b.iter().all(|c| c.is_ascii_uppercase());
+            if !is_clean_en_case(tok_keys) {
+                return -3.5;
+            }
+            let low = tok_keys.to_ascii_lowercase();
+            if let Some(&elp) = self.en_vocab.get(&low) {
+                if b.len() == 2 && b[0].is_ascii_uppercase() && b[1].is_ascii_lowercase() {
+                    return 0.5;
+                }
+                let mut bonus = (5.6 + 0.25 * elp).clamp(2.0, 4.2);
+                if attached && b.len() >= 3 {
+                    bonus += 1.4;
+                }
+                return bonus;
+            }
+            if is_upper {
+                return if attached { 3.6 } else { 2.8 };
+            }
+            if b.len() <= 2 {
+                return -1.5;
+            }
+            0.0
+        }
+    }
+
+    /// Stage 1: 창 위 언어 분할 + 깨진 스페이스 병합.
+    pub fn segment_window(&self, raw_keys: &str, init_mode: Option<Mode>) -> Vec<(SegKind, String)> {
+        if raw_keys.is_empty() {
+            return Vec::new();
+        }
+        if raw_keys.len() < 2 {
+            let k = match init_mode {
+                Some(Mode::Korean) => SegKind::Ko,
+                _ => SegKind::En,
+            };
+            return vec![(k, raw_keys.to_string())];
+        }
+
+        // 1-0) 깨진 스페이스 병합 ('하짐 ㅏㄴ' -> '하지만')
+        let merged_storage: String;
+        let keys: &str = if raw_keys.contains(' ') {
+            let mut merged: Vec<String> = Vec::new();
+            for part in raw_keys.split(' ') {
+                if let Some(prev) = merged.last_mut() {
+                    if !prev.is_empty()
+                        && !part.is_empty()
+                        && prev.bytes().all(|b| b.is_ascii_alphabetic())
+                        && part.bytes().all(|b| b.is_ascii_alphabetic())
+                    {
+                        let (nt, v_nxt) = keys_to_hangul(part);
+                        if !v_nxt.is_empty() && !is_slang_jamo(&nt) {
+                            let mut comb = String::with_capacity(prev.len() + part.len());
+                            comb.push_str(prev);
+                            comb.push_str(part);
+                            let (ct, vc) = keys_to_hangul(&comb);
+                            if vc.is_empty() && self.morph_vocab_logp(&ct) > f32::NEG_INFINITY {
+                                *prev = comb;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                merged.push(part.to_string());
+            }
+            merged_storage = merged.join(" ");
+            &merged_storage
+        } else {
+            raw_keys
+        };
+
+        let kb = keys.as_bytes();
+        let n = kb.len();
+        let init_lab: u8 = match init_mode {
+            Some(Mode::Korean) => 1,
+            Some(Mode::English) => 2,
+            None => 0,
+        };
+        const BEAM: usize = 40;
+
+        let mut cur_bucket: FastMap<BeamState, BeamHyp> =
+            FastMap::with_capacity_and_hasher(64, Default::default());
+        let start = BeamHyp {
+            score: 0.0,
+            cur: 0,
+            ko_ctx: Ctx4::bos(),
+            ko_used: false,
+            ko_pend: 0,
+            en_ctx: Ctx4::bos(),
+            en_used: false,
+            en_pend: 0,
+            prev_key: b' ',
+            tok: String::new(),
+            att_l: false,
+            labels: Vec::with_capacity(n),
+        };
+        cur_bucket.insert(
+            BeamState {
+                cur: 0,
+                ko_ctx: Ctx4::bos(),
+                en_ctx: Ctx4::bos(),
+                ko_pend: 0,
+                en_pend: 0,
+                prev_key: b' ',
+                att_l: false,
+            },
+            start,
+        );
+
+        let mut next_bucket: FastMap<BeamState, BeamHyp> =
+            FastMap::with_capacity_and_hasher(128, Default::default());
+
+        for &x in kb {
+            let mut hyps: Vec<BeamHyp> = cur_bucket.drain().map(|(_, h)| h).collect();
+            hyps.sort_by(|a, b| b.score.total_cmp(&a.score));
+            hyps.truncate(BEAM);
+
+            next_bucket.clear();
+            for h in &hyps {
+                for lab in [1u8, 2u8] {
+                    let is_ko = lab == 1;
+                    let mut s = h.score;
+                    let mut new_tok = String::new();
+                    let new_att_l: bool;
+                    if x == b' ' {
+                        if h.cur != 0 && !h.tok.is_empty() {
+                            s += self.token_boundary_score_a(h.cur, &h.tok, h.att_l);
+                        }
+                        new_att_l = false;
+                    } else if h.cur != 0 && h.cur != lab {
+                        if !h.tok.is_empty() {
+                            s += self.token_boundary_score_a(h.cur, &h.tok, true);
+                        }
+                        new_tok.push(x as char);
+                        new_att_l = h.prev_key != b' ';
+                    } else {
+                        new_tok.reserve(h.tok.len() + 1);
+                        new_tok.push_str(&h.tok);
+                        new_tok.push(x as char);
+                        new_att_l = h.att_l;
+                    }
+
+                    let mut ko_ctx = h.ko_ctx;
+                    let mut ko_used = h.ko_used;
+                    let mut ko_pend = h.ko_pend;
+                    let mut en_ctx = h.en_ctx;
+                    let mut en_used = h.en_used;
+                    let mut en_pend = h.en_pend;
+
+                    if is_ko {
+                        if ko_pend != 0 {
+                            let (d, nc) = self.foreign_logp(true, ko_ctx, ko_pend);
+                            s += d;
+                            ko_ctx = nc;
+                        }
+                        let sym = pack_sym(true, x);
+                        s += self.ko_lm.logp(sym, ko_ctx);
+                        ko_ctx = ko_ctx.push(sym);
+                        ko_used = true;
+                        ko_pend = 0;
+                        if en_pend == 0 {
+                            en_pend = if h.cur == 2 && h.prev_key != b' ' && x != b' ' {
+                                2
+                            } else {
+                                1
+                            };
+                        }
+                    } else {
+                        if en_pend != 0 {
+                            let (d, nc) = self.foreign_logp(false, en_ctx, en_pend);
+                            s += d;
+                            en_ctx = nc;
+                        }
+                        let sym = pack_sym(false, x);
+                        s += self.en_lm.logp(sym, en_ctx);
+                        en_ctx = en_ctx.push(sym);
+                        en_used = true;
+                        en_pend = 0;
+                        if ko_pend == 0 {
+                            ko_pend = if h.cur == 1 && h.prev_key != b' ' && x != b' ' {
+                                2
+                            } else {
+                                1
+                            };
+                        }
+                    }
+
+                    if init_lab != 0 && x != b' ' && lab == init_lab {
+                        s += self.mode_bias;
+                    }
+
+                    let st = BeamState {
+                        cur: lab,
+                        ko_ctx,
+                        en_ctx,
+                        ko_pend,
+                        en_pend,
+                        prev_key: x,
+                        att_l: new_att_l,
+                    };
+                    let replace = match next_bucket.get(&st) {
+                        Some(prev) => s > prev.score,
+                        None => true,
+                    };
+                    if replace {
+                        let mut labels = Vec::with_capacity(h.labels.len() + 1);
+                        labels.extend_from_slice(&h.labels);
+                        labels.push(lab);
+                        next_bucket.insert(
+                            st,
+                            BeamHyp {
+                                score: s,
+                                cur: lab,
+                                ko_ctx,
+                                ko_used,
+                                ko_pend,
+                                en_ctx,
+                                en_used,
+                                en_pend,
+                                prev_key: x,
+                                tok: new_tok,
+                                att_l: new_att_l,
+                                labels,
+                            },
+                        );
+                    }
+                }
+            }
+            std::mem::swap(&mut cur_bucket, &mut next_bucket);
+        }
+
+        let mut best_s = f32::NEG_INFINITY;
+        let mut best_labs: Vec<u8> = Vec::new();
+        let mut keep_s = f32::NEG_INFINITY;
+
+        for (_, h) in cur_bucket {
+            let mut s = h.score;
+            if h.cur != 0 && !h.tok.is_empty() {
+                s += self.token_boundary_score_a(h.cur, &h.tok, h.att_l);
+            }
+            if h.ko_used {
+                let mut ctx = h.ko_ctx;
+                if h.ko_pend != 0 {
+                    let (d, nc) = self.foreign_logp(true, ctx, h.ko_pend);
+                    s += d;
+                    ctx = nc;
+                }
+                s += self.ko_lm.logp(b'$', ctx);
+            }
+            if h.en_used {
+                let mut ctx = h.en_ctx;
+                if h.en_pend != 0 {
+                    let (d, nc) = self.foreign_logp(false, ctx, h.en_pend);
+                    s += d;
+                    ctx = nc;
+                }
+                s += self.en_lm.logp(b'$', ctx);
+            }
+            if init_lab != 0
+                && h.labels
+                    .iter()
+                    .zip(kb.iter())
+                    .all(|(&l, &k)| k == b' ' || l == init_lab)
+                && s > keep_s
+            {
+                keep_s = s;
+            }
+            if s > best_s {
+                best_s = s;
+                best_labs = h.labels;
+            }
+        }
+
+        if init_lab != 0 && keep_s > f32::NEG_INFINITY {
+            let is_all_init = best_labs
+                .iter()
+                .zip(kb.iter())
+                .all(|(&l, &k)| k == b' ' || l == init_lab);
+            if !is_all_init {
+                let p_vs_keep = 1.0 / (1.0 + (keep_s - best_s).clamp(-40.0, 40.0).exp());
+                if p_vs_keep < self.tau_switch {
+                    best_labs.fill(init_lab);
+                }
+            }
+        }
+
+        let mut segs: Vec<(SegKind, String)> = Vec::new();
+        let mut i = 0usize;
+        while i < n {
+            if kb[i] == b' ' {
+                segs.push((SegKind::Space, " ".to_string()));
+                i += 1;
+                continue;
+            }
+            let lab = best_labs[i];
+            let mut j = i + 1;
+            while j < n && kb[j] != b' ' && best_labs[j] == lab {
+                j += 1;
+            }
+            let kind = if lab == 1 { SegKind::Ko } else { SegKind::En };
+            segs.push((kind, keys[i..j].to_string()));
+            i = j;
+        }
+        segs
+    }
+
+    /// Stage 2: 순수 두벌식 타이밍 오타 3종 (`pure3`: Shift + 도치 + 중복삭제, SymSpell 0).
+    fn one_step_pure3(k: &[u8]) -> Vec<(Vec<u8>, [f32; 4])> {
+        let n = k.len();
+        let mut out = Vec::with_capacity(n * 2);
+        // 끝 2키 음절 반복 ('믿은게게' -> '믿은게')
+        if n >= 6 && k[n - 2..] == k[n - 4..n - 2] {
+            out.push((k[..n - 2].to_vec(), [0.0, 0.0, 0.0, 1.0]));
+        }
+        for i in 0..n {
+            let c = k[i];
+            // 1) 유효 Shift 토글
+            if let Some(sp) = shift_pair(c) {
+                let mut nk = k.to_vec();
+                nk[i] = sp;
+                out.push((nk, [1.0, 0.0, 0.0, 0.0]));
+            }
+            // 2) 중복키 삭제 (대소문자 무관, ㅋㅋ/ㅎㅎ/ㅠㅠ 보호)
+            if n >= 3 {
+                let cl = c.to_ascii_lowercase();
+                let is_dtap = (i > 0 && k[i - 1].to_ascii_lowercase() == cl)
+                    || (i + 1 < n && k[i + 1].to_ascii_lowercase() == cl);
+                let is_slang_rep = matches!(cl, b'z' | b'g' | b'b') && is_dtap;
+                if is_dtap && !is_slang_rep {
+                    let mut nk = Vec::with_capacity(n - 1);
+                    nk.extend_from_slice(&k[..i]);
+                    nk.extend_from_slice(&k[i + 1..]);
+                    out.push((nk, [0.0, 0.0, 0.0, 1.0]));
+                }
+            }
+            // 3) 인접 순서 바뀜 (도치)
+            if i + 1 < n && k[i] != k[i + 1] {
+                let mut nk = k.to_vec();
+                nk.swap(i, i + 1);
+                let (_, _, cross) = key_geom(k[i], k[i + 1]);
+                if cross {
+                    out.push((nk, [0.0, 1.0, 0.0, 0.0]));
+                } else {
+                    out.push((nk, [0.0, 0.0, 1.0, 0.0]));
+                }
+            }
+        }
+        out
+    }
+
+    #[inline]
+    fn score_s2(&self, feats: &[f32; NUM_S2_FEATURES]) -> f32 {
+        let mut s = 0.0f32;
+        for i in 0..NUM_S2_FEATURES {
+            s += self.s2_weights[i] * feats[i];
+        }
+        s
+    }
+
+    pub fn correct_ko_token(&self, tok_keys: &str) -> String {
+        let low = tok_keys.to_ascii_lowercase();
+        if let Some(sl) = self.slang_keys.get(&low) {
+            return sl.clone();
+        }
+        let (raw_text, raw_viols) = keys_to_hangul(tok_keys);
+        if raw_viols.is_empty() && (self.ko_vocab.contains_key(&raw_text) || is_slang_jamo(&raw_text))
+        {
+            return raw_text;
+        }
+        if !(2..=22).contains(&tok_keys.len()) {
+            return raw_text;
+        }
+        if let Some(last_ch) = raw_text.chars().last() {
+            if is_trailing_emo_jamo(last_ch) && raw_text.chars().count() >= 2 {
+                let prefix = &raw_text[..raw_text.len() - last_ch.len_utf8()];
+                if self.ko_vocab.contains_key(prefix)
+                    || self.morph_vocab_logp(prefix) > f32::NEG_INFINITY
+                {
+                    return raw_text;
+                }
+            }
+        }
+
+        let mut by_text: FastMap<String, (f32, f32)> =
+            FastMap::with_capacity_and_hasher(32, Default::default()); // text -> (score, ed_sum)
+
+        let mut add = |cand_text: String, cand_keys: &str, viols: usize, ed: [f32; 4], is_keep: bool| -> f32 {
+            if viols > 0 && !is_keep {
+                return f32::NEG_INFINITY;
+            }
+            let feats = [
+                self.ko_lm_logp(&cand_text, cand_keys, viols),
+                viols as f32,
+                ed[0],
+                ed[1],
+                ed[2],
+                ed[3],
+                if is_keep { 1.0 } else { 0.0 },
+            ];
+            let sc = self.score_s2(&feats);
+            let ed_sum = ed[0] + ed[1] + ed[2] + ed[3];
+            match by_text.get(&cand_text) {
+                Some(&(prev_s, prev_ed)) if prev_ed < ed_sum || (prev_ed == ed_sum && prev_s >= sc) => {}
+                _ => {
+                    by_text.insert(cand_text, (sc, ed_sum));
+                }
+            }
+            sc
+        };
+
+        let keep_s = add(raw_text.clone(), tok_keys, raw_viols.len(), [0.0; 4], true);
+
+        let mut seen_k: FastSet<Vec<u8>> = FastSet::with_capacity_and_hasher(64, Default::default());
+        seen_k.insert(tok_keys.as_bytes().to_vec());
+
+        let mut step1_seeds: Vec<(Vec<u8>, [f32; 4])> = Vec::new();
+        for (nk_b, ed) in Self::one_step_pure3(tok_keys.as_bytes()) {
+            if !seen_k.insert(nk_b.clone()) {
+                continue;
+            }
+            if let Ok(nk) = std::str::from_utf8(&nk_b) {
+                let (t, v) = keys_to_hangul(nk);
+                if v.is_empty() {
+                    add(t, nk, 0, ed, false);
+                }
+                if ed[0] > 0.0 || ed[3] > 0.0 || v.len() < raw_viols.len() {
+                    step1_seeds.push((nk_b, ed));
+                }
+            }
+        }
+
+        // 2-edit pure3 (최대 12개 시드, 사전/형태소 등재어만)
+        for (k1, ed1) in step1_seeds.iter().take(12) {
+            for (nk2_b, ed2) in Self::one_step_pure3(k1) {
+                if !seen_k.insert(nk2_b.clone()) {
+                    continue;
+                }
+                if let Ok(nk2) = std::str::from_utf8(&nk2_b) {
+                    let (t2, v2) = keys_to_hangul(nk2);
+                    if v2.is_empty() && self.morph_vocab_logp(&t2) > f32::NEG_INFINITY {
+                        add(
+                            t2,
+                            nk2,
+                            0,
+                            [
+                                ed1[0] + ed2[0],
+                                ed1[1] + ed2[1],
+                                ed1[2] + ed2[2],
+                                ed1[3] + ed2[3],
+                            ],
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+
+        if by_text.len() < 2 {
+            return raw_text;
+        }
+        let mut ranked: Vec<(String, f32)> = by_text.into_iter().map(|(t, (s, _))| (t, s)).collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let (ref top_text, top_s) = ranked[0];
+        if top_text == &raw_text {
+            return raw_text;
+        }
+        let z: f32 = ranked
+            .iter()
+            .take(16)
+            .map(|(_, s)| (s - top_s).max(-40.0).exp())
+            .sum();
+        let top_prob = 1.0 / z;
+        let p_vs_keep = 1.0 / (1.0 + (keep_s - top_s).clamp(-40.0, 40.0).exp());
+        if top_prob < 0.50 || p_vs_keep < self.tau_typo {
+            return raw_text;
+        }
+        top_text.clone()
+    }
+
+    /// 완전 Stateless 창 디코딩 (Stage 1 + Stage 2).
+    pub fn decode_window(
+        &self,
+        keys: &str,
+        init_mode: Option<Mode>,
+        enable_typo: bool,
+    ) -> V6Result {
+        let segs = self.segment_window(keys, init_mode);
+        let mut out = String::with_capacity(keys.len() * 2);
+        let mut last_mode = init_mode.unwrap_or(Mode::Korean);
+        for (kind, sk) in &segs {
+            match kind {
+                SegKind::Space => out.push(' '),
+                SegKind::En => {
+                    out.push_str(sk);
+                    last_mode = Mode::English;
+                }
+                SegKind::Ko => {
+                    if enable_typo {
+                        out.push_str(&self.correct_ko_token(sk));
+                    } else {
+                        let low = sk.to_ascii_lowercase();
+                        if let Some(sl) = self.slang_keys.get(&low) {
+                            out.push_str(sl);
+                        } else {
+                            out.push_str(&keys_to_hangul(sk).0);
+                        }
+                    }
+                    last_mode = Mode::Korean;
+                }
+            }
+        }
+        let keep_text = match init_mode {
+            Some(Mode::Korean) => keys
+                .split(' ')
+                .map(|w| if w.is_empty() { String::new() } else { keys_to_hangul(w).0 })
+                .collect::<Vec<_>>()
+                .join(" "),
+            Some(Mode::English) => keys.to_string(),
+            None => String::new(),
+        };
+        let changed = init_mode.is_some() && out != keep_text;
+        V6Result {
+            text: out,
+            final_mode: last_mode,
+            changed,
+            segments: segs,
+        }
+    }
+
+    fn keys_string(keys: &[KeyStroke]) -> String {
+        let mut s = String::with_capacity(keys.len());
+        for k in keys {
+            if k.shift {
+                s.push(k.key.to_ascii_uppercase());
+            } else {
+                s.push(k.key.to_ascii_lowercase());
+            }
+        }
+        s
+    }
+}
+
+impl Advisor for V6Decoder {
+    fn on_key(&mut self, _ctx: &AdvisorContext) -> Option<Suggestion> {
+        None
+    }
+
+    fn on_word_end(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
+        if ctx.keys.len() < 2 || ctx.keys.len() > 40 {
+            return None;
+        }
+        let cur_keys = Self::keys_string(ctx.keys);
+        if !cur_keys.bytes().all(|b| b.is_ascii_alphabetic() || b == b' ') {
+            return None;
+        }
+
+        // 최근 확정 어절(최대 2개)을 왼쪽 창 문맥으로 합쳐 디코딩한 뒤 마지막 어절 결과만 추출
+        let mut window = String::with_capacity(48);
+        let mut prefix_tokens = 0usize;
+        let start_pw = ctx.prev_words.len().saturating_sub(2);
+        for pw in &ctx.prev_words[start_pw..] {
+            let pk = match pw.mode {
+                Mode::Korean => text_to_keys(&pw.text),
+                Mode::English => pw.text.clone(),
+            };
+            if !pk.is_empty()
+                && pk.bytes().all(|b| b.is_ascii_alphabetic())
+                && window.len() + pk.len() + 1 + cur_keys.len() <= 44
+            {
+                if !window.is_empty() {
+                    window.push(' ');
+                }
+                window.push_str(&pk);
+                prefix_tokens += 1;
+            }
+        }
+        if !window.is_empty() {
+            window.push(' ');
+        }
+        window.push_str(&cur_keys);
+
+        let res = self.decode_window(&window, Some(ctx.mode), true);
+        let final_tok = if prefix_tokens > 0 {
+            res.text.rsplit(' ').next().unwrap_or(&res.text).to_string()
+        } else {
+            res.text.clone()
+        };
+
+        let keep_tok = match ctx.mode {
+            Mode::Korean => keys_to_hangul(&cur_keys).0,
+            Mode::English => cur_keys.clone(),
+        };
+        if final_tok == keep_tok {
+            return None;
+        }
+        // 사용자가 직접 한영키를 누른 직후에는 언어 모드 뒤집기 금지 (오타 수정만 허용)
+        if ctx.manual_switch && res.final_mode != ctx.mode {
+            return None;
+        }
+
+        // 마지막 어절의 구간 수 확인
+        let mut last_word_segs = 0usize;
+        for (k, _) in res.segments.iter().rev() {
+            if *k == SegKind::Space {
+                break;
+            }
+            last_word_segs += 1;
+        }
+        let reason = if last_word_segs > 1 {
+            SuggestionReason::MixedLang
+        } else if res.final_mode != ctx.mode {
+            SuggestionReason::AutoLangSwitch
+        } else {
+            SuggestionReason::TypoCorrection
+        };
+        Some(Suggestion {
+            text: final_tok,
+            mode: res.final_mode,
+            reason,
+            score: 1.0,
+            breakdown: ScoreBreakdown {
+                detail: format!("OrotV6({} segs)", last_word_segs),
+                ..Default::default()
+            },
+        })
+    }
+
+    fn feedback(&mut self, _signal: Feedback) {}
+}

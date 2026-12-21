@@ -6,21 +6,85 @@ use orot_core::{
 use orot_ml::{
     Advisor as MlAdvisorTrait, AdvisorContext as MlContext, AppProfile as MlAppProfile,
     Feedback as MlFeedback, KeyStroke as MlKeyStroke, Mode as MlMode, OrotAdvisor,
-    PrevWord as MlPrevWord, Suggestion as MlSuggestion, SuggestionReason as MlReason,
+    PrevWord as MlPrevWord, Suggestion as MlSuggestion, SuggestionReason as MlReason, V6Decoder,
 };
 use std::ffi::{c_char, CStr, CString};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader};
 use std::ptr;
 
-/// `orot-core::Advisor`와 `orot-ml::OrotAdvisor`를 연결하는 어댑터.
+enum LoadedModel {
+    V5(OrotAdvisor),
+    V6(V6Decoder),
+}
+
+impl LoadedModel {
+    fn is_orot_v2(path: &str) -> bool {
+        let Ok(file) = File::open(path) else {
+            return false;
+        };
+        for line in BufReader::new(file).lines().take(12).flatten() {
+            if line.trim() == "format\torot/2" {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn load_from_path(path: &str) -> io::Result<Self> {
+        if Self::is_orot_v2(path) {
+            Ok(Self::V6(V6Decoder::load_from_path(path)?))
+        } else {
+            Ok(Self::V5(OrotAdvisor::load_from_path(path)?))
+        }
+    }
+
+    fn on_key(&mut self, ctx: &MlContext) -> Option<MlSuggestion> {
+        match self {
+            Self::V5(m) => m.on_key(ctx),
+            Self::V6(m) => m.on_key(ctx),
+        }
+    }
+
+    fn on_word_end(&mut self, ctx: &MlContext) -> Option<MlSuggestion> {
+        match self {
+            Self::V5(m) => m.on_word_end(ctx),
+            Self::V6(m) => m.on_word_end(ctx),
+        }
+    }
+
+    fn feedback(&mut self, sig: MlFeedback) {
+        match self {
+            Self::V5(m) => m.feedback(sig),
+            Self::V6(m) => m.feedback(sig),
+        }
+    }
+
+    fn model_label(&self) -> String {
+        match self {
+            Self::V5(m) => m.model_label(),
+            Self::V6(m) => m.model_label(),
+        }
+    }
+
+    fn model_version(&self) -> &str {
+        match self {
+            Self::V5(m) => m.model_version(),
+            Self::V6(m) => m.model_version(),
+        }
+    }
+}
+
+/// `orot-core::Advisor`와 `orot-ml`(v5/v6 자동 감지)을 연결하는 어댑터.
 pub struct MlAdvisorBridge {
-    inner: Option<OrotAdvisor>,
+    inner: Option<LoadedModel>,
     pub auto_switch: bool,
     pub typo_fix: bool,
     pub electron_one_syllable_safe: bool,
 }
 
 impl MlAdvisorBridge {
-    fn new(inner: Option<OrotAdvisor>) -> Self {
+    fn new(inner: Option<LoadedModel>) -> Self {
         Self {
             inner,
             auto_switch: true,
@@ -261,7 +325,7 @@ pub unsafe extern "C" fn orot_engine_new_with_model(
         CStr::from_ptr(model_path)
             .to_str()
             .ok()
-            .and_then(|p| OrotAdvisor::load_from_path(p).ok())
+            .and_then(|p| LoadedModel::load_from_path(p).ok())
     } else {
         None
     };
@@ -444,8 +508,8 @@ pub unsafe extern "C" fn orot_engine_load_personal(
     let Ok(p) = CStr::from_ptr(path).to_str() else {
         return -1;
     };
-    let Some(ml) = h.inner.advisor_mut().inner.as_mut() else {
-        return -1;
+    let Some(LoadedModel::V5(ml)) = h.inner.advisor_mut().inner.as_mut() else {
+        return 0;
     };
     match ml.load_personal(p) {
         Ok(n) => n as i32,
@@ -464,8 +528,8 @@ pub unsafe extern "C" fn orot_engine_save_personal(
     let Ok(p) = CStr::from_ptr(path).to_str() else {
         return -1;
     };
-    let Some(ml) = h.inner.advisor().inner.as_ref() else {
-        return -1;
+    let Some(LoadedModel::V5(ml)) = h.inner.advisor().inner.as_ref() else {
+        return 0;
     };
     match ml.save_personal(p) {
         Ok(()) => 0,
@@ -475,17 +539,17 @@ pub unsafe extern "C" fn orot_engine_save_personal(
 
 #[no_mangle]
 pub unsafe extern "C" fn orot_engine_personal_count(handle: *const OrotEngineHandle) -> usize {
-    handle
-        .as_ref()
-        .and_then(|h| h.inner.advisor().inner.as_ref())
-        .map_or(0, |ml| ml.personal_entry_count())
+    match handle.as_ref().and_then(|h| h.inner.advisor().inner.as_ref()) {
+        Some(LoadedModel::V5(ml)) => ml.personal_entry_count(),
+        _ => 0,
+    }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn orot_engine_dump_personal(
     handle: *const OrotEngineHandle,
 ) -> *mut c_char {
-    let Some(ml) = handle
+    let Some(LoadedModel::V5(ml)) = handle
         .as_ref()
         .and_then(|h| h.inner.advisor().inner.as_ref())
     else {
@@ -507,16 +571,15 @@ pub unsafe extern "C" fn orot_engine_remove_personal(
     let Ok(k) = CStr::from_ptr(key).to_str() else {
         return false;
     };
-    h.inner
-        .advisor_mut()
-        .inner
-        .as_mut()
-        .map_or(false, |ml| ml.remove_personal_word(k))
+    match h.inner.advisor_mut().inner.as_mut() {
+        Some(LoadedModel::V5(ml)) => ml.remove_personal_word(k),
+        _ => false,
+    }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn orot_engine_clear_personal(handle: *mut OrotEngineHandle) {
-    if let Some(ml) = handle
+    if let Some(LoadedModel::V5(ml)) = handle
         .as_mut()
         .and_then(|h| h.inner.advisor_mut().inner.as_mut())
     {
@@ -536,14 +599,23 @@ pub unsafe extern "C" fn orot_engine_reload_model(
         return -1;
     };
     let advisor = h.inner.advisor_mut();
+    if LoadedModel::is_orot_v2(p) {
+        return match V6Decoder::load_from_path(p) {
+            Ok(m) => {
+                advisor.inner = Some(LoadedModel::V6(m));
+                0
+            }
+            Err(_) => -1,
+        };
+    }
     match advisor.inner.as_mut() {
-        Some(ml) => match ml.reload_from_path(p) {
+        Some(LoadedModel::V5(ml)) => match ml.reload_from_path(p) {
             Ok(()) => 0,
             Err(_) => -1,
         },
-        None => match OrotAdvisor::load_from_path(p) {
+        _ => match OrotAdvisor::load_from_path(p) {
             Ok(ml) => {
-                advisor.inner = Some(ml);
+                advisor.inner = Some(LoadedModel::V5(ml));
                 0
             }
             Err(_) => -1,

@@ -4,6 +4,7 @@ members = [
     "crates/orot-core",
     "crates/orot-ffi",
     "crates/orot-wasm",
+    "crates/orot-tsf",
 ]
 exclude = [
     "crates/orot-ml",

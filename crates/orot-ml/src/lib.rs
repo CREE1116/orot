@@ -4,6 +4,7 @@ pub mod hangul;
 pub mod lang_pack;
 pub mod personal;
 pub mod types;
+pub mod v6;
 
 pub use decoder::OrotAdvisor;
 pub use lang_pack::{ComposerKind, LangPack};
@@ -11,6 +12,7 @@ pub use types::{
     Advisor, AdvisorContext, AppProfile, Feedback, KeyStroke, Mode, PrevWord, ScoreBreakdown,
     Suggestion, SuggestionReason,
 };
+pub use v6::{SegKind, V6Decoder, V6Result};
 
 #[cfg(test)]
 mod tests {

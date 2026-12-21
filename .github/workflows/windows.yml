@@ -1,0 +1,39 @@
+name: Windows TSF Build
+
+on:
+  push:
+    branches: [master, "redesign/**"]
+    paths:
+      - "crates/orot-core/**"
+      - "crates/orot-ml/**"
+      - "crates/orot-tsf/**"
+      - ".github/workflows/windows.yml"
+  pull_request:
+    paths:
+      - "crates/orot-core/**"
+      - "crates/orot-ml/**"
+      - "crates/orot-tsf/**"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run unit tests (orot-core + orot-tsf)
+        run: cargo test -p orot-core -p orot-tsf
+
+      - name: Build Windows TSF COM DLL & Daemon (release)
+        run: cargo build --release -p orot-tsf
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: orot-windows-x64
+          path: |
+            target/release/orot_tsf.dll
+            target/release/orot-daemon.exe

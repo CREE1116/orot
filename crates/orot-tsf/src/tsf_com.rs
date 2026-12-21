@@ -1,0 +1,466 @@
+//! Windows Text Services Framework (TSF) COM DLL 실구현 (`#[cfg(windows)]`).
+//!
+//! 구성:
+//!   - `OrotTextService`: `ITfTextInputProcessor`, `ITfKeyEventSink`, `ITfCompositionSink`
+//!   - `OrotEditSession`: `ITfEditSession` (인라인 `ITfComposition` 갱신/확정)
+//!   - `OrotClassFactory`: `IClassFactory`
+//!   - `DllGetClassObject` / `DllCanUnloadNow` / `DllRegisterServer` / `DllUnregisterServer`
+//!
+//! 모든 키 이벤트는 `keymap::map_windows_key`로 변환 후 Named Pipe(`\\.\pipe\orot-ime-v6`)를 통해
+//! 사용자당 1개만 떠 있는 `orot-daemon.exe`의 `V6Decoder`로 전달된다.
+
+use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
+use std::fs::OpenOptions;
+use std::io::{BufRead, BufReader, Write};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use orot_core::{EngineOutput, KeyEvent};
+use windows::core::{implement, w, BSTR, GUID, HRESULT, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{BOOL, CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_INVALIDARG, HMODULE, LPARAM, MAX_PATH, S_FALSE, S_OK, WPARAM};
+use windows::Win32::System::Com::{
+    CoCreateInstance, IClassFactory, IClassFactory_Impl, CLSCTX_INPROC_SERVER,
+};
+use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CLASSES_ROOT,
+    KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ToUnicode, VK_CAPITAL, VK_CONTROL, VK_MENU, VK_SHIFT};
+use windows::Win32::UI::TextServices::{
+    CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
+    GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, GUID_TFCAT_TIP_KEYBOARD, ITfCategoryMgr, ITfComposition,
+    ITfCompositionSink, ITfCompositionSink_Impl, ITfContext, ITfContextComposition,
+    ITfDocumentMgr, ITfEditSession, ITfEditSession_Impl, ITfInputProcessorProfileMgr,
+    ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfRange,
+    ITfTextInputProcessor, ITfTextInputProcessor_Impl, ITfThreadMgr, TF_AE_NONE, TF_ES_ASYNCDONTCARE,
+    TF_ES_READWRITE, TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE,
+    TF_ST_CORRECTION,
+};
+
+use crate::keymap::map_windows_key;
+use crate::protocol::{decode_output, encode_request, Request, PIPE_NAME};
+
+/// 오롯 Windows TSF CLSID (고정 UUID)
+pub const CLSID_OROT_TSF: GUID = GUID::from_u128(0x6f8b3c12_9e4a_4b1d_8a2e_7c5f1d3e9a01);
+/// 오롯 한국어 단일 프로필 GUID
+pub const GUID_OROT_PROFILE_KO: GUID = GUID::from_u128(0x6f8b3c12_9e4a_4b1d_8a2e_7c5f1d3e9a02);
+const LANGID_KO_KR: u16 = 0x0412;
+
+static DLL_HMODULE: AtomicU32 = AtomicU32::new(0);
+static NEXT_SESSION_ID: AtomicU32 = AtomicU32::new(1);
+
+/// Named Pipe(`\\.\pipe\orot-ime-v6`)로 데몬에 요청 1건을 보내고 응답을 받는다.
+/// 데몬이 꺼져 있으면 fail-open(None)으로 앱에 키를 그대로 통과시킨다.
+fn send_to_daemon(req: &Request) -> Option<EngineOutput> {
+    let mut pipe = OpenOptions::new().read(true).write(true).open(PIPE_NAME).ok()?;
+    let wire = encode_request(req);
+    pipe.write_all(wire.as_bytes()).ok()?;
+    pipe.flush().ok()?;
+    let mut reader = BufReader::new(pipe);
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
+    decode_output(&line)
+}
+
+#[implement(ITfEditSession)]
+struct OrotEditSession {
+    context: ITfContext,
+    composition: RefCell<Option<ITfComposition>>,
+    sink: ITfCompositionSink,
+    output: EngineOutput,
+    out_comp: RefCell<Option<ITfComposition>>,
+}
+
+impl ITfEditSession_Impl for OrotEditSession_Impl {
+    fn DoEditSession(&self, ec: u32) -> windows::core::Result<()> {
+        unsafe {
+            let mut comp = self.composition.borrow_mut().take();
+
+            // 1) 확정 문자열(commit)이 있으면 현재 composition 범위에 쓰고 종료
+            if let Some(ref commit_str) = self.output.commit {
+                let wide: Vec<u16> = commit_str.encode_utf16().collect();
+                if let Some(ref c) = comp {
+                    let range = c.GetRange()?;
+                    range.SetText(ec, TF_ST_CORRECTION, &wide)?;
+                    let _ = range.Collapse(ec, windows::Win32::UI::TextServices::TF_ANCHOR_END);
+                    let sel = TF_SELECTION {
+                        range: std::mem::ManuallyDrop::new(Some(range)),
+                        style: TF_SELECTIONSTYLE {
+                            ase: TF_AE_NONE,
+                            fInterimChar: BOOL(0),
+                        },
+                    };
+                    let _ = self.context.SetSelection(ec, &[sel]);
+                    let _ = c.EndComposition(ec);
+                    comp = None;
+                } else if let Ok(ias) = self.context.cast::<ITfInsertAtSelection>() {
+                    let _ = ias.InsertTextAtSelection(ec, 0, &wide);
+                }
+            }
+
+            // 2) preedit 갱신 또는 종료
+            if !self.output.preedit.is_empty() {
+                let wide: Vec<u16> = self.output.preedit.encode_utf16().collect();
+                let active_comp = if let Some(c) = comp.take() {
+                    c
+                } else {
+                    let cc: ITfContextComposition = self.context.cast()?;
+                    let ias: ITfInsertAtSelection = self.context.cast()?;
+                    let range: ITfRange = ias.InsertTextAtSelection(ec, TF_IAS_QUERYONLY, &[])?;
+                    cc.StartComposition(ec, &range, &self.sink)?
+                };
+                let range = active_comp.GetRange()?;
+                range.SetText(ec, TF_ST_CORRECTION, &wide)?;
+                let end_range = range.Clone()?;
+                let _ = end_range.Collapse(ec, windows::Win32::UI::TextServices::TF_ANCHOR_END);
+                let sel = TF_SELECTION {
+                    range: std::mem::ManuallyDrop::new(Some(end_range)),
+                    style: TF_SELECTIONSTYLE {
+                        ase: TF_AE_NONE,
+                        fInterimChar: BOOL(0),
+                    },
+                };
+                let _ = self.context.SetSelection(ec, &[sel]);
+                *self.out_comp.borrow_mut() = Some(active_comp);
+            } else if let Some(c) = comp.take() {
+                let range = c.GetRange()?;
+                let _ = range.SetText(ec, TF_ST_CORRECTION, &[]);
+                let _ = c.EndComposition(ec);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[implement(ITfTextInputProcessor, ITfKeyEventSink, ITfCompositionSink)]
+pub struct OrotTextService {
+    session_id: u32,
+    client_id: Cell<u32>,
+    is_korean: Cell<bool>,
+    thread_mgr: RefCell<Option<ITfThreadMgr>>,
+    composition: RefCell<Option<ITfComposition>>,
+}
+
+impl OrotTextService {
+    fn new() -> Self {
+        Self {
+            session_id: NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed),
+            client_id: Cell::new(0),
+            is_korean: Cell::new(true),
+            thread_mgr: RefCell::new(None),
+            composition: RefCell::new(None),
+        }
+    }
+
+    fn key_event_from_win(&self, wparam: WPARAM, lparam: LPARAM) -> Option<KeyEvent> {
+        unsafe {
+            let ctrl = (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
+            let alt = (GetKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
+            if ctrl || alt {
+                return None;
+            }
+            let shift = (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
+            let caps = (GetKeyState(VK_CAPITAL.0 as i32) as u16 & 0x0001) != 0;
+            let vk = (wparam.0 & 0xFFFF) as u16;
+            let sc = ((lparam.0 >> 16) & 0xFF) as u32;
+            let mut kbd = [0u8; 256];
+            if shift {
+                kbd[VK_SHIFT.0 as usize] = 0x80;
+            }
+            let mut buf = [0u16; 4];
+            let translated = if ToUnicode(vk as u32, sc, Some(&kbd), &mut buf, 0) == 1 {
+                char::from_u32(buf[0] as u32)
+            } else {
+                None
+            };
+            map_windows_key(vk, lparam.0, shift, caps, self.is_korean.get(), translated)
+        }
+    }
+}
+
+impl ITfTextInputProcessor_Impl for OrotTextService_Impl {
+    fn Activate(&self, ptim: Option<&ITfThreadMgr>, tid: u32) -> windows::core::Result<()> {
+        let Some(tm) = ptim else {
+            return Err(E_INVALIDARG.into());
+        };
+        self.client_id.set(tid);
+        *self.thread_mgr.borrow_mut() = Some(tm.clone());
+        unsafe {
+            let ks: ITfKeystrokeMgr = tm.cast()?;
+            let sink: ITfKeyEventSink = self.cast()?;
+            ks.AdviseKeyEventSink(tid, &sink, true)?;
+        }
+        Ok(())
+    }
+
+    fn Deactivate(&self) -> windows::core::Result<()> {
+        if let Some(tm) = self.thread_mgr.borrow_mut().take() {
+            unsafe {
+                if let Ok(ks) = tm.cast::<ITfKeystrokeMgr>() {
+                    let _ = ks.UnadviseKeyEventSink(self.client_id.get());
+                }
+            }
+        }
+        *self.composition.borrow_mut() = None;
+        Ok(())
+    }
+}
+
+impl ITfKeyEventSink_Impl for OrotTextService_Impl {
+    fn OnSetFocus(&self, _fforeground: BOOL) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn OnTestKeyDown(
+        &self,
+        _pic: Option<&ITfContext>,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> windows::core::Result<BOOL> {
+        let want = self.key_event_from_win(wparam, lparam).is_some();
+        Ok(BOOL(if want { 1 } else { 0 }))
+    }
+
+    fn OnTestKeyUp(
+        &self,
+        _pic: Option<&ITfContext>,
+        _wparam: WPARAM,
+        _lparam: LPARAM,
+    ) -> windows::core::Result<BOOL> {
+        Ok(BOOL(0))
+    }
+
+    fn OnKeyDown(
+        &self,
+        pic: Option<&ITfContext>,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> windows::core::Result<BOOL> {
+        let Some(ctx) = pic else {
+            return Ok(BOOL(0));
+        };
+        let Some(event) = self.key_event_from_win(wparam, lparam) else {
+            return Ok(BOOL(0));
+        };
+        let Some(out) = send_to_daemon(&Request::Key {
+            session: self.session_id,
+            event,
+        }) else {
+            return Ok(BOOL(0));
+        };
+        self.is_korean.set(out.mode == orot_core::Mode::Korean);
+        let consumed = out.consume_key;
+
+        if out.commit.is_some() || !out.preedit.is_empty() || self.composition.borrow().is_some() {
+            let sink: ITfCompositionSink = self.cast()?;
+            let session_obj = OrotEditSession {
+                context: ctx.clone(),
+                composition: RefCell::new(self.composition.borrow_mut().take()),
+                sink,
+                output: out,
+                out_comp: RefCell::new(None),
+            };
+            let es: ITfEditSession = session_obj.into();
+            unsafe {
+                let mut hr = HRESULT(0);
+                let _ = ctx.RequestEditSession(
+                    self.client_id.get(),
+                    &es,
+                    TF_ES_SYNC | TF_ES_READWRITE | TF_ES_ASYNCDONTCARE,
+                    &mut hr,
+                );
+            }
+        }
+        Ok(BOOL(if consumed { 1 } else { 0 }))
+    }
+
+    fn OnKeyUp(
+        &self,
+        _pic: Option<&ITfContext>,
+        _wparam: WPARAM,
+        _lparam: LPARAM,
+    ) -> windows::core::Result<BOOL> {
+        Ok(BOOL(0))
+    }
+
+    fn OnPreservedKey(
+        &self,
+        _pic: Option<&ITfContext>,
+        _rguid: *const GUID,
+    ) -> windows::core::Result<BOOL> {
+        Ok(BOOL(0))
+    }
+}
+
+impl ITfCompositionSink_Impl for OrotTextService_Impl {
+    fn OnCompositionTerminated(
+        &self,
+        _ecwrite: u32,
+        _pcomposition: Option<&ITfComposition>,
+    ) -> windows::core::Result<()> {
+        *self.composition.borrow_mut() = None;
+        let _ = send_to_daemon(&Request::ForceCommit {
+            session: self.session_id,
+        });
+        Ok(())
+    }
+}
+
+#[implement(IClassFactory)]
+struct OrotClassFactory;
+
+impl IClassFactory_Impl for OrotClassFactory_Impl {
+    fn CreateInstance(
+        &self,
+        punkouter: Option<&windows::core::IUnknown>,
+        riid: *const GUID,
+        ppvobject: *mut *mut c_void,
+    ) -> windows::core::Result<()> {
+        if punkouter.is_some() {
+            return Err(E_INVALIDARG.into());
+        }
+        let svc: ITfTextInputProcessor = OrotTextService::new().into();
+        unsafe { svc.query(riid, ppvobject).ok() }
+    }
+
+    fn LockServer(&self, _flock: BOOL) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn DllMain(
+    hinst: HMODULE,
+    reason: u32,
+    _reserved: *mut c_void,
+) -> BOOL {
+    if reason == 1 {
+        DLL_HMODULE.store(hinst.0 as usize as u32, Ordering::Relaxed);
+    }
+    BOOL(1)
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn DllGetClassObject(
+    rclsid: *const GUID,
+    riid: *const GUID,
+    ppv: *mut *mut c_void,
+) -> HRESULT {
+    if rclsid.is_null() || riid.is_null() || ppv.is_null() {
+        return E_INVALIDARG;
+    }
+    if *rclsid != CLSID_OROT_TSF {
+        return CLASS_E_CLASSNOTAVAILABLE;
+    }
+    let factory: IClassFactory = OrotClassFactory.into();
+    factory.query(riid, ppv)
+}
+
+#[no_mangle]
+pub extern "system" fn DllCanUnloadNow() -> HRESULT {
+    S_FALSE
+}
+
+fn clsid_reg_path() -> Vec<u16> {
+    "CLSID\\{6F8B3C12-9E4A-4B1D-8A2E-7C5F1D3E9A01}\0"
+        .encode_utf16()
+        .collect()
+}
+
+fn inproc_reg_path() -> Vec<u16> {
+    "CLSID\\{6F8B3C12-9E4A-4B1D-8A2E-7C5F1D3E9A01}\\InprocServer32\0"
+        .encode_utf16()
+        .collect()
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
+    let mut path_buf = [0u16; MAX_PATH as usize];
+    let hmod = HMODULE(DLL_HMODULE.load(Ordering::Relaxed) as usize as *mut c_void);
+    let len = GetModuleFileNameW(hmod, &mut path_buf) as usize;
+    if len == 0 {
+        return E_FAIL;
+    }
+    let dll_path = &path_buf[..=len];
+
+    // 1) HKCR\CLSID\{...}\InprocServer32 등록
+    let mut hkey = HKEY::default();
+    let sub = inproc_reg_path();
+    if RegCreateKeyExW(
+        HKEY_CLASSES_ROOT,
+        PCWSTR(sub.as_ptr()),
+        0,
+        None,
+        REG_OPTION_NON_VOLATILE,
+        KEY_WRITE,
+        None,
+        &mut hkey,
+        None,
+    )
+    .is_err()
+    {
+        return E_FAIL;
+    }
+    let bytes = std::slice::from_raw_parts(dll_path.as_ptr() as *const u8, dll_path.len() * 2);
+    let _ = RegSetValueExW(hkey, PCWSTR::null(), 0, REG_SZ, Some(bytes));
+    let model: Vec<u16> = "Apartment\0".encode_utf16().collect();
+    let mbytes = std::slice::from_raw_parts(model.as_ptr() as *const u8, model.len() * 2);
+    let _ = RegSetValueExW(hkey, w!("ThreadingModel"), 0, REG_SZ, Some(mbytes));
+    let _ = RegCloseKey(hkey);
+
+    // 2) TSF 프로필 및 카테고리 등록
+    let Ok(profiles): windows::core::Result<ITfInputProcessorProfileMgr> =
+        CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)
+    else {
+        return E_FAIL;
+    };
+    let desc: Vec<u16> = "오롯 (Orot)".encode_utf16().collect();
+    if profiles
+        .RegisterProfile(
+            &CLSID_OROT_TSF,
+            LANGID_KO_KR,
+            &GUID_OROT_PROFILE_KO,
+            &desc,
+            &path_buf[..len],
+            0,
+            None,
+            0,
+            true,
+            0,
+        )
+        .is_err()
+    {
+        return E_FAIL;
+    }
+    if let Ok(cat_mgr) =
+        CoCreateInstance::<_, ITfCategoryMgr>(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)
+    {
+        for cat in [
+            GUID_TFCAT_TIP_KEYBOARD,
+            GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
+            GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
+        ] {
+            let _ = cat_mgr.RegisterCategory(&CLSID_OROT_TSF, &cat, &CLSID_OROT_TSF);
+        }
+    }
+    S_OK
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn DllUnregisterServer() -> HRESULT {
+    if let Ok(profiles) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(
+        &CLSID_TF_InputProcessorProfiles,
+        None,
+        CLSCTX_INPROC_SERVER,
+    ) {
+        let _ = profiles.UnregisterProfile(&CLSID_OROT_TSF, LANGID_KO_KR, &GUID_OROT_PROFILE_KO, 0);
+    }
+    let root = clsid_reg_path();
+    let _ = RegDeleteTreeW(HKEY_CLASSES_ROOT, PCWSTR(root.as_ptr()));
+    S_OK
+}
+
+// 미사용 경고 방지 (추후 앱 컨텍스트 확장 시 사용)
+#[allow(dead_code)]
+fn _unused_types(_: Option<ITfDocumentMgr>, _: Option<BSTR>, _: Option<PWSTR>) {}
