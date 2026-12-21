@@ -44,3 +44,13 @@ Filename: "{app}\orot-daemon.exe"; Parameters: """{app}\model.orot"""; Flags: no
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM orot-daemon.exe"; Flags: runhidden; RunOnceId: "KillOrotDaemon"
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec('taskkill.exe', '/F /IM orot-daemon.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(200);
+  Result := '';
+end;
