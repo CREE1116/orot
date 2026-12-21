@@ -512,11 +512,9 @@ mod tests {
             let factory = IClassFactory::from_raw(factory_ptr);
 
             // Windows TSF가 실제로 요청하는 IID_ITfTextInputProcessor 검증
-            let mut tip_ptr: *mut c_void = std::ptr::null_mut();
-            factory
-                .CreateInstance(None, &ITfTextInputProcessor::IID, &mut tip_ptr)
+            let tip: ITfTextInputProcessor = factory
+                .CreateInstance(None)
                 .expect("CreateInstance(ITfTextInputProcessor) must succeed");
-            let tip = ITfTextInputProcessor::from_raw(tip_ptr);
 
             // ITfTextInputProcessorEx / ITfKeyEventSink QI 검증
             let _tip_ex: ITfTextInputProcessorEx = tip.cast().expect("QI ITfTextInputProcessorEx");
