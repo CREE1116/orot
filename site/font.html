@@ -1,0 +1,1193 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>오롯 직결체 (Orot Direct) — 빨랫줄에 걸린 한글 타자기 서체</title>
+  <meta name="description" content="1985년 공병우 박사의 직결식(빨랫줄 탈네모틀) 감성을 현대적으로 재해석한 18.6 KB 초경량 SIL OFL 1.1 한글·영문 서체." />
+  <link rel="icon" type="image/svg+xml" href="assets/AppIcon.svg" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('orot-theme'); } catch (e) {}
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css?v=15" />
+  <style>
+    /* Foundry Hero */
+    .foundry-hero {
+      padding: 64px 0 56px;
+    }
+    .editable-hero-wrap {
+      position: relative;
+      margin: 22px 0 24px;
+      padding: 18px 0 14px;
+      border-top: 1px solid var(--ribbon);
+      border-bottom: 1px dashed var(--rule-strong);
+    }
+    .editable-tag {
+      position: absolute;
+      top: -11px;
+      right: 0;
+      background: var(--paper);
+      padding: 0 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ribbon);
+    }
+    .editable-hero {
+      font-family: var(--direct);
+      font-size: clamp(44px, 7.6vw, 84px);
+      line-height: 1.18;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      outline: none;
+      margin: 0;
+      word-break: keep-all;
+    }
+    .editable-hero:focus {
+      color: var(--ink);
+    }
+
+    /* Foundry Playground */
+    .tester-controls {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+    .ctrl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+    }
+    .ctrl-group input[type="range"] {
+      width: 82px;
+      accent-color: var(--ribbon);
+      cursor: pointer;
+    }
+    .swatch-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .swatch {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      border: 2px solid var(--rule-strong);
+      padding: 0;
+      transition: transform 0.12s, border-color 0.12s;
+    }
+    .swatch:hover { transform: scale(1.1); }
+    .swatch.active { border-color: var(--ribbon); transform: scale(1.12); }
+    .swatch.paper { background: #ffffff; }
+    .swatch.carbon { background: #141413; }
+    .swatch.red { background: #d64026; }
+
+    .tester-stage {
+      position: relative;
+      padding: 36px 32px 26px;
+      transition: background 0.2s, color 0.2s;
+    }
+    .tester-stage.theme-carbon {
+      background: #141413;
+      color: #f4f4f1;
+    }
+    .tester-stage.theme-carbon .tester-area { color: #f4f4f1; }
+    .tester-stage.theme-carbon .sheet-meta { border-top-color: rgba(244,244,241,0.18); }
+    .tester-stage.theme-carbon .meta-note { color: rgba(244,244,241,0.65); }
+    .tester-stage.theme-carbon .keycap { background: #222220; border-color: rgba(244,244,241,0.22); color: #e2e1dc; }
+
+    .tester-stage.theme-red {
+      background: #d64026;
+      color: #ffffff;
+    }
+    .tester-stage.theme-red .tester-area { color: #ffffff; }
+    .tester-stage.theme-red .sheet-meta { border-top-color: rgba(255,255,255,0.28); }
+    .tester-stage.theme-red .meta-note { color: rgba(255,255,255,0.82); }
+    .tester-stage.theme-red .keycap { background: rgba(0,0,0,0.16); border-color: rgba(255,255,255,0.35); color: #fff; }
+
+    .tester-area {
+      width: 100%;
+      min-height: 164px;
+      border: 0;
+      outline: none;
+      resize: vertical;
+      background: transparent;
+      font-family: var(--direct);
+      font-size: 52px;
+      line-height: 1.36;
+      letter-spacing: 0em;
+      color: var(--ink);
+      word-break: keep-all;
+      overflow-wrap: break-word;
+      padding: 4px 0;
+    }
+    .tester-stage.show-guides .tester-area {
+      background-image:
+        repeating-linear-gradient(
+          to bottom,
+          transparent 0,
+          transparent 0.24em,
+          rgba(214, 64, 38, 0.34) 0.24em,
+          rgba(214, 64, 38, 0.34) calc(0.24em + 1px),
+          transparent calc(0.24em + 1px),
+          transparent 0.78em,
+          rgba(128, 128, 128, 0.28) 0.78em,
+          rgba(128, 128, 128, 0.28) calc(0.78em + 1px),
+          transparent calc(0.78em + 1px),
+          transparent 1.36em
+        );
+    }
+    .toggle-pill {
+      border: 1px solid var(--rule-strong);
+      background: transparent;
+      color: var(--ink-2);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      transition: all 0.14s;
+    }
+    .toggle-pill:hover { border-color: var(--ink); color: var(--ink); }
+    .toggle-pill.active {
+      background: var(--ribbon-soft);
+      border-color: var(--ribbon);
+      color: var(--ribbon);
+    }
+
+    /* Square vs Clothesline Interactive Compare */
+    .vs-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .vs-card {
+      background: var(--sheet);
+      border: 1px solid var(--rule);
+      border-radius: 14px;
+      padding: 26px 26px 22px;
+      position: relative;
+    }
+    .vs-card.orot {
+      border-color: var(--ribbon);
+    }
+    .vs-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 18px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--ink-3);
+      text-transform: uppercase;
+    }
+    .vs-card.orot .vs-head { color: var(--ribbon); font-weight: 700; }
+    .vs-line {
+      position: relative;
+      padding: 16px 0 20px;
+      border-top: 1px solid var(--ribbon);
+      border-bottom: 1px dashed var(--rule-strong);
+      font-size: clamp(26px, 3.6vw, 36px);
+      line-height: 1.25;
+      margin-bottom: 14px;
+    }
+    .vs-line.square-font {
+      font-family: var(--font);
+      font-weight: 400;
+    }
+    .vs-line.direct-font {
+      font-family: var(--direct);
+    }
+    .vs-desc {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--ink-2);
+      line-height: 1.55;
+    }
+
+    /* Anatomy Diagram */
+    .anatomy-card {
+      background: var(--sheet);
+      border: 1px solid var(--rule);
+      border-radius: 14px;
+      box-shadow: var(--sheet-shadow);
+      overflow: hidden;
+    }
+    .anatomy-canvas {
+      position: relative;
+      padding: 46px 32px 36px;
+      overflow-x: auto;
+    }
+    .anatomy-word-wrap {
+      position: relative;
+      display: inline-block;
+      min-width: 680px;
+      padding: 18px 16px 26px;
+    }
+    .anatomy-word {
+      font-family: var(--direct);
+      font-size: clamp(48px, 7vw, 78px);
+      line-height: 1;
+      color: var(--ink);
+      position: relative;
+      z-index: 2;
+      white-space: nowrap;
+    }
+    .anatomy-word .hl { color: var(--ribbon); }
+    .guide-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      border-top: 1px dashed var(--rule-strong);
+      z-index: 1;
+      pointer-events: none;
+    }
+    .guide-line span {
+      position: absolute;
+      right: 0;
+      top: -17px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--ink-3);
+      background: var(--sheet);
+      padding: 0 4px;
+    }
+    .guide-hang { top: 29%; border-top-color: var(--ribbon); border-top-style: solid; opacity: 0.78; }
+    .guide-hang span { color: var(--ribbon); }
+    .guide-base { top: 68%; border-top-color: var(--ink-2); opacity: 0.55; }
+    .guide-desc { top: 79%; border-top-color: var(--ink-3); opacity: 0.45; }
+    .guide-jong { top: 93%; border-top-color: var(--ribbon); opacity: 0.45; }
+
+    .anatomy-notes {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-top: 1px solid var(--rule);
+    }
+    .anatomy-note { padding: 20px 24px; }
+    .anatomy-note + .anatomy-note { border-left: 1px solid var(--rule); }
+    .anatomy-note h4 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+    .anatomy-note p { margin: 0; font-size: 13px; color: var(--ink-2); line-height: 1.55; }
+
+    /* Live Typing Zero-Jump Strip */
+    .motion-strip {
+      margin-top: 18px;
+      background: var(--sheet);
+      border: 1px solid var(--rule);
+      border-radius: 14px;
+      padding: 24px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+    .motion-stage {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+    .motion-glyph {
+      font-family: var(--direct);
+      font-size: 56px;
+      line-height: 1.1;
+      min-width: 72px;
+      text-align: center;
+      padding: 8px 14px;
+      border-top: 2px solid var(--ribbon);
+      border-bottom: 1px dashed var(--rule-strong);
+      color: var(--ink);
+    }
+    .motion-steps {
+      font-family: var(--direct);
+      font-size: 24px;
+      color: var(--ink-3);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .motion-steps span.on { color: var(--ribbon); }
+
+    /* In-Use Editorial Mockups */
+    .mockup-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .mockup-card {
+      border-radius: 14px;
+      padding: 26px 24px;
+      min-height: 240px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      border: 1px solid var(--rule);
+    }
+    .mockup-poster {
+      background: #d64026;
+      color: #fff;
+      border-color: #d64026;
+    }
+    .mockup-poster .m-big {
+      font-family: var(--direct);
+      font-size: 42px;
+      line-height: 1.18;
+    }
+    .mockup-poster .m-sub {
+      font-family: var(--mono);
+      font-size: 11px;
+      opacity: 0.85;
+      letter-spacing: 0.05em;
+    }
+    .mockup-term {
+      background: #141413;
+      color: #efeee9;
+      border-color: #2a2a27;
+    }
+    .mockup-term .m-big {
+      font-family: var(--direct);
+      font-size: 24px;
+      line-height: 1.48;
+    }
+    .mockup-term .m-big .accent { color: #ef5a3f; }
+    .mockup-term .m-sub {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: #85837c;
+    }
+    .mockup-book {
+      background: var(--sheet);
+      color: var(--ink);
+    }
+    .mockup-book .m-big {
+      font-family: var(--direct);
+      font-size: 23px;
+      line-height: 1.58;
+    }
+    .mockup-book .m-sub {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-3);
+    }
+
+    /* Size Waterfall */
+    .waterfall {
+      background: var(--sheet);
+      border: 1px solid var(--rule);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .wf-row {
+      display: grid;
+      grid-template-columns: 72px 1fr;
+      gap: 20px;
+      align-items: baseline;
+      padding: 20px 26px;
+      border-bottom: 1px solid var(--rule);
+    }
+    .wf-row:last-child { border-bottom: 0; }
+    .wf-size {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink-3);
+      font-variant-numeric: tabular-nums;
+    }
+    .wf-text {
+      font-family: var(--direct);
+      color: var(--ink);
+      line-height: 1.38;
+      overflow-wrap: break-word;
+    }
+
+    /* Glyph Inspector + Grid */
+    .glyph-shell {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      border-top: 1px solid var(--rule);
+    }
+    .glyph-loupe {
+      padding: 28px 22px;
+      border-right: 1px solid var(--rule);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      background: var(--paper);
+    }
+    .loupe-box {
+      position: relative;
+      width: 148px;
+      height: 148px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-top: 1px solid var(--ribbon);
+      border-bottom: 1px dashed var(--rule-strong);
+      margin-bottom: 14px;
+    }
+    .loupe-char {
+      font-family: var(--direct);
+      font-size: 96px;
+      line-height: 1;
+      color: var(--ink);
+    }
+    .loupe-code {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ribbon);
+      font-weight: 600;
+    }
+    .loupe-hint {
+      font-size: 12px;
+      color: var(--ink-3);
+      margin-top: 4px;
+    }
+    .glyph-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(58px, 1fr));
+      gap: 7px;
+      padding: 22px;
+    }
+    .glyph-cell {
+      aspect-ratio: 1 / 1;
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      background: var(--paper);
+      font-family: var(--direct);
+      font-size: 24px;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.12s, border-color 0.12s, color 0.12s;
+    }
+    .glyph-cell:hover, .glyph-cell.active {
+      border-color: var(--ribbon);
+      color: var(--ribbon);
+      transform: translateY(-2px);
+    }
+
+    @media (max-width: 820px) {
+      .vs-grid, .anatomy-notes, .mockup-grid, .glyph-shell {
+        grid-template-columns: 1fr;
+      }
+      .anatomy-note + .anatomy-note { border-left: 0; border-top: 1px solid var(--rule); }
+      .glyph-loupe { border-right: 0; border-bottom: 1px solid var(--rule); }
+      .wf-row { grid-template-columns: 1fr; gap: 6px; padding: 16px 20px; }
+      .tester-stage { padding: 24px 20px 20px; }
+      .tester-area { font-size: 32px; }
+    }
+  </style>
+</head>
+<body>
+
+  <header class="nav">
+    <div class="nav-inner">
+      <a href="index.html" class="brand">
+        <img src="assets/OrotMark.svg" alt="Orot" />
+        <span>오롯</span>
+      </a>
+      <div class="nav-right">
+        <a class="nav-link" href="index.html" data-i18n="nav_ime">입력기</a>
+        <a class="nav-link current" href="font.html" data-i18n="nav_font">직결체</a>
+        <a class="nav-link hide-sm" href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer">GitHub</a>
+        <button type="button" class="theme-btn" id="theme-btn" onclick="toggleTheme()" aria-label="Toggle dark mode" title="라이트/다크"></button>
+        <div class="lang-toggle" role="group" aria-label="Language">
+          <button type="button" id="btn-ko" class="active" onclick="setLang('ko')">한</button>
+          <button type="button" id="btn-en" onclick="setLang('en')">EN</button>
+        </div>
+        <a class="btn btn-sm" href="#download" data-i18n="nav_download">다운로드</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Foundry Hero -->
+    <section class="foundry-hero">
+      <div class="wrap">
+        <div class="hero-mark">
+          <img src="assets/AppIcon.svg" alt="Orot Direct" />
+          <div>
+            <div class="ribbon-rule" aria-hidden="true"><span class="carbon"></span><span class="red"></span></div>
+            <div class="hero-kicker" data-i18n="hero_kicker">Orot Direct · v1.015 · SIL OFL 1.1 · 18.6 KB WOFF2</div>
+          </div>
+        </div>
+
+        <div class="editable-hero-wrap" id="hero-edit-wrap">
+          <span class="editable-tag" data-i18n="edit_tag">클릭해서 직접 써보세요</span>
+          <h1 class="editable-hero" id="editable-hero" contenteditable="true" spellcheck="false" aria-label="Editable Orot Direct headline">빨랫줄에 걸린 한글,<br>오롯 직결체.</h1>
+        </div>
+
+        <p class="hero-sub" data-i18n="hero_sub">
+          1985년 공병우 박사의 직결식(빨랫줄 탈네모틀) 타자기 감성을 현대적으로 재해석한 오픈소스 서체.
+          유니코드 완성형 11,172자 전체를 단 18.6 KB 웹폰트에 담았습니다.
+        </p>
+
+        <div class="hero-cta">
+          <a class="btn btn-ribbon" href="assets/OrotDirect.ttf" download="OrotDirect.ttf" data-i18n="cta_ttf">TTF 무료 다운로드 (418 KB)</a>
+          <a class="btn btn-outline" href="assets/OrotDirect.woff2" download="OrotDirect.woff2" data-i18n="cta_woff2">WOFF2 (18.6 KB)</a>
+          <a class="btn btn-outline" href="#tester" data-i18n="cta_try">시편 테스트</a>
+        </div>
+
+        <div class="stat-row">
+          <div class="stat-card">
+            <div class="stat-val"><span class="accent">18.6</span> KB</div>
+            <div class="stat-lbl" data-i18n="st_woff2">WOFF2 초경량 웹폰트</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-val">11,172자</div>
+            <div class="stat-lbl" data-i18n="st_syll">한글 완성형 전체 지원</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-val">202개</div>
+            <div class="stat-lbl" data-i18n="st_comp">자모 컴포넌트 TrueType 합성</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-val">OFL 1.1</div>
+            <div class="stat-lbl" data-i18n="st_lic">상업·웹·수정 자유 라이선스</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Foundry Interactive Playground -->
+    <section class="sec" id="tester" style="padding-top:44px;">
+      <div class="wrap">
+        <div class="sheet">
+          <div class="sheet-bar">
+            <div class="tester-controls">
+              <label class="ctrl-group">
+                <span data-i18n="ctrl_size">크기</span>
+                <input id="size-range" type="range" min="16" max="104" value="52" />
+                <span id="size-val">52px</span>
+              </label>
+              <label class="ctrl-group">
+                <span data-i18n="ctrl_lh">행간</span>
+                <input id="lh-range" type="range" min="110" max="180" value="136" />
+                <span id="lh-val">1.36</span>
+              </label>
+              <label class="ctrl-group">
+                <span data-i18n="ctrl_ls">자간</span>
+                <input id="ls-range" type="range" min="-4" max="10" value="0" />
+                <span id="ls-val">0.00em</span>
+              </label>
+              <button type="button" class="toggle-pill" id="guide-btn" onclick="toggleGuides()" data-i18n="btn_guides">빨랫줄 보조선</button>
+              <button type="button" class="toggle-pill" id="align-btn" onclick="toggleAlign()">좌측 정렬</button>
+              <button type="button" class="sound-btn on" id="sound-btn" onclick="toggleSound()" aria-label="Toggle typewriter sound"><span class="sound-dot"></span><span id="sound-label">소리 ON</span></button>
+            </div>
+            <div class="swatch-group" aria-label="Colorway">
+              <button type="button" class="swatch paper active" data-sw="paper" onclick="setSwatch('paper')" title="타자지"></button>
+              <button type="button" class="swatch carbon" data-sw="carbon" onclick="setSwatch('carbon')" title="먹물 다크"></button>
+              <button type="button" class="swatch red" data-sw="red" onclick="setSwatch('red')" title="레드 리본"></button>
+            </div>
+          </div>
+
+          <div class="tester-stage" id="tester-stage">
+            <textarea id="tester-area" class="tester-area" rows="3" spellcheck="false" aria-label="Orot Direct live specimen">오롯이 우리 글씨로, 생각의 속도 그대로.
+Google에서 찾은 값 · Notion에서 정리한 글</textarea>
+            <div class="sheet-meta">
+              <div class="keys-row">
+                <button type="button" class="keycap" onclick="setSample('오롯이 우리 글씨로, 생각의 속도 그대로.\nGoogle에서 찾은 값 · Notion에서 정리한 글')">기본</button>
+                <button type="button" class="keycap" onclick="setSample('닭·갊·삶·밞·값·쌋·없·읊·앉·닳\n겹받침도 옆 글자와 엉키지 않게.')">겹받침</button>
+                <button type="button" class="keycap" onclick="setSample('가나다라마바사아 · 고노도로모보소오\n구누두루무부수우 · 과귀왜웨외위의')">모음 리듬</button>
+                <button type="button" class="keycap" onclick="setSample('GitHub에 PR을 올리고 Slack으로 공유했습니다.\nNotion에서 정리한 문서를 PDF로 내보냈어요.')">한영 혼용</button>
+                <button type="button" class="keycap" onclick="setSample('네모에 가두지 않은 글자는\n종이 위에서 비로소 숨을 쉰다.')">에세이</button>
+              </div>
+              <span class="meta-note" data-i18n="tester_hint">크기·행간·배경색을 바꿔가며 자유롭게 입력해 보세요.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 01. Square vs Clothesline -->
+    <section class="sec" id="compare">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="sec-num">01 / Philosophy</div>
+          <div>
+            <h2 data-i18n="vs_title">네모틀 vs 빨랫줄 탈네모틀.</h2>
+            <p data-i18n="vs_sub">
+              모든 글자를 같은 정사각형에 욱여넣는 대신, 받침 없는 글자는 가볍게 매달리고 받침이 있는 글자만 아래로 내려옵니다.
+            </p>
+          </div>
+        </div>
+
+        <div class="vs-grid">
+          <div class="vs-card">
+            <div class="vs-head">
+              <span data-i18n="vs_sq_lbl">일반 네모틀 고딕 (Pretendard)</span>
+              <span>Square Frame</span>
+            </div>
+            <div class="vs-line square-font">오롯이 우리 글씨로 값이</div>
+            <p class="vs-desc" data-i18n="vs_sq_d">
+              ‘로’와 ‘값’이 같은 정사각형 높이를 채우도록 늘어나거나 눌려, 문장 하단이 직선 벽돌처럼 닫힙니다.
+            </p>
+          </div>
+
+          <div class="vs-card orot">
+            <div class="vs-head">
+              <span data-i18n="vs_or_lbl">오롯 직결체 (Orot Direct)</span>
+              <span>Clothesline Rhythm</span>
+            </div>
+            <div class="vs-line direct-font">오롯이 우리 글씨로 값이</div>
+            <p class="vs-desc" data-i18n="vs_or_d">
+              윗선(빨랫줄)을 기준으로 글자가 걸리고 받침만 아래로 내려와, 타자기로 찍어낸 듯한 경쾌한 리듬과 여백이 생깁니다.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02. Anatomy & Typing Motion -->
+    <section class="sec" id="anatomy">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="sec-num">02 / Anatomy</div>
+          <div>
+            <h2 data-i18n="ana_title">한글과 영어가 같은 줄에 서는 법.</h2>
+            <p data-i18n="ana_sub">
+              받침 없는 한글 몸통에 라틴 대문자를, 받침 영역에 디센더를 대응시켜 “Google에서”, “Notion으로” 같은 한영 혼용에서 조사가 떠 보이지 않습니다.
+            </p>
+          </div>
+        </div>
+
+        <div class="anatomy-card">
+          <div class="anatomy-canvas">
+            <div class="anatomy-word-wrap">
+              <div class="guide-line guide-hang"><span>Hang-line · 빨랫줄 윗선</span></div>
+              <div class="guide-line guide-base"><span>Baseline · 몸통 바닥 / 라틴 기준선</span></div>
+              <div class="guide-line guide-desc"><span>Descender · g y p</span></div>
+              <div class="guide-line guide-jong"><span>Jongseong · 받침 하단</span></div>
+              <div class="anatomy-word">Google<span class="hl">에서</span> 찾은 <span class="hl">값</span></div>
+            </div>
+          </div>
+          <div class="anatomy-notes">
+            <div class="anatomy-note">
+              <h4 data-i18n="an1_t">조사가 위첨자처럼 뜨지 않게</h4>
+              <p data-i18n="an1_d">라틴 대문자 높이(485)를 받침 없는 한글 몸통(에·서·로)에 대응시켜 Google에서, Notion으로, PDF로 같은 일상 조합이 자연스럽게 이어집니다.</p>
+            </div>
+            <div class="anatomy-note">
+              <h4 data-i18n="an2_t">받침보다 얕은 디센더</h4>
+              <p data-i18n="an2_d">소문자 g·y·p의 디센더 깊이를 받침보다 얕게 설계해, 영문과 한글을 나란히 놓아도 하단 균형이 무너지지 않습니다.</p>
+            </div>
+            <div class="anatomy-note">
+              <h4 data-i18n="an3_t">Noto Sans Mono + 자체 낫표</h4>
+              <p data-i18n="an3_d">무게감이 맞는 Noto Sans Mono(SIL OFL 1.1)에 문장부호 여백을 조이고, 낫표(「」『』)를 직접 조형했습니다.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Zero Vertical Jump Typing Animation -->
+        <div class="motion-strip">
+          <div class="motion-stage">
+            <div class="motion-glyph" id="motion-glyph">ㅇ</div>
+            <div>
+              <div class="motion-steps" id="motion-steps">
+                <span class="on">ㅇ</span> → <span>오</span> → <span>옷</span>
+              </div>
+              <p class="meta-note" style="margin:6px 0 0;" data-i18n="motion_desc">
+                호환 자모(ㄱ..ㅎ)가 초성과 정확히 같은 좌표에 고정돼 타이핑 중 글자가 위아래로 튀지 않습니다.
+              </p>
+            </div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="motion-btn" onclick="toggleMotion()">일시정지</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03. In Use Mockups -->
+    <section class="sec" id="in-use">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="sec-num">03 / In Use</div>
+          <div>
+            <h2 data-i18n="use_title">어디에 놓아도 또렷한 인상.</h2>
+            <p data-i18n="use_sub">포스터 헤드라인부터 개발 터미널·에세이 본문까지, 실제 화면에서의 질감을 확인해 보세요.</p>
+          </div>
+        </div>
+
+        <div class="mockup-grid">
+          <div class="mockup-card mockup-poster">
+            <div class="m-sub">EXHIBITION · 1985—2026</div>
+            <div class="m-big">생각,<br>오롯이.<br>直結式</div>
+            <div class="m-sub">OROT DIRECT REGULAR · 42PX</div>
+          </div>
+
+          <div class="mockup-card mockup-term">
+            <div class="m-sub">~/code/orot · main</div>
+            <div class="m-big">
+              $ git commit -m <span class="accent">"오롯이 우리 글씨로"</span><br>
+              GitHub에 PR을 올리고<br>
+              Slack으로 바로 공유.
+            </div>
+            <div class="m-sub">MIXED KO/EN · NOTO SANS MONO BASE</div>
+          </div>
+
+          <div class="mockup-card mockup-book">
+            <div class="m-sub">ESSAY SPECIMEN · 23PX</div>
+            <div class="m-big">
+              「네모에 가두지 않은 글자는 종이 위에서 비로소 숨을 쉰다.」<br>
+              타자기 활자가 남긴 호흡을 18.6 KB 웹폰트에 담았다.
+            </div>
+            <div class="m-sub">SIL OFL 1.1 · 11,172 SYLLABLES</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04. Waterfall & Glyph Inspector -->
+    <section class="sec" id="glyphs">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="sec-num">04 / Specimen &amp; Glyphs</div>
+          <div>
+            <h2 data-i18n="gl_title">크기별 시편 &amp; 글자 검사기.</h2>
+            <p data-i18n="gl_sub">글자에 마우스를 올리면 크게 확대되고, 클릭하면 상단 시편 입력창에 바로 추가됩니다.</p>
+          </div>
+        </div>
+
+        <div class="waterfall" style="margin-bottom:24px;">
+          <div class="wf-row">
+            <div class="wf-size">64px</div>
+            <div class="wf-text" style="font-size:clamp(36px,6vw,64px);">오롯이 우리 글씨로</div>
+          </div>
+          <div class="wf-row">
+            <div class="wf-size">40px</div>
+            <div class="wf-text" style="font-size:clamp(26px,4vw,40px);">Google에서 찾은 값 · Slack으로 공유한 문서</div>
+          </div>
+          <div class="wf-row">
+            <div class="wf-size">26px</div>
+            <div class="wf-text" style="font-size:clamp(20px,2.8vw,26px);">고노도로모보소오 · 구누두루무부수우 · 닭·갊·삶·값·닳</div>
+          </div>
+          <div class="wf-row">
+            <div class="wf-size">15px</div>
+            <div class="wf-text" style="font-size:15px;">1985년 공병우 박사의 직결식(빨랫줄 탈네모틀) 타자기 감성을 현대적으로 재해석한 SIL OFL 1.1 서체입니다. macOS CoreText, Font Book, MS Word에서 깨짐 없이 동작합니다.</div>
+          </div>
+        </div>
+
+        <div class="sheet">
+          <div class="sheet-bar">
+            <div class="sheet-tabs" role="tablist">
+              <button type="button" class="sheet-tab active" data-gset="jamo" onclick="showGlyphs('jamo')" data-i18n="gt_jamo">자음 · 모음</button>
+              <button type="button" class="sheet-tab" data-gset="double" onclick="showGlyphs('double')" data-i18n="gt_double">겹받침 · 예글자</button>
+              <button type="button" class="sheet-tab" data-gset="latin" onclick="showGlyphs('latin')" data-i18n="gt_latin">라틴 · 숫자</button>
+              <button type="button" class="sheet-tab" data-gset="punct" onclick="showGlyphs('punct')" data-i18n="gt_punct">부호 · 낫표</button>
+            </div>
+            <span class="meta-note" id="glyph-toast"></span>
+          </div>
+          <div class="glyph-shell">
+            <div class="glyph-loupe">
+              <div class="loupe-box">
+                <div class="loupe-char" id="loupe-char">값</div>
+              </div>
+              <div class="loupe-code" id="loupe-code">U+AC12</div>
+              <div class="loupe-hint" data-i18n="loupe_hint">클릭 시 시편에 추가</div>
+            </div>
+            <div class="glyph-grid" id="glyph-grid"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05. Download & Specs -->
+    <section class="sec" id="download">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="sec-num">05 / Download</div>
+          <div>
+            <h2 data-i18n="dl_title">내려받기 &amp; 웹폰트.</h2>
+            <p data-i18n="dl_sub">SIL OFL 1.1 라이선스로 개인·상업 프로젝트와 웹 임베딩에 자유롭게 사용할 수 있습니다.</p>
+          </div>
+        </div>
+
+        <div class="install-sheet">
+          <div class="hero-cta" style="margin-bottom:20px;">
+            <a class="btn btn-ribbon" href="assets/OrotDirect.ttf" download="OrotDirect.ttf">OrotDirect.ttf (418 KB)</a>
+            <a class="btn btn-outline" href="assets/OrotDirect.woff2" download="OrotDirect.woff2">OrotDirect.woff2 (18.6 KB)</a>
+            <a class="btn btn-outline" href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer" data-i18n="btn_source">GitHub 저장소</a>
+          </div>
+
+          <div class="cmd-wrap">
+            <pre id="css-snippet"><span class="dim">/* CSS @font-face (18.6 KB WOFF2) */</span>
+@font-face {
+  font-family: "Orot Direct";
+  src: url("./OrotDirect.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}</pre>
+            <button type="button" class="btn btn-outline btn-sm" id="copy-css-btn" onclick="copyCss()" data-i18n="btn_copy">복사</button>
+          </div>
+        </div>
+
+        <div class="spec-list" style="margin-top:32px;">
+          <div class="spec-row">
+            <div class="spec-key"><span>01</span>Structure</div>
+            <div class="spec-val">
+              <h3 data-i18n="sp1_t">202개 컴포넌트 + 11,191개 TrueType 합성 글리프</h3>
+              <p data-i18n="sp1_d">post 테이블 format 3.0과 윤곽선 공선점 제거로 완성형 한글 11,172자 전체를 WOFF2 18.6 KB에 담았습니다.</p>
+            </div>
+          </div>
+          <div class="spec-row">
+            <div class="spec-key"><span>02</span>Compatibility</div>
+            <div class="spec-val">
+              <h3 data-i18n="sp2_t">macOS CoreText · Font Book · MS Word 검증</h3>
+              <p data-i18n="sp2_d">hmtx LSB = glyf xMin 일치, 합성 플래그 0x0002, OS/2 Korean Wansung 코드페이지를 모두 충족해 글자 밀림이 없습니다.</p>
+            </div>
+          </div>
+          <div class="spec-row">
+            <div class="spec-key"><span>03</span>License</div>
+            <div class="spec-val">
+              <h3 data-i18n="sp3_t">SIL Open Font License 1.1</h3>
+              <p data-i18n="sp3_d">자체 제작 한글 컴포넌트와 SIL OFL 1.1 Noto Sans Mono 라틴을 결합했습니다. 출처 표기 시 자유롭게 배포·수정 가능합니다.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div>© 2026 Orot (오롯) · Orot Direct v1.015</div>
+      <div><a href="index.html">← 오롯 입력기로 돌아가기</a> · SIL OFL 1.1 · Open Source</div>
+    </div>
+  </footer>
+
+  <script src="typewriter.js?v=1"></script>
+  <script>
+    function toggleTheme() {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      try { localStorage.setItem('orot-theme', next); } catch (e) {}
+    }
+
+    // Playground controls
+    const sizeRange = document.getElementById('size-range');
+    const sizeVal = document.getElementById('size-val');
+    const lhRange = document.getElementById('lh-range');
+    const lhVal = document.getElementById('lh-val');
+    const lsRange = document.getElementById('ls-range');
+    const lsVal = document.getElementById('ls-val');
+    const testerArea = document.getElementById('tester-area');
+    const testerStage = document.getElementById('tester-stage');
+    const guideBtn = document.getElementById('guide-btn');
+    const alignBtn = document.getElementById('align-btn');
+
+    sizeRange.addEventListener('input', () => {
+      const v = sizeRange.value + 'px';
+      sizeVal.textContent = v;
+      testerArea.style.fontSize = v;
+    });
+    lhRange.addEventListener('input', () => {
+      const v = (lhRange.value / 100).toFixed(2);
+      lhVal.textContent = v;
+      testerArea.style.lineHeight = v;
+    });
+    lsRange.addEventListener('input', () => {
+      const v = (lsRange.value / 100).toFixed(2) + 'em';
+      lsVal.textContent = v;
+      testerArea.style.letterSpacing = v;
+    });
+
+    function toggleGuides() {
+      const on = testerStage.classList.toggle('show-guides');
+      guideBtn.classList.toggle('active', on);
+    }
+
+    let centered = false;
+    function toggleAlign() {
+      centered = !centered;
+      testerArea.style.textAlign = centered ? 'center' : 'left';
+      alignBtn.classList.toggle('active', centered);
+      alignBtn.textContent = centered
+        ? (lang === 'ko' ? '가운데 정렬' : 'Centered')
+        : (lang === 'ko' ? '좌측 정렬' : 'Left Align');
+    }
+
+    function setSwatch(mode) {
+      testerStage.classList.remove('theme-carbon', 'theme-red');
+      if (mode === 'carbon') testerStage.classList.add('theme-carbon');
+      if (mode === 'red') testerStage.classList.add('theme-red');
+      document.querySelectorAll('.swatch').forEach(s => s.classList.toggle('active', s.dataset.sw === mode));
+    }
+
+    function setSample(txt) {
+      testerArea.value = txt;
+      testerArea.focus();
+    }
+
+    // Zero-jump typing motion loop
+    const MOTION_SEQS = [
+      ['ㅇ', '오', '옷'],
+      ['ㅎ', '하', '한'],
+      ['ㄱ', '가', '각']
+    ];
+    let mSeq = 0;
+    let mStep = 0;
+    let motionTimer = null;
+    const motionGlyph = document.getElementById('motion-glyph');
+    const motionSteps = document.getElementById('motion-steps');
+    const motionBtn = document.getElementById('motion-btn');
+
+    function renderMotion() {
+      const seq = MOTION_SEQS[mSeq];
+      motionGlyph.textContent = seq[mStep];
+      motionSteps.innerHTML = seq.map((g, i) => `<span class="${i === mStep ? 'on' : ''}">${g}</span>`).join(' → ');
+    }
+
+    function startMotion() {
+      clearInterval(motionTimer);
+      motionTimer = setInterval(() => {
+        mStep++;
+        if (mStep >= MOTION_SEQS[mSeq].length) {
+          mStep = 0;
+          mSeq = (mSeq + 1) % MOTION_SEQS.length;
+        }
+        renderMotion();
+      }, 650);
+    }
+
+    function toggleMotion() {
+      if (motionTimer) {
+        clearInterval(motionTimer);
+        motionTimer = null;
+        motionBtn.textContent = lang === 'ko' ? '재생' : 'Play';
+      } else {
+        startMotion();
+        motionBtn.textContent = lang === 'ko' ? '일시정지' : 'Pause';
+      }
+    }
+
+    // Glyph Inspector
+    const GLYPH_SETS = {
+      jamo: ['ㄱ','ㄲ','ㄴ','ㄷ','ㄸ','ㄹ','ㅁ','ㅂ','ㅃ','ㅅ','ㅆ','ㅇ','ㅈ','ㅉ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ','가','나','다','라','마','바','사','아','자','차','카','타','파','하','고','노','도','로','구','누','두','루','과','귀','왜','웨','의'],
+      double: ['값','닭','갊','삶','밞','쌋','없','읊','앉','닳','맑','읽','넓','짧','밟','싫','많','끊','몫','넋','얹','훑','핥','괜','했','됐','있','었','겠','왔'],
+      latin: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'.split(''),
+      punct: ['「','」','『','』','·','–','—','…','~','(',')','[',']','{','}','.',',',';',':','!','?','\'','"','-','/','→','%','@','#','&','+','=']
+    };
+
+    const glyphGrid = document.getElementById('glyph-grid');
+    const glyphToast = document.getElementById('glyph-toast');
+    const loupeChar = document.getElementById('loupe-char');
+    const loupeCode = document.getElementById('loupe-code');
+    let toastTimer = null;
+
+    function inspectGlyph(ch) {
+      loupeChar.textContent = ch;
+      const hex = ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+      loupeCode.textContent = 'U+' + hex;
+    }
+
+    function showGlyphs(key) {
+      document.querySelectorAll('[data-gset]').forEach(b => b.classList.toggle('active', b.dataset.gset === key));
+      glyphGrid.innerHTML = '';
+      const list = GLYPH_SETS[key];
+      if (list.length) inspectGlyph(list[0]);
+      for (const ch of list) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'glyph-cell';
+        btn.textContent = ch;
+        btn.addEventListener('mouseenter', () => inspectGlyph(ch));
+        btn.addEventListener('focus', () => inspectGlyph(ch));
+        btn.addEventListener('click', () => {
+          inspectGlyph(ch);
+          testerArea.value += ch;
+          glyphToast.textContent = (lang === 'ko' ? `"${ch}" 추가됨` : `Added "${ch}"`);
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => { glyphToast.textContent = ''; }, 1400);
+        });
+        glyphGrid.appendChild(btn);
+      }
+    }
+
+    function copyCss() {
+      const css = '@font-face {\n  font-family: "Orot Direct";\n  src: url("./OrotDirect.woff2") format("woff2");\n  font-weight: 400;\n  font-style: normal;\n  font-display: swap;\n}';
+      navigator.clipboard?.writeText(css);
+      const btn = document.getElementById('copy-css-btn');
+      btn.textContent = lang === 'ko' ? '복사됨' : 'Copied';
+      setTimeout(() => { btn.textContent = I18N[lang].btn_copy; }, 1400);
+    }
+
+    const I18N = {
+      ko: {
+        nav_ime: '입력기',
+        nav_font: '직결체',
+        nav_download: '다운로드',
+        hero_kicker: 'Orot Direct · v1.015 · SIL OFL 1.1 · 18.6 KB WOFF2',
+        edit_tag: '클릭해서 직접 써보세요',
+        hero_sub: '1985년 공병우 박사의 직결식(빨랫줄 탈네모틀) 타자기 감성을 현대적으로 재해석한 오픈소스 서체. 유니코드 완성형 11,172자 전체를 단 18.6 KB 웹폰트에 담았습니다.',
+        cta_ttf: 'TTF 무료 다운로드 (418 KB)',
+        cta_woff2: 'WOFF2 (18.6 KB)',
+        cta_try: '시편 테스트',
+        st_woff2: 'WOFF2 초경량 웹폰트',
+        st_syll: '한글 완성형 전체 지원',
+        st_comp: '자모 컴포넌트 TrueType 합성',
+        st_lic: '상업·웹·수정 자유 라이선스',
+        ctrl_size: '크기',
+        ctrl_lh: '행간',
+        ctrl_ls: '자간',
+        btn_guides: '빨랫줄 보조선',
+        tester_hint: '크기·행간·배경색을 바꿔가며 자유롭게 입력해 보세요.',
+        vs_title: '네모틀 vs 빨랫줄 탈네모틀.',
+        vs_sub: '모든 글자를 같은 정사각형에 욱여넣는 대신, 받침 없는 글자는 가볍게 매달리고 받침이 있는 글자만 아래로 내려옵니다.',
+        vs_sq_lbl: '일반 네모틀 고딕 (Pretendard)',
+        vs_sq_d: '‘로’와 ‘값’이 같은 정사각형 높이를 채우도록 늘어나거나 눌려, 문장 하단이 직선 벽돌처럼 닫힙니다.',
+        vs_or_lbl: '오롯 직결체 (Orot Direct)',
+        vs_or_d: '윗선(빨랫줄)을 기준으로 글자가 걸리고 받침만 아래로 내려와, 타자기로 찍어낸 듯한 경쾌한 리듬과 여백이 생깁니다.',
+        ana_title: '한글과 영어가 같은 줄에 서는 법.',
+        ana_sub: '받침 없는 한글 몸통에 라틴 대문자를, 받침 영역에 디센더를 대응시켜 “Google에서”, “Notion으로” 같은 한영 혼용에서 조사가 떠 보이지 않습니다.',
+        an1_t: '조사가 위첨자처럼 뜨지 않게',
+        an1_d: '라틴 대문자 높이(485)를 받침 없는 한글 몸통(에·서·로)에 대응시켜 Google에서, Notion으로, PDF로 같은 일상 조합이 자연스럽게 이어집니다.',
+        an2_t: '받침보다 얕은 디센더',
+        an2_d: '소문자 g·y·p의 디센더 깊이를 받침보다 얕게 설계해, 영문과 한글을 나란히 놓아도 하단 균형이 무너지지 않습니다.',
+        an3_t: 'Noto Sans Mono + 자체 낫표',
+        an3_d: '무게감이 맞는 Noto Sans Mono(SIL OFL 1.1)에 문장부호 여백을 조이고, 낫표(「」『』)를 직접 조형했습니다.',
+        motion_desc: '호환 자모(ㄱ..ㅎ)가 초성과 정확히 같은 좌표에 고정돼 타이핑 중 글자가 위아래로 튀지 않습니다.',
+        use_title: '어디에 놓아도 또렷한 인상.',
+        use_sub: '포스터 헤드라인부터 개발 터미널·에세이 본문까지, 실제 화면에서의 질감을 확인해 보세요.',
+        gl_title: '크기별 시편 & 글자 검사기.',
+        gl_sub: '글자에 마우스를 올리면 크게 확대되고, 클릭하면 상단 시편 입력창에 바로 추가됩니다.',
+        gt_jamo: '자음 · 모음',
+        gt_double: '겹받침 · 예글자',
+        gt_latin: '라틴 · 숫자',
+        gt_punct: '부호 · 낫표',
+        loupe_hint: '클릭 시 시편에 추가',
+        dl_title: '내려받기 & 웹폰트.',
+        dl_sub: 'SIL OFL 1.1 라이선스로 개인·상업 프로젝트와 웹 임베딩에 자유롭게 사용할 수 있습니다.',
+        btn_source: 'GitHub 저장소',
+        btn_copy: '복사',
+        sp1_t: '202개 컴포넌트 + 11,191개 TrueType 합성 글리프',
+        sp1_d: 'post 테이블 format 3.0과 윤곽선 공선점 제거로 완성형 한글 11,172자 전체를 WOFF2 18.6 KB에 담았습니다.',
+        sp2_t: 'macOS CoreText · Font Book · MS Word 검증',
+        sp2_d: 'hmtx LSB = glyf xMin 일치, 합성 플래그 0x0002, OS/2 Korean Wansung 코드페이지를 모두 충족해 글자 밀림이 없습니다.',
+        sp3_t: 'SIL Open Font License 1.1',
+        sp3_d: '자체 제작 한글 컴포넌트와 SIL OFL 1.1 Noto Sans Mono 라틴을 결합했습니다. 출처 표기 시 자유롭게 배포·수정 가능합니다.'
+      },
+      en: {
+        nav_ime: 'IME',
+        nav_font: 'Typeface',
+        nav_download: 'Download',
+        hero_kicker: 'Orot Direct · v1.015 · SIL OFL 1.1 · 18.6 KB WOFF2',
+        edit_tag: 'Click to edit live',
+        hero_sub: 'A modern open-source reinterpretation of Dr. Gong Byeong-woo’s 1985 non-square Hangul typewriter. All 11,172 syllables packed into 18.6 KB WOFF2.',
+        cta_ttf: 'Download TTF (418 KB)',
+        cta_woff2: 'WOFF2 (18.6 KB)',
+        cta_try: 'Specimen tester',
+        st_woff2: 'Ultralight WOFF2 webfont',
+        st_syll: 'Full Unicode Hangul syllables',
+        st_comp: 'Composite Jamo components',
+        st_lic: 'Free for web & commercial use',
+        ctrl_size: 'Size',
+        ctrl_lh: 'Leading',
+        ctrl_ls: 'Tracking',
+        btn_guides: 'Hang-line Guides',
+        tester_hint: 'Adjust size, leading, tracking, or paper colorway and type anything.',
+        vs_title: 'Square frame vs. clothesline rhythm.',
+        vs_sub: 'Instead of stretching every syllable into a rigid box, open syllables hang lightly from the top rail while batchim drops below.',
+        vs_sq_lbl: 'Standard Square Gothic (Pretendard)',
+        vs_sq_d: 'Every character fills the same square height, locking the lower edge into a uniform wall.',
+        vs_or_lbl: 'Orot Direct (Non-square)',
+        vs_or_d: 'Hanging from the upper rail lets open syllables breathe while final consonants create an unmistakable typewriter cadence.',
+        ana_title: 'How Hangul & Latin share one rail.',
+        ana_sub: 'Latin capitals match open Hangul bodies and descenders sit shallower than batchim—no floating Korean particles after English words.',
+        an1_t: 'No floating Korean particles',
+        an1_d: 'Cap height (485) aligns with open Hangul bodies so everyday mixes like Google에서, Notion으로, and PDF로 flow seamlessly.',
+        an2_t: 'Descenders above batchim',
+        an2_d: 'Lowercase g, y, and p stay shallower than Hangul final consonants for a balanced lower rhythm.',
+        an3_t: 'Noto Sans Mono + custom brackets',
+        an3_d: 'Built on SIL OFL 1.1 Noto Sans Mono with tightened punctuation and hand-sculpted CJK corner brackets (「」『』).',
+        motion_desc: 'Compatibility Jamo (ㄱ..ㅎ) lock to exact initial consonant coordinates for zero vertical jump while typing.',
+        use_title: 'Distinctive in every setting.',
+        use_sub: 'From bold editorial posters to developer terminals and essay typography.',
+        gl_title: 'Size waterfall & glyph inspector.',
+        gl_sub: 'Hover any glyph to inspect it up close; click to append it to the live playground.',
+        gt_jamo: 'Consonants & Vowels',
+        gt_double: 'Double Batchim',
+        gt_latin: 'Latin & Digits',
+        gt_punct: 'Punctuation',
+        loupe_hint: 'Click to add to tester',
+        dl_title: 'Download & Webfont.',
+        dl_sub: 'Licensed under SIL OFL 1.1 for personal, commercial, and web embedding use.',
+        btn_source: 'GitHub Repository',
+        btn_copy: 'Copy',
+        sp1_t: '202 components + 11,191 TrueType composites',
+        sp1_d: 'post format 3.0 and lossless collinear simplification pack all 11,172 Hangul syllables into 18.6 KB WOFF2.',
+        sp2_t: 'Verified on macOS CoreText, Font Book & MS Word',
+        sp2_d: 'Strict hmtx LSB = xMin parity, composite flag 0x0002, and OS/2 Korean Wansung codepage support.',
+        sp3_t: 'SIL Open Font License 1.1',
+        sp3_d: 'Original Hangul Jamo contours paired with SIL OFL 1.1 Noto Sans Mono Latin.'
+      }
+    };
+
+    let lang = 'ko';
+    function setLang(next) {
+      lang = next;
+      document.documentElement.lang = next;
+      document.getElementById('btn-ko').classList.toggle('active', next === 'ko');
+      document.getElementById('btn-en').classList.toggle('active', next === 'en');
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const k = el.getAttribute('data-i18n');
+        if (I18N[next][k]) el.innerHTML = I18N[next][k];
+      });
+      alignBtn.textContent = centered
+        ? (next === 'ko' ? '가운데 정렬' : 'Centered')
+        : (next === 'ko' ? '좌측 정렬' : 'Left Align');
+      syncSoundBtn();
+      motionBtn.textContent = motionTimer
+        ? (next === 'ko' ? '일시정지' : 'Pause')
+        : (next === 'ko' ? '재생' : 'Play');
+    }
+
+    const soundBtn = document.getElementById('sound-btn');
+    const soundLabel = document.getElementById('sound-label');
+    const heroEditWrap = document.getElementById('hero-edit-wrap');
+    const editableHero = document.getElementById('editable-hero');
+
+    function syncSoundBtn() {
+      const on = window.OrotTypewriter ? OrotTypewriter.isEnabled() : false;
+      if (soundBtn) soundBtn.classList.toggle('on', on);
+      if (soundLabel) soundLabel.textContent = lang === 'ko' ? (on ? '소리 ON' : '소리 OFF') : (on ? 'Sound ON' : 'Sound OFF');
+    }
+
+    function toggleSound() {
+      if (window.OrotTypewriter) OrotTypewriter.toggle();
+      syncSoundBtn();
+    }
+
+    function bindTypewriter(el, visualTarget) {
+      if (!el) return;
+      el.addEventListener('keydown', (e) => {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+        const kind = e.key === 'Enter' ? 'enter' : (e.key === ' ' ? 'space' : (e.key === 'Backspace' ? 'backspace' : 'char'));
+        if (window.OrotTypewriter) {
+          OrotTypewriter.playKey(kind);
+          OrotTypewriter.strikeVisual(visualTarget);
+        }
+      });
+    }
+
+    bindTypewriter(testerArea, testerStage);
+    bindTypewriter(editableHero, heroEditWrap);
+
+    syncSoundBtn();
+    showGlyphs('jamo');
+    renderMotion();
+    startMotion();
+  </script>
+</body>
+</html>
