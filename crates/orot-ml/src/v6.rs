@@ -730,7 +730,7 @@ impl V6Decoder {
 
     /// Stage 1: 창 위 언어 분할 + 깨진 스페이스 병합.
     pub fn segment_window(&self, raw_keys: &str, init_mode: Option<Mode>) -> Vec<(SegKind, String)> {
-        self.segment_window_scored(raw_keys, init_mode, 40).0
+        self.segment_window_scored(raw_keys, init_mode, 40, true).0
     }
 
     fn segment_window_scored(
@@ -738,6 +738,7 @@ impl V6Decoder {
         raw_keys: &str,
         init_mode: Option<Mode>,
         beam: usize,
+        allow_space_merge: bool,
     ) -> (Vec<(SegKind, String)>, f32) {
         if raw_keys.is_empty() {
             return (Vec::new(), 0.0);
@@ -751,8 +752,9 @@ impl V6Decoder {
         }
 
         // 1-0) 깨진 스페이스 병합 ('하짐 ㅏㄴ' -> '하지만')
+        // 주의: on_word_end(이미 앞 단어가 확정된 실시간 입력)에서는 앞 단어를 중복 출력하지 않도록 비활성화.
         let merged_storage: String;
-        let keys: &str = if raw_keys.contains(' ') {
+        let keys: &str = if allow_space_merge && raw_keys.contains(' ') {
             let mut merged: Vec<String> = Vec::new();
             for part in raw_keys.split(' ') {
                 if let Some(prev) = merged.last_mut() {
@@ -1219,7 +1221,18 @@ impl V6Decoder {
         init_mode: Option<Mode>,
         enable_typo: bool,
     ) -> V6Result {
-        let (mut segs, score0) = self.segment_window_scored(keys, init_mode, 40);
+        self.decode_window_opts(keys, init_mode, enable_typo, true)
+    }
+
+    fn decode_window_opts(
+        &self,
+        keys: &str,
+        init_mode: Option<Mode>,
+        enable_typo: bool,
+        allow_space_merge: bool,
+    ) -> V6Result {
+        let (mut segs, score0) =
+            self.segment_window_scored(keys, init_mode, 40, allow_space_merge);
         let mut used_joint_edit = false;
 
         // Joint 재채점: 마지막 어절에 미등재 EN(3자+) 또는 깨진 자모 KO가 있으면
@@ -1287,7 +1300,12 @@ impl V6Decoder {
                             s.push_str(nk);
                             s
                         };
-                        let (c_segs, c_s1) = self.segment_window_scored(&cand_win, init_mode, 20);
+                        let (c_segs, c_s1) = self.segment_window_scored(
+                            &cand_win,
+                            init_mode,
+                            20,
+                            allow_space_merge,
+                        );
                         let c_last_start = c_segs
                             .iter()
                             .rposition(|(k, _)| *k == SegKind::Space)
@@ -1480,7 +1498,12 @@ impl Advisor for V6Decoder {
         }
         window.push_str(&cur_keys);
 
-        let res = self.decode_window(&window, Some(ctx.mode), true);
+        // 이미 확정된 앞 어절(prev_words)과 현재 어절을 병합하면 앞 어절이 중복 출력되므로
+        // on_word_end에서는 깨진 스페이스 병합을 끄고(allow_space_merge = false) 어절 경계를 보존한다.
+        let res = self.decode_window_opts(&window, Some(ctx.mode), true, false);
+        if prefix_tokens > 0 && res.text.matches(' ').count() != prefix_tokens {
+            return None;
+        }
         let final_tok = if prefix_tokens > 0 {
             res.text.rsplit(' ').next().unwrap_or(&res.text).to_string()
         } else {
