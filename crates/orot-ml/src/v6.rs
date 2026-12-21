@@ -8,8 +8,8 @@
 //!       Shift 토글 + 순서 바뀜(도치) + 중복키 삭제(더블탭/첫키반복/끝음절반복)만 허용.
 //!       7피처 Softmax CRF + Bayes Risk 문턱으로 정상어 훼손(오탐)과 환각(삽입)을 원천 차단.
 
-use std::fs::File;
-use std::io::{self, BufRead, BufReader};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 
 use crate::channel::key_geom;
@@ -242,7 +242,12 @@ pub struct V6Decoder {
     tau_typo: f32,
     beta: f32,
     mode_bias: f32,
+    /// 반복 오탐 방지 1단 증분 가드: `keys_lower -> (ko_guard_cnt, en_guard_cnt)`.
+    /// 가중치를 건드리지 않으므로 모델 드리프트가 전혀 발생하지 않는다.
+    user_guard: FastMap<String, (u16, u16)>,
 }
+
+const MAX_USER_GUARD_ENTRIES: usize = 2_048;
 
 impl V6Decoder {
     pub fn load_from_path<P: AsRef<Path>>(path: P) -> io::Result<Self> {
@@ -255,9 +260,9 @@ impl V6Decoder {
         let mut model_version = String::from("v6.0");
         let mut s2_weights = DEFAULT_S2_WEIGHTS;
         let mut tau_switch = 0.70f32;
-        let mut tau_typo = 0.75f32;
-        let mut beta = -2.20f32;
-        let mut mode_bias = 0.20f32;
+        let mut tau_typo = 0.80f32;
+        let mut beta = -2.50f32;
+        let mut mode_bias = 0.25f32;
 
         let mut ko_grams: FastMap<u32, f32> =
             FastMap::with_capacity_and_hasher(180_000, Default::default());
@@ -458,7 +463,109 @@ impl V6Decoder {
             tau_typo,
             beta,
             mode_bias,
+            user_guard: FastMap::default(),
         })
+    }
+
+    pub fn is_guarded(&self, keys: &str, mode: Mode) -> bool {
+        let low = keys.to_ascii_lowercase();
+        let Some(&(ko, en)) = self.user_guard.get(&low) else {
+            return false;
+        };
+        match mode {
+            Mode::Korean => ko > 0,
+            Mode::English => en > 0,
+        }
+    }
+
+    pub fn record_guard(&mut self, keys: &str, mode: Mode) {
+        if keys.len() < 2 || keys.len() > 40 || !keys.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return;
+        }
+        let low = keys.to_ascii_lowercase();
+        if !self.user_guard.contains_key(&low) && self.user_guard.len() >= MAX_USER_GUARD_ENTRIES {
+            // 상한 초과 시 최소 카운트 항목 1개 정리
+            if let Some(evict_k) = self
+                .user_guard
+                .iter()
+                .min_by_key(|(_, &(k, e))| k.saturating_add(e))
+                .map(|(k, _)| k.clone())
+            {
+                self.user_guard.remove(&evict_k);
+            }
+        }
+        let entry = self.user_guard.entry(low).or_insert((0, 0));
+        match mode {
+            Mode::Korean => entry.0 = entry.0.saturating_add(1).min(100),
+            Mode::English => entry.1 = entry.1.saturating_add(1).min(100),
+        }
+    }
+
+    pub fn load_personal<P: AsRef<Path>>(&mut self, path: P) -> io::Result<usize> {
+        let content = fs::read_to_string(path)?;
+        self.user_guard.clear();
+        for line in content.lines() {
+            let parts: Vec<&str> = line.split('\t').collect();
+            if let ["EXACT", k, ko, en] = parts.as_slice() {
+                if k.len() >= 2
+                    && k.len() <= 40
+                    && k.bytes().all(|b| b.is_ascii_alphabetic())
+                    && self.user_guard.len() < MAX_USER_GUARD_ENTRIES
+                {
+                    let ko_v = ko.parse::<f32>().unwrap_or(0.0).max(0.0).min(100.0).ceil() as u16;
+                    let en_v = en.parse::<f32>().unwrap_or(0.0).max(0.0).min(100.0).ceil() as u16;
+                    if ko_v > 0 || en_v > 0 {
+                        self.user_guard
+                            .insert(k.to_ascii_lowercase(), (ko_v, en_v));
+                    }
+                }
+            }
+        }
+        Ok(self.user_guard.len())
+    }
+
+    pub fn save_personal<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("tsv.tmp");
+        let mut f = File::create(&tmp)?;
+        let mut items: Vec<(&String, &(u16, u16))> = self.user_guard.iter().collect();
+        items.sort_by(|a, b| a.0.cmp(b.0));
+        for (k, &(ko, en)) in items {
+            writeln!(f, "EXACT\t{}\t{}.0000\t{}.0000", k, ko, en)?;
+        }
+        f.flush()?;
+        drop(f);
+        fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    pub fn personal_entry_count(&self) -> usize {
+        self.user_guard.len()
+    }
+
+    pub fn dump_personal_tsv(&self) -> String {
+        let mut items: Vec<(&String, &(u16, u16))> = self.user_guard.iter().collect();
+        items.sort_by(|a, b| {
+            let ta = a.1 .0 + a.1 .1;
+            let tb = b.1 .0 + b.1 .1;
+            tb.cmp(&ta).then_with(|| a.0.cmp(b.0))
+        });
+        let mut out = String::new();
+        for (k, &(ko, en)) in items {
+            out.push_str(&format!("{}\t{}.00\t{}.00\n", k, ko, en));
+        }
+        out
+    }
+
+    pub fn remove_personal_word(&mut self, key: &str) -> bool {
+        self.user_guard.remove(&key.to_ascii_lowercase()).is_some()
+    }
+
+    pub fn clear_personal(&mut self) {
+        self.user_guard.clear();
     }
 
     pub fn model_label(&self) -> String {
@@ -537,7 +644,7 @@ impl V6Decoder {
                 };
             }
             if let Some(&vlp) = self.ko_vocab.get(&text) {
-                return (5.2 + 0.22 * vlp).clamp(2.0, 3.6);
+                return (5.6 + 0.22 * vlp).clamp(2.0, 3.6);
             }
             if self.morph_vocab_logp(&text) > f32::NEG_INFINITY {
                 return 2.2;
@@ -567,7 +674,9 @@ impl V6Decoder {
                 }
                 let mut bonus = (5.6 + 0.25 * elp).clamp(2.0, 4.2);
                 if attached && b.len() >= 3 {
-                    bonus += 1.4;
+                    bonus += 2.2;
+                } else if attached && b.len() == 2 {
+                    bonus -= 3.5;
                 }
                 return bonus;
             }
@@ -575,7 +684,7 @@ impl V6Decoder {
                 return if attached { 3.6 } else { 2.8 };
             }
             if b.len() <= 2 {
-                return -1.5;
+                return -3.5;
             }
             0.0
         }
@@ -1110,6 +1219,10 @@ impl Advisor for V6Decoder {
         if !cur_keys.bytes().all(|b| b.is_ascii_alphabetic() || b == b' ') {
             return None;
         }
+        // 사용자가 이전에 되돌린 (keys, mode) 조합은 반복 오탐 방지를 위해 즉시 원문 유지
+        if self.is_guarded(&cur_keys, ctx.mode) {
+            return None;
+        }
 
         // 최근 확정 어절(최대 2개)을 왼쪽 창 문맥으로 합쳐 디코딩한 뒤 마지막 어절 결과만 추출
         let mut window = String::with_capacity(48);
@@ -1182,5 +1295,119 @@ impl Advisor for V6Decoder {
         })
     }
 
-    fn feedback(&mut self, _signal: Feedback) {}
+    fn feedback(&mut self, signal: Feedback) {
+        match signal {
+            Feedback::Reverted {
+                keys,
+                intended_mode,
+            } => self.record_guard(&keys, intended_mode),
+            Feedback::ManualSwitch { keys, target_mode } => {
+                self.record_guard(&keys, target_mode);
+            }
+            Feedback::Accepted { .. } => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::AppProfile;
+
+    fn mini_v6() -> V6Decoder {
+        let model = "\
+[META]
+format\torot/2
+name\torot
+version\tv6.1-test
+tau_switch\t0.70
+tau_typo\t0.80
+beta\t-2.50
+mode_bias\t0.25
+[KO_KEY5]
+d\t500
+k\t500
+s\t500
+u\t500
+^\t500
+$\t500
+^d\t300
+dk\t300
+ks\t300
+ss\t300
+su\t300
+ud\t300
+d$\t300
+^^d\t200
+^dk\t200
+dks\t200
+kss\t200
+ssu\t200
+sud\t200
+ud$\t200
+^^^^d\t100
+^^^dk\t100
+^^dks\t100
+^dkss\t100
+dkssu\t100
+kssud\t100
+ssud$\t100
+[EN_KEY5]
+h\t500
+e\t500
+l\t500
+o\t500
+^\t500
+$\t500
+^h\t300
+he\t300
+el\t300
+ll\t300
+lo\t300
+o$\t300
+[KO_WORD]
+안녕\t-5.0
+[EN_WORD]
+hello\t-5.0
+";
+        V6Decoder::load_from_reader(std::io::Cursor::new(model.as_bytes())).unwrap()
+    }
+
+    #[test]
+    fn user_guard_blocks_repeat_error_and_persists() {
+        let mut dec = mini_v6();
+        let keys: Vec<KeyStroke> = "dkssud"
+            .chars()
+            .map(|key| KeyStroke { key, shift: false })
+            .collect();
+        let ctx = AdvisorContext {
+            keys: &keys,
+            mode: Mode::English,
+            manual_switch: false,
+            prev_words: &[],
+            app_profile: AppProfile::Normal,
+        };
+        // 초기에는 EN 모드의 "dkssud" -> "안녕"(KO)로 전환 제안
+        let sug = dec.on_word_end(&ctx).expect("should switch dkssud -> 안녕");
+        assert_eq!(sug.text, "안녕");
+
+        // 사용자가 EN 모드로 되돌림 -> 반복 오탐 가드 등록
+        dec.feedback(Feedback::Reverted {
+            keys: "dkssud".to_string(),
+            intended_mode: Mode::English,
+        });
+        assert_eq!(dec.personal_entry_count(), 1);
+        assert!(dec.on_word_end(&ctx).is_none(), "guarded word must stay untouched");
+
+        // 파일 저장/복원 후에도 동일하게 보호
+        let tmp = std::env::temp_dir().join(format!("orot_v6_guard_{}.tsv", std::process::id()));
+        dec.save_personal(&tmp).unwrap();
+        let mut dec2 = mini_v6();
+        let loaded = dec2.load_personal(&tmp).unwrap();
+        let _ = fs::remove_file(&tmp);
+        assert_eq!(loaded, 1);
+        assert!(dec2.on_word_end(&ctx).is_none());
+        assert!(dec2.remove_personal_word("dkssud"));
+        assert!(dec2.on_word_end(&ctx).is_some());
+    }
 }

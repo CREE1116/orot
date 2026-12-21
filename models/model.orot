@@ -1,11 +1,11 @@
 [META]
 format	orot/2
 name	orot
-version	v6.0
+version	v6.1
 tau_switch	0.70
 tau_typo	0.800
-beta	-2.20
-mode_bias	0.20
+beta	-2.50
+mode_bias	0.25
 [WEIGHTS_S2]
 lm_logp	0.368997
 broken_jamo	-0.200000

@@ -508,10 +508,12 @@ pub unsafe extern "C" fn orot_engine_load_personal(
     let Ok(p) = CStr::from_ptr(path).to_str() else {
         return -1;
     };
-    let Some(LoadedModel::V5(ml)) = h.inner.advisor_mut().inner.as_mut() else {
-        return 0;
+    let res = match h.inner.advisor_mut().inner.as_mut() {
+        Some(LoadedModel::V5(ml)) => ml.load_personal(p),
+        Some(LoadedModel::V6(ml)) => ml.load_personal(p),
+        None => return 0,
     };
-    match ml.load_personal(p) {
+    match res {
         Ok(n) => n as i32,
         Err(_) => 0,
     }
@@ -528,10 +530,12 @@ pub unsafe extern "C" fn orot_engine_save_personal(
     let Ok(p) = CStr::from_ptr(path).to_str() else {
         return -1;
     };
-    let Some(LoadedModel::V5(ml)) = h.inner.advisor().inner.as_ref() else {
-        return 0;
+    let res = match h.inner.advisor().inner.as_ref() {
+        Some(LoadedModel::V5(ml)) => ml.save_personal(p),
+        Some(LoadedModel::V6(ml)) => ml.save_personal(p),
+        None => return 0,
     };
-    match ml.save_personal(p) {
+    match res {
         Ok(()) => 0,
         Err(_) => -1,
     }
@@ -541,6 +545,7 @@ pub unsafe extern "C" fn orot_engine_save_personal(
 pub unsafe extern "C" fn orot_engine_personal_count(handle: *const OrotEngineHandle) -> usize {
     match handle.as_ref().and_then(|h| h.inner.advisor().inner.as_ref()) {
         Some(LoadedModel::V5(ml)) => ml.personal_entry_count(),
+        Some(LoadedModel::V6(ml)) => ml.personal_entry_count(),
         _ => 0,
     }
 }
@@ -549,13 +554,12 @@ pub unsafe extern "C" fn orot_engine_personal_count(handle: *const OrotEngineHan
 pub unsafe extern "C" fn orot_engine_dump_personal(
     handle: *const OrotEngineHandle,
 ) -> *mut c_char {
-    let Some(LoadedModel::V5(ml)) = handle
-        .as_ref()
-        .and_then(|h| h.inner.advisor().inner.as_ref())
-    else {
-        return ptr::null_mut();
+    let dump = match handle.as_ref().and_then(|h| h.inner.advisor().inner.as_ref()) {
+        Some(LoadedModel::V5(ml)) => ml.dump_personal_tsv(),
+        Some(LoadedModel::V6(ml)) => ml.dump_personal_tsv(),
+        None => return ptr::null_mut(),
     };
-    CString::new(ml.dump_personal_tsv())
+    CString::new(dump)
         .map(|c| c.into_raw())
         .unwrap_or(ptr::null_mut())
 }
@@ -573,17 +577,20 @@ pub unsafe extern "C" fn orot_engine_remove_personal(
     };
     match h.inner.advisor_mut().inner.as_mut() {
         Some(LoadedModel::V5(ml)) => ml.remove_personal_word(k),
+        Some(LoadedModel::V6(ml)) => ml.remove_personal_word(k),
         _ => false,
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn orot_engine_clear_personal(handle: *mut OrotEngineHandle) {
-    if let Some(LoadedModel::V5(ml)) = handle
+    match handle
         .as_mut()
         .and_then(|h| h.inner.advisor_mut().inner.as_mut())
     {
-        ml.clear_personal();
+        Some(LoadedModel::V5(ml)) => ml.clear_personal(),
+        Some(LoadedModel::V6(ml)) => ml.clear_personal(),
+        None => {}
     }
 }
 

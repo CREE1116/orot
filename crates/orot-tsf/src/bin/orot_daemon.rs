@@ -7,17 +7,42 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use orot_core::{
-    Advisor as CoreAdvisor, AdvisorContext as CoreCtx, EngineOutput, Mode, OrotEngine,
-    Suggestion as CoreSuggestion, SuggestionReason as CoreReason,
+    Advisor as CoreAdvisor, AdvisorContext as CoreCtx, EngineOutput, Feedback as CoreFeedback,
+    Mode, OrotEngine, Suggestion as CoreSuggestion, SuggestionReason as CoreReason,
 };
-use orot_ml::{Mode as MlMode, V6Decoder};
+use orot_ml::{
+    Advisor as MlAdvisor, AdvisorContext as MlCtx, Feedback as MlFeedback, KeyStroke as MlKeyStroke,
+    Mode as MlMode, PrevWord as MlPrevWord, SuggestionReason as MlReason, V6Decoder,
+};
 use orot_tsf::protocol::{decode_request, encode_output, Request};
 
-/// 여러 TSF 세션이 하나의 불변 `Arc<V6Decoder>`를 공유하는 경량 어댑터.
-struct SharedV6Advisor(Arc<V6Decoder>);
+/// 여러 TSF 세션이 하나의 `V6Decoder`(+ 반복 오탐 증분 가드)를 공유하는 경량 어댑터.
+struct SharedV6Advisor {
+    dec: Arc<Mutex<V6Decoder>>,
+    personal_path: Option<PathBuf>,
+}
+
+fn to_ml_mode(m: Mode) -> MlMode {
+    match m {
+        Mode::Korean => MlMode::Korean,
+        Mode::English => MlMode::English,
+    }
+}
+
+fn keys_to_string(keys: &[orot_core::KeyStroke]) -> String {
+    let mut s = String::with_capacity(keys.len());
+    for k in keys {
+        s.push(if k.shift {
+            k.key.to_ascii_uppercase()
+        } else {
+            k.key.to_ascii_lowercase()
+        });
+    }
+    s
+}
 
 impl CoreAdvisor for SharedV6Advisor {
     fn needs_word_preedit(&self) -> bool {
@@ -25,62 +50,108 @@ impl CoreAdvisor for SharedV6Advisor {
     }
 
     fn on_word_end(&mut self, ctx: &CoreCtx) -> Option<CoreSuggestion> {
-        let mut cur_keys = String::with_capacity(ctx.keys.len());
-        for k in ctx.keys {
-            cur_keys.push(if k.shift {
-                k.key.to_ascii_uppercase()
-            } else {
-                k.key.to_ascii_lowercase()
-            });
-        }
-        if cur_keys.len() < 2 || !cur_keys.bytes().all(|b| b.is_ascii_alphabetic()) {
-            return None;
-        }
-        let ml_mode = match ctx.mode {
-            Mode::Korean => MlMode::Korean,
-            Mode::English => MlMode::English,
+        let ml_keys: Vec<MlKeyStroke> = ctx
+            .keys
+            .iter()
+            .map(|k| MlKeyStroke {
+                key: k.key,
+                shift: k.shift,
+            })
+            .collect();
+        let ml_prev: Vec<MlPrevWord> = ctx
+            .prev_words
+            .iter()
+            .map(|pw| MlPrevWord {
+                text: pw.text.clone(),
+                mode: to_ml_mode(pw.mode),
+            })
+            .collect();
+        let ml_ctx = MlCtx {
+            keys: &ml_keys,
+            mode: to_ml_mode(ctx.mode),
+            manual_switch: ctx.manual_switch,
+            prev_words: &ml_prev,
+            app_profile: orot_ml::AppProfile::Normal,
         };
-        let res = self.0.decode_window(&cur_keys, Some(ml_mode), true);
-        if !res.changed || (ctx.manual_switch && res.final_mode != ml_mode) {
-            return None;
-        }
-        let reason = if res.segments.len() > 1 {
-            CoreReason::MixedLang
-        } else if res.final_mode != ml_mode {
-            CoreReason::AutoLangSwitch
-        } else {
-            CoreReason::TypoCorrection
-        };
+        let mut dec = self.dec.lock().ok()?;
+        let sug = dec.on_word_end(&ml_ctx)?;
         Some(CoreSuggestion {
-            text: res.text,
-            mode: match res.final_mode {
+            text: sug.text,
+            mode: match sug.mode {
                 MlMode::Korean => Mode::Korean,
                 MlMode::English => Mode::English,
             },
-            reason,
-            score: 1.0,
+            reason: match sug.reason {
+                MlReason::AutoLangSwitch => CoreReason::AutoLangSwitch,
+                MlReason::MixedLang => CoreReason::MixedLang,
+                MlReason::Choseong => CoreReason::Choseong,
+                MlReason::TypoCorrection => CoreReason::TypoCorrection,
+            },
+            score: sug.score,
         })
     }
+
+    fn feedback(&mut self, signal: CoreFeedback) {
+        let ml_sig = match signal {
+            CoreFeedback::Accepted { keys, mode, .. } => MlFeedback::Accepted {
+                keys: keys_to_string(&keys),
+                mode: to_ml_mode(mode),
+            },
+            CoreFeedback::RevertedByLangKey {
+                keys,
+                expected_mode,
+                ..
+            } => MlFeedback::Reverted {
+                keys: keys_to_string(&keys),
+                intended_mode: to_ml_mode(expected_mode),
+            },
+            CoreFeedback::DeletedAfterAutoChange {
+                keys,
+                original_mode,
+                ..
+            } => MlFeedback::Reverted {
+                keys: keys_to_string(&keys),
+                intended_mode: to_ml_mode(original_mode),
+            },
+        };
+        let is_revert = matches!(ml_sig, MlFeedback::Reverted { .. });
+        if let Ok(mut dec) = self.dec.lock() {
+            dec.feedback(ml_sig);
+            if is_revert {
+                if let Some(ref p) = self.personal_path {
+                    let _ = dec.save_personal(p);
+                }
+            }
+        }
+    }
+}
+
+fn new_engine(dec: &Arc<Mutex<V6Decoder>>, personal_path: &Option<PathBuf>) -> OrotEngine<SharedV6Advisor> {
+    OrotEngine::with_advisor(SharedV6Advisor {
+        dec: Arc::clone(dec),
+        personal_path: personal_path.clone(),
+    })
 }
 
 fn dispatch(
     sessions: &mut HashMap<u32, OrotEngine<SharedV6Advisor>>,
-    dec: &Arc<V6Decoder>,
+    dec: &Arc<Mutex<V6Decoder>>,
+    personal_path: &Option<PathBuf>,
     req: Request,
 ) -> EngineOutput {
     match req {
         Request::Key { session, event } => sessions
             .entry(session)
-            .or_insert_with(|| OrotEngine::with_advisor(SharedV6Advisor(Arc::clone(dec))))
+            .or_insert_with(|| new_engine(dec, personal_path))
             .handle_key(event),
         Request::SetMode { session, mode } => sessions
             .entry(session)
-            .or_insert_with(|| OrotEngine::with_advisor(SharedV6Advisor(Arc::clone(dec))))
+            .or_insert_with(|| new_engine(dec, personal_path))
             .set_mode(mode),
         Request::SetProfile { session, profile } => {
             let eng = sessions
                 .entry(session)
-                .or_insert_with(|| OrotEngine::with_advisor(SharedV6Advisor(Arc::clone(dec))));
+                .or_insert_with(|| new_engine(dec, personal_path));
             eng.set_app_profile(profile);
             EngineOutput {
                 commit: None,
@@ -96,7 +167,7 @@ fn dispatch(
         } => {
             let eng = sessions
                 .entry(session)
-                .or_insert_with(|| OrotEngine::with_advisor(SharedV6Advisor(Arc::clone(dec))));
+                .or_insert_with(|| new_engine(dec, personal_path));
             eng.sync_context_before_cursor(&text_before);
             EngineOutput {
                 commit: None,
@@ -108,7 +179,7 @@ fn dispatch(
         }
         Request::ForceCommit { session } => sessions
             .entry(session)
-            .or_insert_with(|| OrotEngine::with_advisor(SharedV6Advisor(Arc::clone(dec))))
+            .or_insert_with(|| new_engine(dec, personal_path))
             .force_commit(),
     }
 }
@@ -116,7 +187,8 @@ fn dispatch(
 #[cfg(windows)]
 fn serve_windows_pipe(
     sessions: &mut HashMap<u32, OrotEngine<SharedV6Advisor>>,
-    dec: &Arc<V6Decoder>,
+    dec: &Arc<Mutex<V6Decoder>>,
+    personal_path: &Option<PathBuf>,
 ) {
     use std::ffi::c_void;
     use windows::core::{w, PCWSTR};
@@ -184,7 +256,7 @@ fn serve_windows_pipe(
                 if ReadFile(handle, Some(&mut rbuf), Some(&mut nread), None).is_ok() && nread > 0 {
                     if let Ok(line) = std::str::from_utf8(&rbuf[..nread as usize]) {
                         if let Some(req) = decode_request(line) {
-                            let out = dispatch(sessions, dec, req);
+                            let out = dispatch(sessions, dec, personal_path, req);
                             let resp = encode_output(&out);
                             let mut nwritten = 0u32;
                             let _ = WriteFile(
@@ -224,15 +296,20 @@ fn main() {
             }
             PathBuf::from("models/model_v6.orot")
         });
-    let dec = Arc::new(
-        V6Decoder::load_from_path(&model_path)
-            .unwrap_or_else(|e| panic!("failed to load {}: {}", model_path.display(), e)),
-    );
+    let personal_path = std::env::var("APPDATA")
+        .ok()
+        .map(|a| PathBuf::from(a).join("Orot").join("personal.tsv"));
+    let mut decoder = V6Decoder::load_from_path(&model_path)
+        .unwrap_or_else(|e| panic!("failed to load {}: {}", model_path.display(), e));
+    if let Some(ref p) = personal_path {
+        let _ = decoder.load_personal(p);
+    }
+    let dec = Arc::new(Mutex::new(decoder));
     let mut sessions: HashMap<u32, OrotEngine<SharedV6Advisor>> = HashMap::new();
 
     #[cfg(windows)]
     {
-        serve_windows_pipe(&mut sessions, &dec);
+        serve_windows_pipe(&mut sessions, &dec, &personal_path);
     }
 
     #[cfg(not(windows))]
@@ -241,7 +318,7 @@ fn main() {
         let mut stdout = io::stdout();
         for line in stdin.lock().lines().flatten() {
             if let Some(req) = decode_request(&line) {
-                let out = dispatch(&mut sessions, &dec, req);
+                let out = dispatch(&mut sessions, &dec, &personal_path, req);
                 let _ = stdout.write_all(encode_output(&out).as_bytes());
                 let _ = stdout.flush();
             }

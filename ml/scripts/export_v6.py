@@ -97,8 +97,8 @@ def main() -> None:
         f.write(f"version\t{args.version}\n")
         f.write("tau_switch\t0.70\n")
         f.write(f"tau_typo\t{eng.tau_typo:.3f}\n")
-        f.write("beta\t-2.20\n")
-        f.write("mode_bias\t0.20\n")
+        f.write("beta\t-2.50\n")
+        f.write("mode_bias\t0.25\n")
 
         f.write("[WEIGHTS_S2]\n")
         for name, val in zip(FEATS, eng.w):
