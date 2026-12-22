@@ -207,7 +207,8 @@ private:
     bool handle(InputContext *ic, const Key &key) {
         const auto sym = key.sym();
         const bool shift = key.states().test(KeyState::Shift);
-        if (key.isLAZ() || key.isUAZ()) {
+        // Key::isLAZ·isUAZ는 Shift나 NumLock이 켜져 있으면 거짓이다
+        if ((sym >= FcitxKey_a && sym <= FcitxKey_z) || (sym >= FcitxKey_A && sym <= FcitxKey_Z)) {
             if (preedit_.empty() && needsContext_) {
                 needsContext_ = false;
                 syncContext(ic);

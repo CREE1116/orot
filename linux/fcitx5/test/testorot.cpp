@@ -45,6 +45,15 @@ static void run(Instance *instance, bool model) {
     type("dkssud");
     FCITX_ASSERT(send(space));
 
+    // Shift를 누른 쌍자음, 그리고 NumLock이 켜진 키보드
+    expect("까 ");
+    type("Rk");
+    FCITX_ASSERT(send(space));
+    expect("가 ");
+    FCITX_ASSERT(send(Key(FcitxKey_r, KeyState::NumLock)));
+    FCITX_ASSERT(send(Key(FcitxKey_k, KeyState::NumLock)));
+    FCITX_ASSERT(send(space));
+
     // 엔터는 확정한 뒤 앱으로도 가야 한다
     expect("가");
     type("rk");
