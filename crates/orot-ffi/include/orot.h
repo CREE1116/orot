@@ -53,6 +53,7 @@ void orot_engine_set_esc_to_english(OrotEngineHandle *handle, bool enabled);
 uint8_t orot_engine_get_mode(const OrotEngineHandle *handle);
 OrotResult orot_engine_set_mode(OrotEngineHandle *handle, uint8_t mode);
 OrotResult orot_engine_force_commit(OrotEngineHandle *handle);
+void orot_engine_abandon(OrotEngineHandle *handle);
 OrotResult orot_engine_handle_key(OrotEngineHandle *handle, uint8_t kind, uint32_t codepoint, bool shift);
 OrotResult orot_engine_revert_lang_switch(OrotEngineHandle *handle);
 void orot_result_free(OrotResult result);

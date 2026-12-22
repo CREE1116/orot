@@ -1,0 +1,34 @@
+name: Linux Fcitx5 Build
+
+on:
+  push:
+    branches: [master, "redesign/**"]
+    paths: &paths
+      - "crates/orot-core/**"
+      - "crates/orot-ml/**"
+      - "crates/orot-advisor/**"
+      - "crates/orot-ffi/**"
+      - "linux/**"
+      - "models/model.orot"
+      - ".github/workflows/linux.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Fcitx5 development packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fcitx5 cmake extra-cmake-modules g++ gettext dpkg-dev file \
+            libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev
+      - name: Build, type real keys through Fcitx5, and package
+        run: linux/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orot-linux-x64
+          path: target/linux/*.deb

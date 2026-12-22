@@ -167,6 +167,14 @@ pub unsafe extern "C" fn orot_engine_force_commit(handle: *mut OrotEngineHandle)
     h.inner.force_commit().into()
 }
 
+/// 앱이 조합을 스스로 끝냈을 때 엔진 상태만 비운다 (확정할 글자를 돌려주지 않는다).
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_abandon(handle: *mut OrotEngineHandle) {
+    if let Some(h) = handle.as_mut() {
+        h.inner.abandon();
+    }
+}
+
 /// kind:
 /// 0 = Letter (codepoint = ASCII a-z)
 /// 1 = Space

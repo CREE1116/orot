@@ -10,7 +10,10 @@
 | :--- | :--- |
 | `crates/orot-core/` | OS 독립 순수 Rust 입력기 코어. 두벌식 조합기(`composer.rs`), 상태/경계 처리 엔진(`engine.rs`), 키 모델(`key.rs`), `Advisor` 트레이트(`advisor.rs`), 프라이버시 안전 진단 링버퍼(`diag.rs`). |
 | `crates/orot-ml/` | 비신경망 통계/확률 ML 크레이트 (자체 `[workspace]` 포함). 빔 격자 디코더(`decoder.rs`), 한글 자모·음절 헬퍼(`hangul.rs`), 온라인 개인화 학습(`personal.rs`). |
-| `crates/orot-ffi/` | C ABI 정적 라이브러리(`liborot_ffi.a`) 및 헤더(`include/orot.h`). `orot-core::Advisor`와 `orot-ml::OrotAdvisor`를 연결하는 `MlAdvisorBridge` 포함. |
+| `crates/orot-ffi/` | C ABI 정적 라이브러리(`liborot_ffi.a`) 및 헤더(`include/orot.h`). 모델 연결은 `orot-advisor`에 있다. |
+| `crates/orot-advisor/` | `orot-core`와 `orot-ml`을 잇는 공용 어댑터. 모델 로드·핫스왑·패닉 차단. |
+| `crates/orot-tsf/` | Windows TSF DLL과 모델 데몬. |
+| `linux/fcitx5/` | Linux Fcitx5 애드온. |
 | `crates/orot-wasm/` | 브라우저 체험판용 WebAssembly 빌드(`site/assets/orot.wasm`). |
 | `macos/OrotIM/` | 얇은 Swift `InputMethodKit` 셸 (`main.swift`, `EngineBridge.swift`, `HID.swift`, `AppDetector.swift`, `SettingsStore.swift`, `StatusBar.swift`, `LearnedWordsWindow.swift`, `Onboarding.swift`, `UpdateChecker.swift`). |
 | `macos/build.sh` | `orot-ffi` 릴리즈 빌드 + `OrotIM.app` 번들 조립 + `swiftc` 링크 + ad-hoc 코드 서명. |
@@ -91,28 +94,28 @@ OS 키 이벤트
 
 ---
 
-## 6. Linux / Windows 포팅 가이드
+## 6. 플랫폼 셸
 
-코어(`orot-core`, `orot-ml`, `orot-ffi`)는 OS 의존성이 없으므로 아래 3가지만 플랫폼 셸에 연결하면 됩니다.
+### 원칙: 엔진이 죽어도 입력은 된다
+- 두벌식 조합과 한/영 전환은 `orot-core`만으로 끝난다. 모델은 단어 끝에서 조언만 하며, 없거나 깨졌거나 패닉해도 "제안 없음"이 될 뿐이다.
+- 모델 연결은 `crates/orot-advisor` 한 곳에만 둔다. FFI(macOS·Linux), Windows 데몬, WASM이 모두 이것을 쓴다.
 
-### 공통 데이터 경로 규칙
-| OS | 모델 핫스왑 | 개인 학습 |
-| :--- | :--- | :--- |
-| macOS | `~/Library/Application Support/orot/model.orot` | `~/Library/Application Support/orot/personal.tsv` |
-| Linux | `${XDG_DATA_HOME:-~/.local/share}/orot/model.orot` | `${XDG_DATA_HOME:-~/.local/share}/orot/personal.tsv` |
-| Windows | `%APPDATA%\orot\model.orot` | `%APPDATA%\orot\personal.tsv` |
-
-### Linux
-- **권장**: **Fcitx5** 애드온 (Wayland/X11, Electron·Chromium 호환성 우수). 이후 **IBus** 확장.
-- `liborot_ffi.a` 또는 `liborot_ffi.so`를 링크하고 `processKeyEvent`를 `orot_engine_handle_key`에 매핑.
-- `updatePreedit` → `result.preedit`, `commitString` → `result.commit`.
-- 파일 감시는 `inotify`로 `model.orot` 디렉터리를 감시.
+| | macOS | Windows | Linux |
+| :--- | :--- | :--- | :--- |
+| 셸 | `macos/OrotIM` (IMK) | `crates/orot-tsf` (TSF DLL) | `linux/fcitx5` (Fcitx5 애드온) |
+| 조합 상태 | 입력기 프로세스 | 각 앱에 로드된 DLL | Fcitx5 프로세스 |
+| 모델 | 같은 프로세스 | `orot-daemon.exe` (Named Pipe) | 같은 프로세스 |
+| 모델이 멈추면 | 해당 없음 | 150ms 뒤 친 그대로 확정, 3초간 묻지 않음 | 해당 없음 |
+| 비밀번호 칸 | 통과 | 통과 (`IS_PASSWORD`, 입력기 비활성 칸) | 통과 |
+| 사용자 폴더 | `~/Library/Application Support/orot` | `%APPDATA%\Orot` | `${XDG_DATA_HOME:-~/.local/share}/orot` |
 
 ### Windows
-- **권장**: **TSF (Text Services Framework)** DLL (`orot-tsf`) + `orot-ffi` 정적 링크.
-- `ITfTextInputProcessor`, `ITfKeyEventSink`, `ITfComposition`으로 인라인 조합 구현.
-- `VK_HANGUL` / `Caps Lock` 리매핑 및 프로세스 이름 기반 앱 프로파일(`Discord.exe`, `chrome.exe`, `Code.exe`, `WindowsTerminal.exe`) 감지.
-- 파일 감시는 `ReadDirectoryChangesW`로 `model.orot` 디렉터리 감시.
+- DLL은 모든 앱에 로드되므로 COM 콜백의 패닉을 `guarded`로 막는다. 패닉이 새면 그 앱이 죽는다.
+- 파이프는 로그인 세션마다 이름이 다르고 같은 사용자만 열 수 있다. 로그인·UAC 화면에서는 데몬을 쓰지 않는다.
+- 32비트 앱을 위해 32비트 DLL을 `{app}\x86`에 함께 설치한다.
+
+### Linux
+- 오롯만 등록해야 한다. 입력기가 둘 이상이면 Fcitx5가 한/영 키를 가로챈다. 자세한 내용은 `linux/README.md`.
 
 ---
 

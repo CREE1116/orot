@@ -1,0 +1,30 @@
+# 오롯 for Linux (Fcitx5)
+
+Wayland와 X11을 지원합니다. IBus는 아직 지원하지 않습니다.
+
+## 빌드와 설치 (Debian 13, Ubuntu 24.04)
+
+Rust(`cargo`)와 아래 패키지가 필요합니다.
+
+```sh
+sudo apt install fcitx5 cmake extra-cmake-modules g++ gettext dpkg-dev file \
+  libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev
+linux/build.sh
+sudo apt install ./target/linux/fcitx5-orot_*.deb
+fcitx5 -r -d
+```
+
+`fcitx5-configtool`에서 **오롯만 남기고 다른 입력기를 모두 지우세요.** 둘 이상 등록하면 Fcitx5가 한/영 키를 먼저 가로채 다른 입력기로 바꿉니다. 영문 입력은 오롯이 직접 처리합니다.
+
+## 사용
+
+- 한/영 전환: `한/영` 또는 오른쪽 `Alt` (설정에서 변경)
+- 한/영 빠르게 2번: 자동 ↔ 수동 모드
+- `ESC`: 영문 전환 (앱에도 전달)
+
+## 파일
+
+- `~/.local/share/orot/model.orot`: 있으면 설치된 모델 대신 사용 (Fcitx5 재시작 시 적용)
+- `~/.local/share/orot/personal.tsv`: 배운 단어. 이 컴퓨터에만 저장됩니다.
+
+모델 파일이 없거나 깨져도 두벌식 입력과 한/영 전환은 계속 됩니다.

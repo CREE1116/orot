@@ -70,7 +70,7 @@
 | :--- | :---: | :--- | :--- | :--- |
 | **macOS** | ✅ 지원 | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / 소스 빌드 | 단일 입력 소스, 메뉴바 `한`/`A`, 키 디테일, 일렉트론 깨짐 완화 |
 | **Windows** | ✅ 지원 | TSF (`orot_tsf.dll` + `orot-daemon`) | 설치 파일 (`.exe`) / 수동 ZIP | `Win + Space` 전환, 로그인 시 데몬 자동 시작 |
-| **Linux** | 🚧 예정 | IBus / Fcitx5 브리지 | 준비 중 | 동일한 `orot-core` · `model.orot` 공유 예정 |
+| **Linux** | 🧪 시험판 | Fcitx5 애드온 | 소스 빌드 (`.deb`) | Wayland · X11, [설치 안내](linux/README.md) |
 
 ---
 
@@ -123,9 +123,9 @@ brew install --cask orot
 
 ---
 
-### Linux (예정)
+### Linux (시험판)
 
-동일한 Rust 코어(`orot-core` · `orot-ml`)와 `.orot` 모델을 사용하는 **IBus / Fcitx5** 브리지를 준비 중입니다. 포팅 구조는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에서 확인할 수 있습니다.
+Fcitx5 애드온을 소스에서 빌드해 설치합니다. 방법은 [linux/README.md](linux/README.md)를 참고하세요. 설정에서 **오롯 하나만** 등록해야 한/영 키가 제대로 동작합니다.
 
 ---
 

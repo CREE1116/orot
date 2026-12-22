@@ -1,0 +1,11 @@
+[Addon]
+Name=Orot
+Name[ko]=오롯
+Comment=Korean/English input with automatic switching
+Comment[ko]=한/영을 알아서 바꾸는 입력기
+Category=InputMethod
+Version=@PROJECT_VERSION@
+Library=liborot
+Type=SharedLibrary
+OnDemand=True
+Configurable=True
