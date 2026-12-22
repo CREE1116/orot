@@ -286,23 +286,31 @@
   seg('mx-word', (v) => { mix.word = v; drawMix(); });
   $('mx-bones').onclick = (e) => { const on = e.target.classList.toggle('active'); e.target.setAttribute('aria-pressed', on); $('mx-bone').style.display = on ? '' : 'none'; };
 
-  // ── 4. 잉크: 폰트가 커서(약 0.7MB) 처음 고를 때 받는다 ─────────
-  let inkMode = '';
+  // ── 4. 잉크: 폰트가 커서(약 0.7MB) 이 절이 가까워지면 받는다 ─────────
+  let inkMode = 'ss03', inkNear = false, shake = false;
   async function setInk() {
-    const el = $('ink-text'), fam = `Orot ${SETS[face.sets]} Serif Ink`;
-    if (!inkMode) { el.style.fontFamily = `"Orot ${SETS[face.sets]} Serif"`; el.style.fontFeatureSettings = 'normal'; $('ink-note').textContent = ''; return; }
+    const el = $('ink-text'), base = `Orot ${SETS[face.sets]} ${face.name}`, fam = `${base} Ink`;
+    if (!inkNear) return;
+    $('ink-shake').disabled = !inkMode;
+    if (!inkMode) { el.style.fontFamily = `"${base}"`; el.style.fontFeatureSettings = 'normal'; $('ink-note').textContent = ''; return; }
     const mode = inkMode;
     if (!document.fonts.check(`20px "${fam}"`)) $('ink-note').textContent = t('잉크를 묻히는 중…', 'Inking…');
     try {
       const got = await document.fonts.load(`20px "${fam}"`, '가');
       if (!got.length) throw new Error(fam);
     } catch (e) { $('ink-note').textContent = t('폰트를 받지 못했습니다. 다시 눌러 주세요.', 'Could not load the font. Try again.'); return; }
-    if (mode !== inkMode) return;
+    if (mode !== inkMode || fam !== `Orot ${SETS[face.sets]} ${face.name} Ink`) return;
     el.style.fontFamily = `"${fam}"`;
-    el.style.fontFeatureSettings = `"${inkMode}"`;
-    $('ink-note').textContent = `font-feature-settings: "${inkMode}"`;
+    const on = [inkMode, shake && 'ss04'].filter(Boolean).map((x) => `"${x}"`).join(', ');
+    el.style.fontFeatureSettings = on;
+    $('ink-note').textContent = inkMode === 'ss03' && !shake ? t('설정 없이 나오는 기본 모습', 'The default, no settings needed') : `font-feature-settings: ${on.replace('"ss03", ', '')}`;
   }
-  seg('ink-mode', (v) => { inkMode = v; setInk(); });
+  seg('ink-mode', (v) => { inkMode = v; inkNear = true; setInk(); });
+  $('ink-shake').onclick = (e) => { shake = !shake; e.target.classList.toggle('active', shake); e.target.setAttribute('aria-pressed', shake); inkNear = true; setInk(); };
+  const near = new IntersectionObserver((list) => {
+    if (!face || !list.some((e) => e.isIntersecting)) return;
+    near.disconnect(); inkNear = true; setInk();
+  }, { rootMargin: '400px' });
 
   // 처음 보일 때 한 번만 저절로 움직인다
   const watch = new IntersectionObserver((list) => list.forEach((e) => {
@@ -328,6 +336,7 @@
       drawDuel().catch(fail);
       drawMix().catch(fail);
       setInk();
+      if (first) near.observe($('ink-text'));
       if (first) ready.then(() => { watch.observe($('st-svg')); watch.observe($('mx-svg')); });
     },
   };

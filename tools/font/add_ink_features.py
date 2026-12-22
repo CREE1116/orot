@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""완성된 오롯 폰트에 잉크 기능을 더한다. 기능을 끄면 원래 글자 그대로다.
+"""완성된 오롯 폰트에 잉크 기능을 더한다. 깨끗한 글자가 필요하면 원래 폰트를 쓴다.
 
-  ss01 잉크 번짐   ss02 덜 찍힘   ss03 고르지 않은 타격(깨끗함·번짐·덜 찍힘이 섞임)
+  ss01 잉크 번짐   ss02 덜 찍힘   ss03 고르지 않은 타격(농도가 이어지며 진해졌다 옅어짐, 기본으로 켜짐)
+  ss04 활자 흔들림(위의 어느 것과도 겹쳐 쓴다)
 
-켜면 음절을 활자로 풀고(폭 0인 활자들 + 종이 이동), 활자마다 다섯 상태 중 하나로 바꾼다.
+음절을 활자로 풀고(폭 0인 활자들 + 종이 이동), 활자마다 잉크 상태 하나로 바꾼다.
 다음 상태는 앞 활자의 상태와 지금 활자로 정해져, 같은 글자도 자리에 따라 다르게 찍힌다.
 
 사용: add_ink_features.py <Orot*.ttf> <출력 폴더>
@@ -25,12 +26,15 @@ from fontTools.ttLib import TTFont
 N = 4
 BLEED = [1.5, 3, 4, 6]                      # 번짐 폭
 LIGHT = [(1, .14), (2, .30), (3, .50), (3, .80)]   # (가늘어짐, 빠진 정도)
-MIX = [("clean", 0), ("bleed", 2), ("light", 1), ("bleed", 0), ("light", 2)]
-GROUPS = (0, 1, 2, 4)
+# 잉크 농도의 고리: 깨끗함 -> 가장 번짐 -> 깨끗함 -> 가장 덜 찍힘 -> 깨끗함. 이웃 칸은 농도가 한 단계만 다르다.
+# 돌아오는 길은 같은 모양의 복사본이다. 글리프만 보고 고리의 어디인지 알아야 다음 칸을 정할 수 있다.
+RING = [("clean", 0), *(("bleed", i) for i in range(N)), *(("bleed", f"{i}b") for i in (2, 1, 0)),
+        ("clean", 1), *(("light", i) for i in range(N)), *(("light", f"{i}b") for i in (2, 1, 0))]
+HABIT, SHAKE = (9, 17), (7, 13)              # 활자 흔들림의 폭 (가로, 세로)
 CYCLE = [0, 2, 1, 3, 4]                      # 심한 것(3)은 다섯 번에 한 번. 4는 1의 복사본
 FEATURES = {"ss01": ("잉크 번짐", "Ink bleed", [("bleed", i) for i in CYCLE]),
             "ss02": ("덜 찍힘", "Light strike", [("light", i) for i in CYCLE]),
-            "ss03": ("고르지 않은 타격", "Uneven strike", MIX)}
+            "ss03": ("고르지 않은 타격", "Uneven strike", RING)}
 
 
 def union(a, b):
@@ -92,7 +96,10 @@ def bleed(path, i, rnd):
 
 def light(path, i, rnd):
     thin, lost = LIGHT[i]
-    thin += rnd.uniform(0, .3)
+    edge = rim(path, 1)
+    edge.simplify(fix_winding=True)
+    stroke = 4 * abs(path.area / edge.area)  # 평균 획 두께. 가는 괄호가 깎여 사라지지 않게 한도를 둔다
+    thin = min(thin + rnd.uniform(0, .3), .15 * stroke)
     out = minus(path, rim(path, thin))
     x0, y0, x1, y1 = path.bounds
     if max(x1 - x0, y1 - y0) < 130:          # 마침표 같은 점은 속이 비면 다른 글자로 보인다
@@ -114,12 +121,13 @@ def light(path, i, rnd):
 def strike(fn, path, i, seed):
     """도형 연산이 드물게 실패하거나 모양을 잃으면 난수를 바꿔 다시 한다."""
     box = path.bounds
+    most = max(1.9, 1 + abs(rim(path, 9).area / path.area))    # 『처럼 속이 빈 가는 글자는 번지면 두 배 넘게 넓어진다
     for k in range(20):
         try:
             out = fn(path, i, random.Random(f"{seed}/{k}"))
         except pathops.PathOpsError:
             continue
-        if out.bounds and max(abs(p - q) for p, q in zip(out.bounds, box)) < 30 and .45 < abs(out.area / path.area) < 1.9:
+        if out.bounds and max(abs(p - q) for p, q in zip(out.bounds, box)) < 30 and .45 < abs(out.area / path.area) < most:
             return out
     raise RuntimeError(f"활자를 만들지 못함: {seed}")
 
@@ -140,6 +148,29 @@ def to_glyph(path):
     tt = TTGlyphPen(None)
     path.draw(Cu2QuPen(tt, 1.0))
     return tt.glyph()
+
+
+def steps(split, cmap, slugs, size, push, final):
+    """활자마다 칠 때 상태를 미는 칸 수. 음절 하나의 합이 size의 배수가 아니어서, 같은 글자를 이어 쳐도 모양이 바뀐다."""
+    group = {}
+    pick = lambda s, xs: random.Random("step" + s).choice(xs)
+    for u in range(0xAC00, 0xD7A4):
+        k, seq = u - 0xAC00, split[cmap[u]][:-1]
+        twin, pair = k // 588 in (1, 4, 8, 10, 13), k % 588 // 28 in (9, 10, 11, 14, 15, 16, 19)
+        move = [pick(seq[0], push)] + [0] * twin + [1] * (1 + pair)
+        move += [final[0], final[1]][:len(seq) - len(move)]
+        for slug, n in zip(seq, move, strict=True):
+            assert group.setdefault(slug, n) == n, slug
+        assert sum(move) % size, chr(u)
+    for s in slugs:                          # 로마자·부호는 한 활자라, 고리에서 거울 칸에 걸리지 않게 홀수로 민다
+        group.setdefault(s, pick(s, [n for n in push if n % 2] if size % 2 == 0 else push))
+    return group
+
+
+def ink_name(name):
+    """OrotSebeol-Serif-Bold.ttf -> OrotSebeol-SerifInk-Bold.ttf"""
+    sets, face, *style = name[:-4].split("-")
+    return "-".join([sets, face + "Ink", *style]) + ".ttf"
 
 
 def add(job):
@@ -174,51 +205,57 @@ def add(job):
             clean[name] = draw(font, name)
 
     slugs = sorted(clean)
-    made = {"clean": [slugs]}
-    for kind, fn in (("bleed", bleed), ("light", light)):
-        made[kind] = []
-        for i in range(N):
-            made[kind].append([f"{s}.{kind}{i}" for s in slugs])
-            for s in slugs:
-                put(f"{s}.{kind}{i}", to_glyph(strike(fn, clean[s], i, f"{s}{kind}{i}")), hmtx[s][0])
-        made[kind].append([f"{s}.{kind}{N}" for s in slugs])
+    made = {("clean", 0): slugs}
+
+    def copy_set(kind, n, of):               # 모양은 같고 이름만 다른 활자
+        made[kind, n] = [f"{s}.{kind}{n}" for s in slugs]
         for s in slugs:
             pen = TTGlyphPen(glyf)
-            pen.addComponent(f"{s}.{kind}1", (1, 0, 0, 1, 0, 0))
-            put(f"{s}.{kind}{N}", pen.glyph(), hmtx[s][0])
+            pen.addComponent(of(s), (1, 0, 0, 1, 0, 0))
+            put(f"{s}.{kind}{n}", pen.glyph(), hmtx[s][0])
+
+    copy_set("clean", 1, lambda s: s)
+    for kind, fn in (("bleed", bleed), ("light", light)):
+        for i in range(N):
+            made[kind, i] = [f"{s}.{kind}{i}" for s in slugs]
+            for s in slugs:
+                put(f"{s}.{kind}{i}", to_glyph(strike(fn, clean[s], i, f"{s}{kind}{i}")), hmtx[s][0])
+        for n, i in ((N, 1), ("0b", 0), ("1b", 1), ("2b", 2)):
+            copy_set(kind, n, lambda s: f"{s}.{kind}{i}")
     font.setGlyphOrder(order + [g for g in glyf.keys() if g not in set(order)])
     font["maxp"].numGlyphs = len(font.getGlyphOrder())
 
-    # 활자를 칠 때마다 상태를 미는 칸 수. 초성 1~2, 모음 1, 받침 4, 쌍자음·겹받침의 둘째 타격 0이면
-    # 어떤 음절도 합이 5의 배수가 되지 않아, 같은 글자를 이어 쳐도 모양이 바뀐다.
-    states5 = len(CYCLE)
-    group = {}
-    for u in range(0xAC00, 0xD7A4):
-        k, seq = u - 0xAC00, split[cmap[u]][:-1]
-        twin, pair = k // 588 in (1, 4, 8, 10, 13), k % 588 // 28 in (9, 10, 11, 14, 15, 16, 19)
-        onset = 1 + random.Random("step" + seq[0]).randrange(2)
-        steps = [onset] + [0] * twin + [1] * (1 + pair)
-        steps += [4, 0][:len(seq) - len(steps)]
-        for slug, n in zip(seq, steps, strict=True):
-            assert group.setdefault(slug, n) == n, slug
-        assert sum(steps) % states5
-    for s in slugs:
-        group.setdefault(s, 1 + random.Random("step" + s).randrange(2))
+    five, ring = steps(split, cmap, slugs, 5, (1, 2), (4, 0)), steps(split, cmap, slugs, len(RING), (1, 2, 3, -3), (-1, 1))
     first = next(iter(split))
     cls = lambda names: "[" + " ".join(names) + "]"
     fea = ["languagesystem DFLT dflt;", "languagesystem hang dflt;", "languagesystem latn dflt;",
-           f"@BLANK = {cls(blanks)};", *(f"@G{g} = {cls([s for s in slugs if group[s] == g])};" for g in GROUPS),
-           "lookup SPLIT {", "sub {} by {};".format(first, " ".join(split[first])), "} SPLIT;"]
+           f"@BLANK = {cls(blanks)};",            "lookup SPLIT {", "sub {} by {};".format(first, " ".join(split[first])), "} SPLIT;",
+           "lookup RESET {", *(f"sub {cls(made[key])} by {cls(slugs)};" for key in RING[1:]), "} RESET;"]
     for tag, (ko, en, states) in FEATURES.items():
-        rules = []
-        for i, (kind, n) in enumerate(states):
-            fea.append(f"@{tag}{i} = {cls(made[kind][n])};")
+        rules, size, group = [], len(states), ring if states is RING else five
+        G = {g: f"@{tag}G{k}" for k, g in enumerate(sorted(set(group.values())))}
+        fea += [f"{name} = {cls([s for s in slugs if group[s] == g])};" for g, name in G.items()]
+        for i, key in enumerate(states):
+            fea.append(f"@{tag}{i} = {cls(made[key])};")
             fea.append(f"lookup {tag}_{i} {{ sub {cls(slugs)} by @{tag}{i}; }} {tag}_{i};")
         for gap in ("", "@BLANK ", "@BLANK @BLANK ", "@BLANK @BLANK @BLANK "):
-            rules += [f"sub @{tag}{i} {gap}@G{g}' lookup {tag}_{(i + g) % states5};" for g in GROUPS for i in range(states5)]
-        rules += [f"sub @G{g}' lookup {tag}_{g};" for g in GROUPS]
+            rules += [f"sub @{tag}{i} {gap}{G[g]}' lookup {tag}_{(i + g) % size};" for g in G for i in range(size)]
+        rules += [f"sub {G[g]}' lookup {tag}_{g % size};" for g in G]
         fea += [f"feature {tag} {{", "featureNames {", f'name 3 1 0x412 "{ko}";', f'name 3 1 0x409 "{en}";', "};",
-                "lookup SPLIT;", f"lookup {tag}_run {{", *rules, f"}} {tag}_run;", f"}} {tag};"]
+                "lookup SPLIT;", "lookup RESET;" * (tag != "ss03"), f"lookup {tag}_run {{", *rules, f"}} {tag}_run;", f"}} {tag};"]
+    # 활자 흔들림: 활자마다 늘 비켜 찍히는 버릇(닳고 휜 활자) + 칠 때마다의 흔들림(헐거운 활자대). 자리만 옮겨 잉크와 겹쳐 쓴다.
+    fea += ["feature ss04 {", "featureNames {", 'name 3 1 0x412 "활자 흔들림";', 'name 3 1 0x409 "Loose typebars";', "};"]
+    for s in slugs:
+        habit = random.Random("habit" + s.split(".")[0])
+        hx, hy = habit.uniform(-HABIT[0], HABIT[0]), habit.uniform(-HABIT[1], HABIT[1])
+        for (kind, n) in made:
+            g = s if (kind, n) == ("clean", 0) else f"{s}.{kind}{n}"
+            hit = random.Random("shake" + g)
+            fea.append(f"pos {g} <{round(hx + hit.uniform(-SHAKE[0], SHAKE[0]))} {round(hy + hit.uniform(-SHAKE[1], SHAKE[1]))} 0 0>;")
+    fea.append("} ss04;")
+    # 스타일 세트를 못 켜는 프로그램에서도 보이게 고르지 않은 타격은 처음부터 켜 둔다.
+    # calt는 macOS가 한글에 적용하지 않아서 ccmp를 쓴다. ccmp를 먼저 끝내는 프로그램에서는 RESET이 되돌린 뒤 ss01·ss02를 찍는다.
+    fea.append("feature ccmp { lookup SPLIT; lookup ss03_run; } ccmp;")
     addOpenTypeFeaturesFromString(font, "\n".join(fea))
     # 음절 11,172개는 feaLib에 넣으면 느려서 직접 채운다. 표 하나가 64KB를 넘지 않게 나눈다.
     look = next(x for x in font["GSUB"].table.LookupList.Lookup if x.LookupType == 2)
@@ -228,11 +265,16 @@ def add(job):
         sub.mapping = {n: split[n] for n in names[k*2000:(k+1)*2000]}
     look.SubTableCount = len(look.SubTable)
 
-    for rec in font["name"].names:           # 깨끗한 원본과 함께 설치할 수 있게 이름을 나눈다
-        if rec.nameID in (1, 3, 4, 6, 16):
-            rec.string = rec.toUnicode() + ("Ink" if rec.nameID in (3, 6) else " Ink")
+    names = font["name"]                     # 깨끗한 원본과 함께 설치할 수 있게 가족 이름을 나눈다
+    en, ko = names.getName(1, 3, 1, 0x409).toUnicode(), names.getName(1, 3, 1, 0x412).toUnicode()
+    for rec in names.names:
+        text = rec.toUnicode()
+        if rec.nameID in (1, 4):
+            rec.string = text.replace(en, en + " Ink").replace(ko, ko + " 잉크")
+        elif rec.nameID in (3, 6):
+            rec.string = text.replace("-", "Ink-", 1)
     os.makedirs(out_dir, exist_ok=True)
-    out = os.path.join(out_dir, os.path.basename(src)[:-4] + "Ink.ttf")
+    out = os.path.join(out_dir, ink_name(os.path.basename(src)))
     font.save(out)
     font = TTFont(out)
     font.flavor = "woff2"
@@ -243,5 +285,5 @@ def add(job):
 
 if __name__ == "__main__":
     *sources, out = sys.argv[1:]
-    with Pool(2) as pool:
-        pool.map(add, [(s, out) for s in sources])
+    with Pool() as pool:
+        pool.map(add, [(s, out) for s in sources], chunksize=1)

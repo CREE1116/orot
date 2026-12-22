@@ -15,6 +15,9 @@
 @font-face{font-family:"Orot Sebeol Sans";src:url("OrotSebeol-Sans-Italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
 @font-face{font-family:"Orot Sebeol Sans";src:url("OrotSebeol-Sans-BoldItalic.woff2") format("woff2");font-weight:700;font-style:italic;font-display:swap}
 @font-face{font-family:"Orot Sebeol Serif Ink";src:url("OrotSebeol-SerifInk.woff2") format("woff2");font-display:swap}
+@font-face{font-family:"Orot Sebeol Slab Ink";src:url("OrotSebeol-SlabInk.woff2") format("woff2");font-display:swap}
+@font-face{font-family:"Orot Sebeol Song Ink";src:url("OrotSebeol-SongInk.woff2") format("woff2");font-display:swap}
+@font-face{font-family:"Orot Sebeol Sans Ink";src:url("OrotSebeol-SansInk.woff2") format("woff2");font-display:swap}
 @font-face{font-family:"Orot Nebeol Serif";src:url("OrotNebeol-Serif.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
 @font-face{font-family:"Orot Nebeol Serif";src:url("OrotNebeol-Serif-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
 @font-face{font-family:"Orot Nebeol Serif";src:url("OrotNebeol-Serif-Italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
@@ -32,3 +35,6 @@
 @font-face{font-family:"Orot Nebeol Sans";src:url("OrotNebeol-Sans-Italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
 @font-face{font-family:"Orot Nebeol Sans";src:url("OrotNebeol-Sans-BoldItalic.woff2") format("woff2");font-weight:700;font-style:italic;font-display:swap}
 @font-face{font-family:"Orot Nebeol Serif Ink";src:url("OrotNebeol-SerifInk.woff2") format("woff2");font-display:swap}
+@font-face{font-family:"Orot Nebeol Slab Ink";src:url("OrotNebeol-SlabInk.woff2") format("woff2");font-display:swap}
+@font-face{font-family:"Orot Nebeol Song Ink";src:url("OrotNebeol-SongInk.woff2") format("woff2");font-display:swap}
+@font-face{font-family:"Orot Nebeol Sans Ink";src:url("OrotNebeol-SansInk.woff2") format("woff2");font-display:swap}
