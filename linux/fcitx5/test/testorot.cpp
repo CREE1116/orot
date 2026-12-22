@@ -31,7 +31,7 @@ static void run(Instance *instance, bool model) {
     };
     auto type = [&](const std::string &letters) {
         for (char c : letters) {
-            FCITX_ASSERT(send(Key(std::string(1, c)))) << c;
+            FCITX_ASSERT(send(Key((c < 'a' ? "Shift+" : "") + std::string(1, c)))) << c;
         }
     };
     auto expect = [&](const char *text) {
