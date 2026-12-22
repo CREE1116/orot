@@ -6,7 +6,8 @@ use std::io::{BufRead, Write};
 
 fn main() {
     let path = std::env::args().nth(1).expect("모델 경로");
-    let model = Model::load_from_path(path).expect("모델");
+    let mut model = Model::load_from_path(path).expect("모델");
+    model.set_learning(false); // 앞 문제에서 배우면 문제 순서가 점수를 바꾼다
     let mut e = OrotEngine::with_advisor(ModelAdvisor::new(Some(model)));
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let mut session = String::new();

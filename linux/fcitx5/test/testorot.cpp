@@ -79,6 +79,26 @@ static void run(Instance *instance, bool model) {
         FCITX_ASSERT(send(space));
     }
 
+    // 두 번 쓴 섞인 말은 다음부터 한/영 키 없이도 나온다
+    if (model) {
+        for (int i = 0; i < 2; i++) {
+            expect("갤럭시");
+            type("roffjrtl");
+            FCITX_ASSERT(send(lang));
+            expect("S ");
+            type("S");
+            FCITX_ASSERT(send(space));
+            FCITX_ASSERT(send(lang));
+        }
+        expect("가 ");
+        type("rk");
+        FCITX_ASSERT(send(space));
+        expect("갤럭시S ");
+        type("roffjrtlS");
+        FCITX_ASSERT(send(space));
+        FCITX_ASSERT(send(lang)); // 영어로 끝난 낱말 뒤는 영문이므로 되돌린다
+    }
+
     // 한/영 전환은 모델이 없어도 된다
     FCITX_ASSERT(send(lang));
     if (model) {

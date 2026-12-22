@@ -342,17 +342,25 @@ mod tests {
     /// 쓴 말은 다음 낱말을 칠 때 배우고, 그 전에 지우면 배우지 않는다.
     #[test]
     fn learns_only_words_the_user_keeps() {
-        let words = |keys: &str, on: bool| {
+        let words = |keys: &str, on: bool, profile: AppProfile| {
             let mut model = Model::load_from_path(shipped()).unwrap();
             model.set_learning(on);
             let mut e = OrotEngine::with_advisor(ModelAdvisor::new(Some(model)));
+            e.set_app_profile(profile);
             type_keys(&mut e, keys);
             e.advisor().model.as_ref().unwrap().dump_personal()
         };
-        assert!(!words("dkssud dkssud ", true).contains("안녕"), "마지막 말은 아직 모른다");
-        assert!(words("dkssud dkssud gktpdy ", true).contains("WORD\t안녕\t2"));
-        assert!(!words("dkssud dkssud <gktpdy ", true).contains("안녕"), "지운 말은 배우지 않는다");
-        assert_eq!(words("dkssud dkssud gktpdy ", false), "", "켜지 않으면 배우지 않는다");
+        assert!(!words("dkssud dkssud ", true, AppProfile::Normal).contains("안녕"), "마지막 말은 아직 모른다");
+        assert!(words("dkssud dkssud gktpdy ", true, AppProfile::Normal).contains("WORD\t안녕\t2"));
+        assert!(!words("dkssud dkssud <gktpdy ", true, AppProfile::Normal).contains("안녕"), "지운 말은 배우지 않는다");
+        assert_eq!(words("dkssud dkssud gktpdy ", false, AppProfile::Normal), "", "끄면 배우지 않는다");
+        let split = words("roffjrtl|S| roffjrtl|S| dkssud ", true, AppProfile::Normal);
+        assert!(split.contains("WORD\t갤럭시s\t2"), "한/영 키로 나눠 친 말도 한 낱말이다: {split}");
+        let fixed = words("dir <<dkssud dir <<dkssud dir ", true, AppProfile::Normal);
+        assert!(fixed.contains("안녕\t2"), "다 지우고 다시 친 말은 배운다: {fixed}");
+        let piece = words("dkssudgktpdh <<dy dkssudgktpdh <<dy dkssud ", true, AppProfile::Normal);
+        assert!(!piece.contains("요"), "이어 친 조각은 배우지 않는다: {piece}");
+        assert_eq!(words("dkssud dkssud gktpdy ", true, AppProfile::Terminal), "", "터미널에서는 배우지 않는다");
     }
 
     /// 모든 플랫폼이 공유하는 기본 동작 시나리오.

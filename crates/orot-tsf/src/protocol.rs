@@ -30,6 +30,7 @@ pub struct Opts {
     pub double_tap_ms: u16,
     /// 이 앱은 영문 모드에서 자동 전환을 하지 않는다. 앱 이름을 보낸 `Hello`의 응답에서만 뜻이 있다.
     pub excluded: bool,
+    pub learn_words: bool,
 }
 
 impl Default for Opts {
@@ -43,6 +44,7 @@ impl Default for Opts {
             toggle_key: ToggleKey::DoubleTap,
             double_tap_ms: 320,
             excluded: false,
+            learn_words: true,
         }
     }
 }
@@ -65,6 +67,7 @@ impl Opts {
             | (self.excluded as u32) << 5
             | (self.toggle_key as u32) << 6
             | (self.double_tap_ms as u32) << 8
+            | (self.learn_words as u32) << 24
     }
 
     fn from_bits(b: u32) -> Self {
@@ -81,6 +84,8 @@ impl Opts {
                 _ => ToggleKey::Off,
             },
             double_tap_ms: (b >> 8) as u16,
+            // 이전 버전 데몬은 이 비트를 켜지 않으므로 모르는 요청을 받지 않는다
+            learn_words: b & 1 << 24 != 0,
         }
     }
 }
@@ -118,6 +123,14 @@ pub enum Request {
         intended: Mode,
         by_lang_key: bool,
         reason: SuggestionReason,
+    },
+    /// 확정한 말이 다음 말까지 남음
+    Accepted {
+        keys: Vec<KeyStroke>,
+        mode: Mode,
+        text: String,
+        prev: Option<String>,
+        auto: bool,
     },
 }
 
@@ -255,6 +268,14 @@ pub fn encode_request(req: &Request) -> String {
             *by_lang_key as u8,
             *reason as u8
         ),
+        Request::Accepted { keys, mode, text, prev, auto } => format!(
+            "A\t{}\t{}\t{}\t{}{}\n",
+            encode_keys(keys),
+            *mode as u8,
+            *auto as u8,
+            escape(text),
+            prev.as_ref().map_or(String::new(), |p| format!("\t{}", escape(p)))
+        ),
     }
 }
 
@@ -288,6 +309,13 @@ pub fn decode_request(line: &str) -> Option<Request> {
             intended: mode(m)?,
             by_lang_key: *by_lang_key == "1",
             reason: reason(r)?,
+        }),
+        ["A", keys, m, auto, text, prev @ ..] if prev.len() < 2 => Some(Request::Accepted {
+            keys: decode_keys(keys)?,
+            mode: mode(m)?,
+            text: unescape(text),
+            prev: prev.first().map(|p| unescape(p)),
+            auto: *auto == "1",
         }),
         _ => None,
     }
@@ -370,6 +398,8 @@ mod tests {
                 prev: vec![PrevWord { text: "앞말".into(), mode: Mode::Korean }],
             },
             Request::Tail { keys: "odp".into() },
+            Request::Accepted { keys: keys.clone(), mode: Mode::Korean, text: "탭\t끝".into(), prev: Some("앞말".into()), auto: true },
+            Request::Accepted { keys: keys.clone(), mode: Mode::English, text: "a".into(), prev: None, auto: false },
             Request::Reverted {
                 keys,
                 intended: Mode::Korean,

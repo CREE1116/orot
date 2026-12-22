@@ -1145,7 +1145,7 @@ impl V6Decoder {
     pub fn clear_personal(&mut self) {
         self.user_guard.clear();
         self.user.clear();
-        self.set_learning(self.user.on);
+        self.forget_recent();
     }
 
     pub fn model_label(&self) -> String {

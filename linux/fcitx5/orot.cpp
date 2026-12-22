@@ -2,6 +2,7 @@
 #include "orot.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -44,6 +45,8 @@ FCITX_CONFIGURATION(
                             "수동 모드 (한/영 키 2연타로 전환)", false};
     Option<bool> autoSwitch{this, "AutoSwitch", "자동 한/영 전환", true};
     Option<bool> typoFix{this, "TypoFix", "두벌식 오타 교정", true};
+    Option<bool> learnWords{this, "LearnWords",
+                            "자주 쓰는 말 배우기 (이 컴퓨터에만 저장)", true};
     Option<bool> escToEnglish{this, "EscToEnglish", "ESC로 영문 전환", true};
     Option<bool> backtickInKorean{this, "BacktickInKorean",
                                   "한글 모드에서도 ` 입력", true};);
@@ -55,6 +58,20 @@ std::filesystem::path userDir() {
     }
     const char *home = std::getenv("HOME");
     return std::filesystem::path(home ? home : ".") / ".local/share/orot";
+}
+
+// 터미널에서는 어절마다 바로 확정하고 배우지 않는다. 비밀번호를 묻는 중인지 알 수 없다
+// shortcut: 프로그램 이름을 주지 않는 Wayland 앱은 가려내지 못한다. 그런 터미널이 확인되면 늘린다
+bool isTerminal(std::string program) {
+    std::transform(program.begin(), program.end(), program.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    for (const char *name : {"term", "konsole", "kitty", "alacritty", "ghostty", "tilix",
+                             "ptyxis", "kgx", "foot", "guake", "yakuake", "warp"}) {
+        if (program.find(name) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
 }
 
 class OrotEngine final : public InputMethodEngineV2 {
@@ -100,8 +117,11 @@ public:
         }
     }
 
-    void activate(const InputMethodEntry &, InputContextEvent &) override {
+    void activate(const InputMethodEntry &, InputContextEvent &event) override {
         needsContext_ = true;
+        orot_engine_set_app_profile(engine_.get(), isTerminal(event.inputContext()->program())
+                                                       ? OROT_PROFILE_TERMINAL
+                                                       : OROT_PROFILE_NORMAL);
     }
 
     void deactivate(const InputMethodEntry &entry, InputContextEvent &event) override {
@@ -163,6 +183,7 @@ private:
         const bool manual = *config_.manualMode;
         orot_engine_set_ml_options(engine_.get(), !manual && *config_.autoSwitch,
                                    !manual && *config_.typoFix, false);
+        orot_engine_set_learning(engine_.get(), *config_.learnWords);
         orot_engine_set_esc_to_english(engine_.get(), *config_.escToEnglish);
     }
 

@@ -56,6 +56,10 @@ try {
   Click 103
   Check ((Ini) -match "typo_fix=0") "오타 교정 끄기가 저장된다"
   Check (((Bits "x.exe") -band 4) -eq 0) "입력기가 받는 설정도 바뀐다"
+  Click 119
+  Check ((Ini) -match "learn_words=0") "자주 쓰는 말 배우기를 끌 수 있다"
+  Click 119
+  Check ((Ini) -match "learn_words=1") "다시 켤 수 있다"
 
   [void][W]::SetText([W]::GetDlgItem($win, 109), 0xC, [IntPtr]::Zero, "C:\Apps\Code.exe")
   Click 110

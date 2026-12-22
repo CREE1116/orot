@@ -18,8 +18,7 @@ use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
-#[cfg(windows)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use orot_advisor::{Model, ModelAdvisor};
 use orot_core::{Advisor, AdvisorContext, Feedback, Mode, Suggestion, SuggestionReason};
@@ -44,6 +43,7 @@ impl Config {
                 "manual_mode" => c.opts.manual_mode = on,
                 "auto_switch" => c.opts.auto_switch = on,
                 "typo_fix" => c.opts.typo_fix = on,
+                "learn_words" => c.opts.learn_words = on,
                 "esc_to_english" => c.opts.esc_to_english = on,
                 "caps_double" => c.opts.caps_double = on,
                 "toggle_key" => {
@@ -68,10 +68,11 @@ impl Config {
     fn to_ini(&self) -> String {
         let o = &self.opts;
         format!(
-            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nesc_to_english={}\ncaps_double={}\ntoggle_key={}\ndouble_tap_ms={}\nexcluded={}\n",
+            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nlearn_words={}\nesc_to_english={}\ncaps_double={}\ntoggle_key={}\ndouble_tap_ms={}\nexcluded={}\n",
             u8::from(o.manual_mode),
             u8::from(o.auto_switch),
             u8::from(o.typo_fix),
+            u8::from(o.learn_words),
             u8::from(o.esc_to_english),
             u8::from(o.caps_double),
             match o.toggle_key {
@@ -94,8 +95,11 @@ fn exe_name(input: &str) -> Option<String> {
     Some(if name.ends_with(".exe") { name } else { name + ".exe" })
 }
 
-/// `키\t한글\t영문` 횟수를 `키\t무엇을 유지하는지`로 바꾼다.
+/// `WORD\t낱말\t횟수`는 `낱말\t몇 번`으로, `키\t한글\t영문` 횟수는 `키\t무엇을 유지하는지`로 바꾼다.
 fn learned_row(line: &str) -> Option<String> {
+    if let Some((word, n)) = line.strip_prefix("WORD\t").and_then(|l| l.split_once('\t')) {
+        return Some(format!("{word}\t{n}번"));
+    }
     let mut parts = line.split('\t');
     let key = parts.next()?;
     let ko = parts.next()?.parse::<f64>().ok()? > 0.0;
@@ -111,6 +115,7 @@ fn learned_row(line: &str) -> Option<String> {
 struct Daemon {
     advisor: Mutex<ModelAdvisor>,
     personal_path: Option<PathBuf>,
+    saved_at: Mutex<Option<Instant>>,
     config: Mutex<Config>,
     config_path: Option<PathBuf>,
 }
@@ -139,6 +144,16 @@ impl Daemon {
     fn save_personal(&self, adv: &ModelAdvisor) {
         if let (Some(m), Some(p)) = (&adv.model, &self.personal_path) {
             let _ = m.save_personal(p);
+        }
+        *self.saved_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+
+    /// 낱말마다 디스크에 쓰지 않는다
+    fn save_personal_sometimes(&self, adv: &ModelAdvisor) {
+        const EVERY: Duration = Duration::from_secs(20);
+        let last = *self.saved_at.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_none_or(|t| t.elapsed() >= EVERY) {
+            self.save_personal(adv);
         }
     }
 
@@ -229,6 +244,11 @@ impl Daemon {
                 });
                 self.save_personal(&adv);
             }
+            Request::Accepted { keys, mode, text, prev, auto } => {
+                let mut adv = self.ready_advisor();
+                adv.feedback(Feedback::Accepted { keys, mode, text, prev, was_auto_changed: auto });
+                self.save_personal_sometimes(&adv);
+            }
         }
         reply.opts = Opts { excluded, ..self.config().opts };
         Some(encode_response(&reply))
@@ -240,6 +260,9 @@ impl Daemon {
         let mut adv = self.advisor();
         adv.auto_switch = opts.auto();
         adv.typo_fix = opts.typo();
+        if let Some(m) = adv.model.as_mut() {
+            m.set_learning(opts.learn_words);
+        }
         adv
     }
 }
@@ -503,6 +526,7 @@ fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
                                     ..Default::default()
                                 };
                                 let _ = Shell_NotifyIconW(NIM_DELETE, &mut nid);
+                                d.save_personal(&d.advisor());
                                 PostQuitMessage(0);
                                 std::process::exit(0);
                             }
@@ -696,6 +720,7 @@ fn main() {
     let daemon = Arc::new(Daemon {
         advisor: Mutex::new(ModelAdvisor::new(model)),
         personal_path,
+        saved_at: Mutex::new(None),
         config: Mutex::new(config),
         config_path,
     });
@@ -746,6 +771,7 @@ mod tests {
         Daemon {
             advisor: Mutex::new(ModelAdvisor::new(model)),
             personal_path: None,
+            saved_at: Mutex::new(None),
             config: Mutex::new(config),
             config_path: None,
         }
@@ -778,6 +804,27 @@ mod tests {
             got += &c.handle_key(KeyEvent::Enter).commit.unwrap_or_default();
             assert_eq!(got, want);
         }
+    }
+
+    /// 앱에서 확정한 말이 데몬까지 가서 배워지고, 끄면 멈춘다.
+    #[test]
+    fn words_typed_in_the_app_are_learned_by_the_daemon() {
+        static D: std::sync::OnceLock<Daemon> = std::sync::OnceLock::new();
+        let d = D.get_or_init(|| daemon(Some(Model::load_from_path(SHIPPED).unwrap()), Config::default()));
+        let type_all = |keys: &str| {
+            let mut c = orot_tsf::client::Client::new(|l| D.get()?.respond(l));
+            c.refresh_opts();
+            for ch in keys.chars() {
+                c.handle_key(if ch == ' ' { KeyEvent::Space } else { KeyEvent::Letter(KeyStroke::new(ch, false)) });
+            }
+        };
+        type_all("dkssud dkssud gktpdy ");
+        assert!(d.learned_words().contains(&"안녕\t2번".to_string()), "{:?}", d.learned_words());
+        d.forget(Some("안녕"));
+        assert!(d.learned_words().is_empty());
+        d.update(|c| c.opts.learn_words = false);
+        type_all("dkssud dkssud gktpdy ");
+        assert!(d.learned_words().is_empty());
     }
 
     #[test]

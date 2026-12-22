@@ -25,6 +25,6 @@ fcitx5 -r -d
 ## 파일
 
 - `~/.local/share/orot/model.orot`: 있으면 설치된 모델 대신 사용 (Fcitx5 재시작 시 적용)
-- `~/.local/share/orot/personal.tsv`: 배운 단어. 이 컴퓨터에만 저장됩니다.
+- `~/.local/share/orot/personal.tsv`: 자주 쓰는 말과 되돌린 말. 이 컴퓨터에만 저장됩니다. 설정에서 배우기를 끌 수 있고, 모두 지우려면 Fcitx5를 끈 뒤 이 파일을 지웁니다.
 
 모델 파일이 없거나 깨져도 두벌식 입력과 한/영 전환은 계속 됩니다.

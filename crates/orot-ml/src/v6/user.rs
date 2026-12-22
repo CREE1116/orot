@@ -14,7 +14,6 @@ const MIN_COUNT: f32 = 2.0;
 const HALVE_AT: f32 = 20_000.0;
 const MAX_CHARS: usize = 40;
 
-#[derive(Default)]
 pub(super) struct UserCounts {
     pub on: bool,
     words: FastMap<String, f32>,
@@ -22,6 +21,13 @@ pub(super) struct UserCounts {
     /// `앞말 뒷말`, `앞말 `, ` 뒷말` → 횟수
     pairs: FastMap<String, f32>,
     pair_total: f32,
+}
+
+/// 어느 OS에서나 배우는 것이 기본이다. 셸은 끄는 스위치만 잇는다
+impl Default for UserCounts {
+    fn default() -> Self {
+        Self { on: true, words: FastMap::default(), total: 0.0, pairs: FastMap::default(), pair_total: 0.0 }
+    }
 }
 
 fn is_tail(l: &str) -> bool {
@@ -111,11 +117,13 @@ impl UserCounts {
 
 impl V6Decoder {
     pub fn set_learning(&mut self, on: bool) {
-        self.user.on = on;
-        self.forget_recent();
+        if self.user.on != on {
+            self.user.on = on;
+            self.forget_recent();
+        }
     }
 
-    fn forget_recent(&mut self) {
+    pub(super) fn forget_recent(&mut self) {
         self.recent.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
@@ -232,9 +240,7 @@ mod tests {
     use super::*;
 
     fn model() -> V6Decoder {
-        let mut m = V6Decoder::load_from_path(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/model.orot")).unwrap();
-        m.set_learning(true);
-        m
+        V6Decoder::load_from_path(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/model.orot")).unwrap()
     }
 
     fn read(m: &V6Decoder, keys: &str, mode: Mode) -> String {

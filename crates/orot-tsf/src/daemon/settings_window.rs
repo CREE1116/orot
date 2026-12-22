@@ -76,18 +76,20 @@ const MODEL: i32 = 115;
 const UPDATE: i32 = 116;
 const APPS_EMPTY: i32 = 117;
 const WORDS_EMPTY: i32 = 118;
+const LEARN_WORDS: i32 = 119;
 // 글자만 있는 칸: 카드 위 본문, 카드 위 설명, 카드 밖
 const LABEL: i32 = -1;
 const NOTE: i32 = -2;
 const OUTSIDE: i32 = -3;
 
 /// 줄 전체가 토글인 체크박스와 그 설명
-const TOGGLES: [(i32, i32, &str, &str); 5] = [
+const TOGGLES: [(i32, i32, &str, &str); 6] = [
     (AUTO_MODE, 100, "자동 모드", "끄면 한/영 키로만 바꿉니다"),
     (AUTO_SWITCH, 152, "자동 한/영 전환", "dkssud을 치면 안녕으로 바꿉니다"),
     (TYPO_FIX, 204, "두벌식 오타 교정", "Shift가 밀리거나 순서가 바뀐 것을 바로잡습니다"),
-    (ESC_ENGLISH, 404, "ESC를 누르면 영문으로", "Vim이나 IDE를 쓸 때 편합니다"),
-    (CAPS_DOUBLE, 456, "Caps Lock으로 쌍자음", "켜져 있는 동안 ㄱ을 ㄲ으로 칩니다"),
+    (LEARN_WORDS, 256, "자주 쓰는 말 배우기", "두 번 이상 쓴 말을 이 PC에만 기억합니다"),
+    (ESC_ENGLISH, 456, "ESC를 누르면 영문으로", "Vim이나 IDE를 쓸 때 편합니다"),
+    (CAPS_DOUBLE, 508, "Caps Lock으로 쌍자음", "켜져 있는 동안 ㄱ을 ㄲ으로 칩니다"),
 ];
 const ROW: i32 = 52;
 const COL: i32 = 356;
@@ -95,15 +97,15 @@ const LEFT: i32 = 20;
 const RIGHT: i32 = 392;
 /// 흰 카드와 그 안의 목록 테두리 (x, y, 너비, 높이)
 const CARDS: [(i32, i32, i32, i32); 6] = [
-    (LEFT, 100, COL, ROW * 5),
-    (LEFT, 404, COL, ROW * 2),
+    (LEFT, 100, COL, ROW * 6),
+    (LEFT, 456, COL, ROW * 2),
     (RIGHT, 100, COL, 204),
-    (RIGHT, 344, COL, 164),
+    (RIGHT, 344, COL, 216),
     (RIGHT + 14, 136, COL - 28, 112),
-    (RIGHT + 14, 380, COL - 28, 76),
+    (RIGHT + 14, 380, COL - 28, 128),
 ];
 /// 카드 안에서 줄을 나누는 선의 y
-const DIVIDERS: [i32; 5] = [152, 204, 256, 308, 456];
+const DIVIDERS: [i32; 6] = [152, 204, 256, 308, 360, 508];
 
 const TOGGLE_KEYS: [(ToggleKey, &str); 3] = [
     (ToggleKey::DoubleTap, "한/영 두 번 누르기"),
@@ -161,7 +163,7 @@ pub unsafe fn open() {
         left: 0,
         top: 0,
         right: px(RIGHT + COL + LEFT, dpi),
-        bottom: px(528, dpi),
+        bottom: px(580, dpi),
     };
     let _ = AdjustWindowRectExForDpi(&mut r, style, false, WINDOW_EX_STYLE(0), dpi);
     let (w, h) = (r.right - r.left, r.bottom - r.top);
@@ -272,13 +274,14 @@ unsafe fn build(hwnd: HWND, dpi: u32) {
     toggle(0);
     toggle(1);
     toggle(2);
-    add(STATIC, "자동 모드 켜고 끄는 키", 0, LABEL, LEFT + 14, 272, 160, 20, BODY);
-    add(COMBO, "", select, TOGGLE_KEY, LEFT + 182, 268, 160, 200, BODY);
-    add(STATIC, "두 번 누르는 속도", 0, LABEL, LEFT + 14, 324, 160, 20, BODY);
-    add(COMBO, "", select, DOUBLE_TAP, LEFT + 182, 320, 160, 200, BODY);
-    add(STATIC, "키", 0, OUTSIDE, LEFT, 378, COL, 20, SECTION);
     toggle(3);
+    add(STATIC, "자동 모드 켜고 끄는 키", 0, LABEL, LEFT + 14, 324, 160, 20, BODY);
+    add(COMBO, "", select, TOGGLE_KEY, LEFT + 182, 320, 160, 200, BODY);
+    add(STATIC, "두 번 누르는 속도", 0, LABEL, LEFT + 14, 376, 160, 20, BODY);
+    add(COMBO, "", select, DOUBLE_TAP, LEFT + 182, 372, 160, 200, BODY);
+    add(STATIC, "키", 0, OUTSIDE, LEFT, 430, COL, 20, SECTION);
     toggle(4);
+    toggle(5);
 
     let (x, w) = (RIGHT + 14, COL - 28);
     add(STATIC, "한글로 바꾸지 않을 앱", 0, OUTSIDE, RIGHT, 74, COL, 20, SECTION);
@@ -289,12 +292,12 @@ unsafe fn build(hwnd: HWND, dpi: u32) {
     add(BUTTON, "추가", tab, APP_ADD, x + 192, 259, 64, 30, BODY);
     add(BUTTON, "삭제", tab, APP_REMOVE, x + 264, 259, 64, 30, BODY);
 
-    add(STATIC, "바꾸지 않을 단어", 0, OUTSIDE, RIGHT, 318, COL, 20, SECTION);
-    add(STATIC, "변환을 되돌린 단어를 기억해 다음부터 그대로 둡니다.", 0, NOTE, x, 356, w, 18, SMALL);
-    add(LIST, "", list, WORDS, x + 4, 384, w - 8, 68, BODY);
-    add(STATIC, "아직 없습니다", middle, WORDS_EMPTY, x + 4, 384, w - 8, 68, SMALL);
-    add(BUTTON, "모두 지우기", tab, WORD_CLEAR, x + 156, 467, 100, 30, BODY);
-    add(BUTTON, "삭제", tab, WORD_REMOVE, x + 264, 467, 64, 30, BODY);
+    add(STATIC, "배운 단어", 0, OUTSIDE, RIGHT, 318, COL, 20, SECTION);
+    add(STATIC, "자주 쓰는 말과, 변환을 되돌려 그대로 둘 말입니다.", 0, NOTE, x, 356, w, 18, SMALL);
+    add(LIST, "", list, WORDS, x + 4, 384, w - 8, 120, BODY);
+    add(STATIC, "아직 없습니다", middle, WORDS_EMPTY, x + 4, 384, w - 8, 120, SMALL);
+    add(BUTTON, "모두 지우기", tab, WORD_CLEAR, x + 156, 519, 100, 30, BODY);
+    add(BUTTON, "삭제", tab, WORD_REMOVE, x + 264, 519, 64, 30, BODY);
 
     add(STATIC, "", right, MODEL, LEFT + 200, 28, 368, 18, SMALL);
     add(BUTTON, "", tab, UPDATE, RIGHT + COL - 148, 21, 148, 30, BODY);
@@ -507,6 +510,7 @@ unsafe fn refresh(hwnd: HWND) {
         (AUTO_MODE, !o.manual_mode),
         (AUTO_SWITCH, o.auto_switch),
         (TYPO_FIX, o.typo_fix),
+        (LEARN_WORDS, o.learn_words),
         (ESC_ENGLISH, o.esc_to_english),
         (CAPS_DOUBLE, o.caps_double),
     ] {
@@ -583,6 +587,7 @@ unsafe fn on_command(hwnd: HWND, id: i32, code: u32) {
         (AUTO_MODE, BN_CLICKED) => d.update(|c| c.opts.manual_mode = !checked()),
         (AUTO_SWITCH, BN_CLICKED) => d.update(|c| c.opts.auto_switch = checked()),
         (TYPO_FIX, BN_CLICKED) => d.update(|c| c.opts.typo_fix = checked()),
+        (LEARN_WORDS, BN_CLICKED) => d.update(|c| c.opts.learn_words = checked()),
         (ESC_ENGLISH, BN_CLICKED) => d.update(|c| c.opts.esc_to_english = checked()),
         (CAPS_DOUBLE, BN_CLICKED) => d.update(|c| c.opts.caps_double = checked()),
         (TOGGLE_KEY, CBN_SELCHANGE) => {

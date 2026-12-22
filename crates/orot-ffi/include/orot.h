@@ -25,6 +25,12 @@ enum {
 };
 
 enum {
+    OROT_PROFILE_NORMAL = 0,
+    OROT_PROFILE_ELECTRON = 1,
+    OROT_PROFILE_TERMINAL = 2
+};
+
+enum {
     OROT_APP_NORMAL = 0,
     OROT_APP_ELECTRON = 1,
     OROT_APP_TERMINAL = 2

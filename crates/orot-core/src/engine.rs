@@ -50,6 +50,10 @@ pub struct OrotEngine<A: Advisor = NoopAdvisor> {
     prev_words: VecDeque<PrevWord>,
     /// 방금 확정한 어절의 `Accepted`. 다음 어절까지 남아 있어야 모델에 알린다
     unconfirmed: Option<Feedback>,
+    /// 다음 어절이 띄어쓰기 없이 `unconfirmed`에 이어진다 (갤럭시 + 한/영 + S)
+    glued: bool,
+    /// 확정한 말을 지우는 중이면, 그 말과 띄어쓰기를 다 지우기까지 남은 글자 수
+    erase_left: Option<isize>,
     /// Caps Lock 길게 누르기(0.5초) 시 직전 한/영 전환을 되돌리기 위한 스냅샷
     lang_switch_undo: Option<(Mode, bool, Option<String>, Option<(SuggestionReason, Mode)>)>,
     /// ESC 누르면 영문 전환 여부
@@ -87,6 +91,8 @@ impl<A: Advisor> OrotEngine<A> {
             erased_from: None,
             prev_words: VecDeque::with_capacity(MAX_PREV_WORDS),
             unconfirmed: None,
+            glued: false,
+            erase_left: None,
             lang_switch_undo: None,
             esc_to_english: true,
             advisor,
@@ -218,6 +224,8 @@ impl<A: Advisor> OrotEngine<A> {
     /// 앱이 조합을 스스로 끝낸 뒤 엔진 상태만 비운다. 글자는 이미 앱에 있으므로 모델에도 묻지 않는다.
     pub fn abandon(&mut self) {
         self.commit_internal(false);
+        self.glued = false;
+        self.erase_left = None;
         self.held.clear();
         self.after_connector = false;
         self.prev_words.clear();
@@ -228,6 +236,8 @@ impl<A: Advisor> OrotEngine<A> {
     pub fn force_commit(&mut self) -> EngineOutput {
         let committed = self.commit_internal(true);
         let committed = self.release_held(committed);
+        self.glued = false;
+        self.erase_left = None;
         self.prev_words.clear();
         self.after_connector = false;
         self.manual_switch = false;
@@ -267,6 +277,10 @@ impl<A: Advisor> OrotEngine<A> {
         }
         if !matches!(event, KeyEvent::Letter(_) | KeyEvent::Backspace) && !self.word_active() {
             self.after_connector = false;
+            if event != KeyEvent::LangSwitch {
+                self.glued = false;
+                self.erase_left = None;
+            }
         }
         // 경계 키는 앞말과 모드를 바꾸므로, 미뤄 둔 어절은 그 전에 정한다
         let shown_mode = self.mode;
@@ -692,7 +706,12 @@ impl<A: Advisor> OrotEngine<A> {
 
     fn handle_backspace(&mut self) -> EngineOutput {
         if !self.word_active() {
-            self.unconfirmed = None; // 방금 쓴 말을 지우고 있다
+            let left = self.erase_left.unwrap_or(match self.unconfirmed.take() {
+                Some(Feedback::Accepted { text, .. }) => text.chars().count() as isize + 1,
+                _ => 0,
+            });
+            self.erase_left = Some(left - 1);
+            self.glued = false;
             return EngineOutput {
                 commit: None,
                 preedit: String::new(),
@@ -814,6 +833,7 @@ impl<A: Advisor> OrotEngine<A> {
 
         // 일반 입력 중 한영 키: 앞부분을 그대로 확정하고 여기부터 반대 언어로 전환
         let committed = self.commit_internal(false);
+        self.glued = true;
         self.mode = new_mode;
         self.manual_switch = true;
         EngineOutput {
@@ -902,18 +922,7 @@ impl<A: Advisor> OrotEngine<A> {
             return None;
         }
 
-        if let Some(kept) = self.unconfirmed.take() {
-            self.advisor.feedback(kept);
-        }
-        if !keys.is_empty() {
-            self.unconfirmed = Some(Feedback::Accepted {
-                keys,
-                text: final_text.clone(),
-                mode: self.mode,
-                prev: self.prev_words.back().map(|p| p.text.clone()),
-                was_auto_changed: was_auto,
-            });
-        }
+        self.note_accepted(keys, &final_text, was_auto);
 
         if self.prev_words.len() == MAX_PREV_WORDS {
             self.prev_words.pop_front();
@@ -926,6 +935,33 @@ impl<A: Advisor> OrotEngine<A> {
         self.prev_words.push_back(word);
 
         Some(final_text)
+    }
+
+    /// 앞서 확정한 어절이 남아 있음을 모델에 알리고, 지금 어절은 다음 어절까지 기다린다.
+    fn note_accepted(&mut self, keys: Vec<KeyStroke>, text: &str, was_auto_changed: bool) {
+        // 확정한 말을 일부만 지우고 이어 친 조각은 낱말이 아니다
+        let fragment = self.erase_left.take().is_some_and(|n| n != 0);
+        if std::mem::take(&mut self.glued) {
+            if let Some(Feedback::Accepted { keys: k, text: t, mode, .. }) = &mut self.unconfirmed {
+                k.extend(keys);
+                t.push_str(text);
+                *mode = self.mode;
+            }
+            return;
+        }
+        if let Some(kept) = self.unconfirmed.take() {
+            self.advisor.feedback(kept);
+        }
+        // 터미널은 비밀번호를 묻는 중인지 알려 주지 않으므로 배우지 않는다
+        if !fragment && !keys.is_empty() && self.app_profile != AppProfile::Terminal {
+            self.unconfirmed = Some(Feedback::Accepted {
+                keys,
+                text: text.to_string(),
+                mode: self.mode,
+                prev: self.prev_words.back().map(|p| p.text.clone()),
+                was_auto_changed,
+            });
+        }
     }
 
     fn record_diag(&mut self, event: &'static str, out: &EngineOutput) {

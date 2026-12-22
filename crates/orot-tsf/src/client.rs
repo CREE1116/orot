@@ -125,8 +125,10 @@ impl Advisor for RemoteAdvisor {
 
     fn feedback(&mut self, signal: Feedback) {
         let req = match signal {
-            // v6은 수락 신호를 쓰지 않으므로 왕복을 아낀다
-            Feedback::Accepted { .. } => return,
+            Feedback::Accepted { .. } if !self.opts.learn_words || !self.active() => return,
+            Feedback::Accepted { keys, text, mode, prev, was_auto_changed: auto } => {
+                Request::Accepted { keys, mode, text, prev, auto }
+            }
             Feedback::RevertedByLangKey {
                 keys,
                 expected_mode,
