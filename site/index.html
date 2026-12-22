@@ -669,16 +669,33 @@ brew install --cask orot</pre>
       return ch;
     }
 
+    // 받으면서 진행률을 보여 준다. 압축을 못 푸는 옛 브라우저는 큰 파일을 그대로 받는다
+    async function fetchModel() {
+      const gz = 'DecompressionStream' in window;
+      const res = await fetch(gz ? 'assets/model.web.gz?v=1' : 'assets/model.orot?v=66');
+      if (!res.ok) throw new Error('assets');
+      const total = Number(res.headers.get('content-length'));
+      let got = 0;
+      const body = res.body.pipeThrough(new TransformStream({
+        transform(chunk, out) {
+          got += chunk.length;
+          if (total) playStatus.textContent = `${lang === 'ko' ? '준비 중…' : 'Getting ready…'} ${Math.min(99, Math.floor(got / total * 100))}%`;
+          out.enqueue(chunk);
+        }
+      }));
+      const bytes = gz ? body.pipeThrough(new DecompressionStream('gzip')) : body;
+      return new Uint8Array(await new Response(bytes).arrayBuffer());
+    }
+
     async function loadOrot() {
       if (wasmLoading) return wasmLoading;
       wasmLoading = (async () => {
         try {
           playStatus.textContent = lang === 'ko' ? '준비 중…' : 'Getting ready…';
-          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm?v=67'), fetch('assets/model.orot?v=66')]);
-          if (!wasmRes.ok || !modelRes.ok) throw new Error('assets');
+          const [wasmRes, model] = await Promise.all([fetch('assets/orot.wasm?v=68'), fetchModel()]);
+          if (!wasmRes.ok) throw new Error('assets');
           const { instance } = await WebAssembly.instantiate(await wasmRes.arrayBuffer(), {});
           wasm = instance.exports;
-          const model = new Uint8Array(await modelRes.arrayBuffer());
           const ptr = wasm.wasm_alloc(model.length);
           new Uint8Array(wasm.memory.buffer, ptr, model.length).set(model);
           const rc = wasm.wasm_init(ptr, model.length);

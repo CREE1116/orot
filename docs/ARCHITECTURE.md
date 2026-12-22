@@ -14,7 +14,7 @@
 | `crates/orot-advisor/` | `orot-core`와 `orot-ml`을 잇는 공용 어댑터. 모델 로드·핫스왑·패닉 차단. |
 | `crates/orot-tsf/` | Windows TSF DLL(`tsf_com.rs`, `client.rs`)과 모델 데몬(`src/daemon/`: 설정 창, 업데이트). |
 | `linux/fcitx5/` | Linux Fcitx5 애드온. |
-| `crates/orot-wasm/` | 브라우저 체험판용 WebAssembly 빌드(`site/assets/orot.wasm`). |
+| `crates/orot-wasm/` | 브라우저 체험판용 WebAssembly 빌드(`site/assets/orot.wasm`). 모델은 `ml/scripts/pack_web.py`로 작게 묶은 `model.web.gz`(4.2 MB)를 받는다. |
 | `macos/OrotIM/` | 얇은 Swift `InputMethodKit` 셸 (`main.swift`, `EngineBridge.swift`, `HID.swift`, `AppDetector.swift`, `SettingsStore.swift`, `StatusBar.swift`, `LearnedWordsWindow.swift`, `Onboarding.swift`, `UpdateChecker.swift`, `Installer.swift`). |
 | `macos/build.sh` | `orot-ffi` 릴리즈 빌드 + `OrotIM.app` 번들 조립 + `swiftc` 링크 + ad-hoc 코드 서명. |
 | `macos/install.sh` | `~/Library/Input Methods/OrotIM.app` 설치 + `lsregister` + `TISRegisterInputSource` + `TextInputMenuAgent` 재시작. |
