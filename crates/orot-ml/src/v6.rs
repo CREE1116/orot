@@ -9,12 +9,18 @@
 //!       7피처 Softmax CRF + Bayes Risk 문턱으로 정상어 훼손(오탐)과 환각(삽입)을 원천 차단.
 
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::channel::key_geom;
 use crate::hangul::{choseong_to_keys, keys_to_hangul, shift_pair, text_to_keys};
 use crate::lang_pack::{logaddexp, FastMap, FastSet, SyllableLm, LN_2};
+use crate::mmap_store::{
+    MappedBuf, StaticCtx34Table, StaticU32F32Table, StaticVocabTable, OROT3_HEADER_SIZE,
+    OROT3_MAGIC, OROT3_SECTIONS, OROT3_VERSION, SEC_EN_CTX34, SEC_EN_GRAMS35, SEC_EN_VOCAB,
+    SEC_KO_CTX34, SEC_KO_GRAMS35, SEC_KO_VOCAB, SEC_META, SEC_SYLL,
+};
 use crate::types::{
     Advisor, AdvisorContext, Feedback, KeyStroke, Mode, ScoreBreakdown, Suggestion,
     SuggestionReason,
@@ -90,43 +96,65 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     h
 }
 
-/// FNV-1a 64-bit 해시 기반 어휘 사전 (String 힙 할당 0, SIMD HashMap O(1) 조회).
-struct CompactVocab {
-    map: FastMap<u64, f32>,
+/// FNV-1a 64-bit 해시 기반 어휘 사전 (orot/2 Owned FastMap 또는 orot/3 Zero-Copy mmap 정적 테이블).
+enum CompactVocab {
+    Owned(FastMap<u64, f32>),
+    Mapped(StaticVocabTable),
 }
 
 impl CompactVocab {
     fn with_capacity(cap: usize) -> Self {
-        Self {
-            map: FastMap::with_capacity_and_hasher(cap, Default::default()),
-        }
+        Self::Owned(FastMap::with_capacity_and_hasher(cap, Default::default()))
     }
 
     #[inline]
     fn insert(&mut self, word: &str, val: f32) {
-        self.map.insert(fnv1a_64(word.as_bytes()), val);
+        if let Self::Owned(map) = self {
+            map.insert(fnv1a_64(word.as_bytes()), val);
+        }
     }
 
     #[inline]
-    fn get(&self, word: &str) -> Option<&f32> {
-        self.map.get(&fnv1a_64(word.as_bytes()))
+    fn get(&self, word: &str) -> Option<f32> {
+        let h = fnv1a_64(word.as_bytes());
+        match self {
+            Self::Owned(map) => map.get(&h).copied(),
+            Self::Mapped(tbl) => tbl.get(h),
+        }
     }
 
     #[inline]
     fn contains_key(&self, word: &str) -> bool {
-        self.map.contains_key(&fnv1a_64(word.as_bytes()))
+        self.get(word).is_some()
+    }
+
+    fn export_entries(&self) -> Vec<(u64, f32)> {
+        match self {
+            Self::Owned(map) => map.iter().map(|(&k, &v)| (k, v)).collect(),
+            Self::Mapped(_) => Vec::new(),
+        }
     }
 }
 
-/// Witten-Bell 키 5-gram (L1 직렬 1~2-gram + 3~5-gram SIMD FastMap).
+enum Grams35Store {
+    Owned(FastMap<u32, f32>),
+    Mapped(StaticU32F32Table),
+}
+
+enum Ctx34Store {
+    Owned(FastMap<u32, (f32, f32)>),
+    Mapped(StaticCtx34Table),
+}
+
+/// Witten-Bell 키 5-gram (L1 직렬 1~2-gram + 3~5-gram Owned FastMap 또는 Zero-Copy mmap 정적 테이블).
 pub struct Key5Lm {
     ctx0: (f32, f32),
     uni: [f32; SYM_CARD],
     ctx1: [(f32, f32); SYM_CARD],
     bi: Vec<f32>,          // SYM_CARD * SYM_CARD (6 KB, L1)
     ctx2: Vec<(f32, f32)>, // SYM_CARD * SYM_CARD (12 KB, L1)
-    grams35: FastMap<u32, f32>,
-    ctx34: FastMap<u32, (f32, f32)>,
+    grams35: Grams35Store,
+    ctx34: Ctx34Store,
     vocab_size: f32,
 }
 
@@ -138,8 +166,14 @@ impl Key5Lm {
             ctx1: [(0.0, 0.0); SYM_CARD],
             bi: vec![0.0; SYM_CARD * SYM_CARD],
             ctx2: vec![(0.0, 0.0); SYM_CARD * SYM_CARD],
-            grams35: FastMap::with_capacity_and_hasher(gram_cap, Default::default()),
-            ctx34: FastMap::with_capacity_and_hasher(ctx_cap, Default::default()),
+            grams35: Grams35Store::Owned(FastMap::with_capacity_and_hasher(
+                gram_cap,
+                Default::default(),
+            )),
+            ctx34: Ctx34Store::Owned(FastMap::with_capacity_and_hasher(
+                ctx_cap,
+                Default::default(),
+            )),
             vocab_size: 30.0,
         }
     }
@@ -171,12 +205,18 @@ impl Key5Lm {
                 self.ctx2[idx].0 += val;
                 self.ctx2[idx].1 += 1.0;
             }
-            self.grams35.insert(gk, val);
+            if let Grams35Store::Owned(ref mut map) = self.grams35 {
+                map.insert(gk, val);
+            }
         } else {
-            let e = self.ctx34.entry(ck).or_insert((0.0, 0.0));
-            e.0 += val;
-            e.1 += 1.0;
-            self.grams35.insert(gk, val);
+            if let Ctx34Store::Owned(ref mut map) = self.ctx34 {
+                let e = map.entry(ck).or_insert((0.0, 0.0));
+                e.0 += val;
+                e.1 += 1.0;
+            }
+            if let Grams35Store::Owned(ref mut map) = self.grams35 {
+                map.insert(gk, val);
+            }
         }
     }
 
@@ -189,17 +229,27 @@ impl Key5Lm {
     }
 
     fn is_empty(&self) -> bool {
-        self.ctx0.0 <= 0.0 && self.grams35.is_empty()
+        let g_empty = match &self.grams35 {
+            Grams35Store::Owned(m) => m.is_empty(),
+            Grams35Store::Mapped(t) => t.is_empty(),
+        };
+        self.ctx0.0 <= 0.0 && g_empty
     }
 
     #[inline]
     fn lookup_gram35(&self, g_key: u32) -> f32 {
-        self.grams35.get(&g_key).copied().unwrap_or(0.0)
+        match &self.grams35 {
+            Grams35Store::Owned(m) => m.get(&g_key).copied().unwrap_or(0.0),
+            Grams35Store::Mapped(t) => t.get(g_key),
+        }
     }
 
     #[inline]
     fn lookup_ctx34(&self, c_key: u32) -> Option<(f32, f32)> {
-        self.ctx34.get(&c_key).copied()
+        match &self.ctx34 {
+            Ctx34Store::Owned(m) => m.get(&c_key).copied(),
+            Ctx34Store::Mapped(t) => t.get(c_key),
+        }
     }
 
     #[inline]
@@ -431,8 +481,348 @@ const MAX_USER_GUARD_ENTRIES: usize = 2_048;
 
 impl V6Decoder {
     pub fn load_from_path<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+        let mut probe = [0u8; 8];
+        {
+            let mut f = File::open(&path)?;
+            if f.read_exact(&mut probe).is_ok() && &probe == OROT3_MAGIC {
+                let mapped = Arc::new(MappedBuf::map_file(&path)?);
+                return Self::from_mapped_orot3(mapped);
+            }
+        }
         let file = File::open(path)?;
         Self::load_from_reader(BufReader::new(file))
+    }
+
+    pub fn from_orot3_bytes(bytes: Vec<u8>) -> io::Result<Self> {
+        Self::from_mapped_orot3(Arc::new(MappedBuf::from_vec(bytes)))
+    }
+
+    fn from_mapped_orot3(buf: Arc<MappedBuf>) -> io::Result<Self> {
+        let data = buf.as_slice();
+        if data.len() < OROT3_HEADER_SIZE || &data[0..8] != OROT3_MAGIC {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid orot/3 magic"));
+        }
+        let ver = u32::from_le_bytes(data[8..12].try_into().unwrap());
+        if ver != OROT3_VERSION {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported orot/3 version"));
+        }
+        let mut secs = [(0usize, 0usize); OROT3_SECTIONS];
+        for i in 0..OROT3_SECTIONS {
+            let off = 16 + i * 16;
+            let s_off = u64::from_le_bytes(data[off..off + 8].try_into().unwrap()) as usize;
+            let s_len = u64::from_le_bytes(data[off + 8..off + 16].try_into().unwrap()) as usize;
+            if s_off + s_len > data.len() {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "orot/3 section out of bounds"));
+            }
+            secs[i] = (s_off, s_len);
+        }
+
+        // 1) META 섹션 디코딩
+        let meta = &data[secs[SEC_META].0..secs[SEC_META].0 + secs[SEC_META].1];
+        let mut cur = 0usize;
+        let read_u32 = |c: &mut usize| -> io::Result<u32> {
+            if *c + 4 > meta.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "meta eof"));
+            }
+            let v = u32::from_le_bytes(meta[*c..*c + 4].try_into().unwrap());
+            *c += 4;
+            Ok(v)
+        };
+        let read_f32 = |c: &mut usize| -> io::Result<f32> {
+            Ok(f32::from_bits(read_u32(c)?))
+        };
+        let read_str = |c: &mut usize| -> io::Result<String> {
+            let n = read_u32(c)? as usize;
+            if *c + n > meta.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "meta str eof"));
+            }
+            let s = std::str::from_utf8(&meta[*c..*c + n])
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "meta utf8"))?
+                .to_string();
+            *c += n;
+            Ok(s)
+        };
+
+        let model_name = read_str(&mut cur)?;
+        let model_version = read_str(&mut cur)?;
+        let tau_switch = read_f32(&mut cur)?;
+        let tau_typo = read_f32(&mut cur)?;
+        let beta = read_f32(&mut cur)?;
+        let mode_bias = read_f32(&mut cur)?;
+        let mut s2_weights = DEFAULT_S2_WEIGHTS;
+        for w in &mut s2_weights {
+            *w = read_f32(&mut cur)?;
+        }
+
+        let n_sufs = read_u32(&mut cur)? as usize;
+        let mut ko_suffixes: FastSet<String> =
+            FastSet::with_capacity_and_hasher(n_sufs.max(16), Default::default());
+        for _ in 0..n_sufs {
+            ko_suffixes.insert(read_str(&mut cur)?);
+        }
+        let n_slang = read_u32(&mut cur)? as usize;
+        let mut slang_keys: FastMap<String, String> =
+            FastMap::with_capacity_and_hasher(n_slang.max(16), Default::default());
+        for _ in 0..n_slang {
+            let k = read_str(&mut cur)?;
+            let v = read_str(&mut cur)?;
+            slang_keys.insert(k, v);
+        }
+
+        let read_key5_l1 = |c: &mut usize, g_sec: usize, c_sec: usize| -> io::Result<Key5Lm> {
+            let ctx0 = (read_f32(c)?, read_f32(c)?);
+            let vocab_size = read_f32(c)?;
+            let mut uni = [0.0f32; SYM_CARD];
+            for x in &mut uni {
+                *x = read_f32(c)?;
+            }
+            let mut ctx1 = [(0.0f32, 0.0f32); SYM_CARD];
+            for x in &mut ctx1 {
+                *x = (read_f32(c)?, read_f32(c)?);
+            }
+            let mut bi = vec![0.0f32; SYM_CARD * SYM_CARD];
+            for x in &mut bi {
+                *x = read_f32(c)?;
+            }
+            let mut ctx2 = vec![(0.0f32, 0.0f32); SYM_CARD * SYM_CARD];
+            for x in &mut ctx2 {
+                *x = (read_f32(c)?, read_f32(c)?);
+            }
+            let grams35 = Grams35Store::Mapped(StaticU32F32Table::from_mapped(
+                Arc::clone(&buf),
+                secs[g_sec].0,
+                secs[g_sec].1,
+            )?);
+            let ctx34 = Ctx34Store::Mapped(StaticCtx34Table::from_mapped(
+                Arc::clone(&buf),
+                secs[c_sec].0,
+                secs[c_sec].1,
+            )?);
+            Ok(Key5Lm {
+                ctx0,
+                uni,
+                ctx1,
+                bi,
+                ctx2,
+                grams35,
+                ctx34,
+                vocab_size,
+            })
+        };
+
+        let ko_lm = read_key5_l1(&mut cur, SEC_KO_GRAMS35, SEC_KO_CTX34)?;
+        let en_lm = read_key5_l1(&mut cur, SEC_EN_GRAMS35, SEC_EN_CTX34)?;
+
+        // 2) Zero-copy 정적 어휘 테이블
+        let ko_vocab = CompactVocab::Mapped(StaticVocabTable::from_mapped(
+            Arc::clone(&buf),
+            secs[SEC_KO_VOCAB].0,
+            secs[SEC_KO_VOCAB].1,
+        )?);
+        let en_vocab = CompactVocab::Mapped(StaticVocabTable::from_mapped(
+            Arc::clone(&buf),
+            secs[SEC_EN_VOCAB].0,
+            secs[SEC_EN_VOCAB].1,
+        )?);
+
+        // 3) 음절 통계 바이너리 디코딩 (텍스트 파싱 0)
+        let sdata = &data[secs[SEC_SYLL].0..secs[SEC_SYLL].0 + secs[SEC_SYLL].1];
+        let mut sc = 0usize;
+        let su32 = |c: &mut usize| -> io::Result<u32> {
+            if *c + 4 > sdata.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "syll eof"));
+            }
+            let v = u32::from_le_bytes(sdata[*c..*c + 4].try_into().unwrap());
+            *c += 4;
+            Ok(v)
+        };
+        let sf32 = |c: &mut usize| -> io::Result<f32> { Ok(f32::from_bits(su32(c)?)) };
+
+        let n_uni = su32(&mut sc)? as usize;
+        let mut syll_uni: FastMap<char, f32> =
+            FastMap::with_capacity_and_hasher(n_uni, Default::default());
+        for _ in 0..n_uni {
+            if let Some(ch) = char::from_u32(su32(&mut sc)?) {
+                syll_uni.insert(ch, sf32(&mut sc)?);
+            } else {
+                let _ = sf32(&mut sc)?;
+            }
+        }
+        let n_bi = su32(&mut sc)? as usize;
+        let mut syll_bi: FastMap<(char, char), f32> =
+            FastMap::with_capacity_and_hasher(n_bi, Default::default());
+        let mut syll_ctx: FastMap<char, f32> =
+            FastMap::with_capacity_and_hasher(n_uni, Default::default());
+        for _ in 0..n_bi {
+            let c1 = char::from_u32(su32(&mut sc)?);
+            let c2 = char::from_u32(su32(&mut sc)?);
+            let v = sf32(&mut sc)?;
+            if let (Some(a), Some(b)) = (c1, c2) {
+                *syll_ctx.entry(a).or_insert(0.0) += v;
+                syll_bi.insert((a, b), v);
+            }
+        }
+        let n_tri = su32(&mut sc)? as usize;
+        let mut syll_tri: FastMap<(char, char, char), f32> =
+            FastMap::with_capacity_and_hasher(n_tri, Default::default());
+        let mut syll_tri_ctx: FastMap<(char, char), f32> =
+            FastMap::with_capacity_and_hasher(n_bi / 2 + 16, Default::default());
+        for _ in 0..n_tri {
+            let c1 = char::from_u32(su32(&mut sc)?);
+            let c2 = char::from_u32(su32(&mut sc)?);
+            let c3 = char::from_u32(su32(&mut sc)?);
+            let v = sf32(&mut sc)?;
+            if let (Some(a), Some(b), Some(c)) = (c1, c2, c3) {
+                *syll_tri_ctx.entry((a, b)).or_insert(0.0) += v;
+                syll_tri.insert((a, b, c), v);
+            }
+        }
+
+        let ko_foreign_uni_lp = ko_lm.unigram_logp(b'#');
+        let en_foreign_uni_lp = en_lm.unigram_logp(b'#');
+        let syll_lm = SyllableLm::build(syll_uni, syll_bi, syll_ctx, syll_tri, syll_tri_ctx);
+        let suf_logp = -((ko_suffixes.len().max(1)) as f32).ln();
+
+        Ok(Self {
+            model_name,
+            model_version,
+            ko_lm,
+            en_lm,
+            ko_foreign_uni_lp,
+            en_foreign_uni_lp,
+            syll_lm,
+            ko_vocab,
+            en_vocab,
+            ko_suffixes,
+            suf_logp,
+            slang_keys,
+            s2_weights,
+            tau_switch,
+            tau_typo,
+            beta,
+            mode_bias,
+            user_guard: FastMap::default(),
+        })
+    }
+
+    /// 현재 로드된 `orot/2` 모델을 `orot/3` 바이너리(Frequency-Ordered Static mmap 테이블)로 저장한다.
+    pub fn save_orot3<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
+        let mut meta: Vec<u8> = Vec::with_capacity(64 * 1024);
+        let push_str = |buf: &mut Vec<u8>, s: &str| {
+            buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            buf.extend_from_slice(s.as_bytes());
+        };
+        push_str(&mut meta, &self.model_name);
+        push_str(&mut meta, &self.model_version);
+        for &v in &[self.tau_switch, self.tau_typo, self.beta, self.mode_bias] {
+            meta.extend_from_slice(&v.to_le_bytes());
+        }
+        for &w in &self.s2_weights {
+            meta.extend_from_slice(&w.to_le_bytes());
+        }
+        meta.extend_from_slice(&(self.ko_suffixes.len() as u32).to_le_bytes());
+        for s in &self.ko_suffixes {
+            push_str(&mut meta, s);
+        }
+        meta.extend_from_slice(&(self.slang_keys.len() as u32).to_le_bytes());
+        for (k, v) in &self.slang_keys {
+            push_str(&mut meta, k);
+            push_str(&mut meta, v);
+        }
+        let write_l1 = |buf: &mut Vec<u8>, lm: &Key5Lm| {
+            buf.extend_from_slice(&lm.ctx0.0.to_le_bytes());
+            buf.extend_from_slice(&lm.ctx0.1.to_le_bytes());
+            buf.extend_from_slice(&lm.vocab_size.to_le_bytes());
+            for &x in &lm.uni {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            for &(a, b) in &lm.ctx1 {
+                buf.extend_from_slice(&a.to_le_bytes());
+                buf.extend_from_slice(&b.to_le_bytes());
+            }
+            for &x in &lm.bi {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            for &(a, b) in &lm.ctx2 {
+                buf.extend_from_slice(&a.to_le_bytes());
+                buf.extend_from_slice(&b.to_le_bytes());
+            }
+        };
+        write_l1(&mut meta, &self.ko_lm);
+        write_l1(&mut meta, &self.en_lm);
+
+        let export_grams = |lm: &Key5Lm| -> Vec<u8> {
+            let entries: Vec<(u32, f32)> = match &lm.grams35 {
+                Grams35Store::Owned(m) => m.iter().map(|(&k, &v)| (k, v)).collect(),
+                Grams35Store::Mapped(_) => Vec::new(),
+            };
+            StaticU32F32Table::build_bytes(&entries)
+        };
+        let export_ctx = |lm: &Key5Lm| -> Vec<u8> {
+            let entries: Vec<(u32, (f32, f32))> = match &lm.ctx34 {
+                Ctx34Store::Owned(m) => m.iter().map(|(&k, &v)| (k, v)).collect(),
+                Ctx34Store::Mapped(_) => Vec::new(),
+            };
+            StaticCtx34Table::build_bytes(&entries)
+        };
+
+        let ko_g35 = export_grams(&self.ko_lm);
+        let ko_c34 = export_ctx(&self.ko_lm);
+        let en_g35 = export_grams(&self.en_lm);
+        let en_c34 = export_ctx(&self.en_lm);
+        let ko_voc = StaticVocabTable::build_bytes(&self.ko_vocab.export_entries());
+        let en_voc = StaticVocabTable::build_bytes(&self.en_vocab.export_entries());
+
+        let mut syll: Vec<u8> = Vec::with_capacity(2 * 1024 * 1024);
+        syll.extend_from_slice(&(self.syll_lm.syll_uni.len() as u32).to_le_bytes());
+        for (&ch, &v) in &self.syll_lm.syll_uni {
+            syll.extend_from_slice(&(ch as u32).to_le_bytes());
+            syll.extend_from_slice(&v.to_le_bytes());
+        }
+        syll.extend_from_slice(&(self.syll_lm.syll_bi.len() as u32).to_le_bytes());
+        for (&(c1, c2), &v) in &self.syll_lm.syll_bi {
+            syll.extend_from_slice(&(c1 as u32).to_le_bytes());
+            syll.extend_from_slice(&(c2 as u32).to_le_bytes());
+            syll.extend_from_slice(&v.to_le_bytes());
+        }
+        syll.extend_from_slice(&(self.syll_lm.syll_tri.len() as u32).to_le_bytes());
+        for (&(c1, c2, c3), &v) in &self.syll_lm.syll_tri {
+            syll.extend_from_slice(&(c1 as u32).to_le_bytes());
+            syll.extend_from_slice(&(c2 as u32).to_le_bytes());
+            syll.extend_from_slice(&(c3 as u32).to_le_bytes());
+            syll.extend_from_slice(&v.to_le_bytes());
+        }
+
+        let payloads: [&[u8]; 8] = [
+            &meta, &ko_g35, &ko_c34, &en_g35, &en_c34, &ko_voc, &en_voc, &syll,
+        ];
+        let mut header = vec![0u8; OROT3_HEADER_SIZE];
+        header[0..8].copy_from_slice(OROT3_MAGIC);
+        header[8..12].copy_from_slice(&OROT3_VERSION.to_le_bytes());
+
+        let mut offset = OROT3_HEADER_SIZE;
+        let mut paddings = [0usize; 8];
+        for (i, p) in payloads.iter().enumerate() {
+            let align_pad = (8 - (offset % 8)) % 8;
+            offset += align_pad;
+            paddings[i] = align_pad;
+            let h_off = 16 + i * 16;
+            header[h_off..h_off + 8].copy_from_slice(&(offset as u64).to_le_bytes());
+            header[h_off + 8..h_off + 16].copy_from_slice(&(p.len() as u64).to_le_bytes());
+            offset += p.len();
+        }
+
+        let mut f = File::create(path)?;
+        f.write_all(&header)?;
+        let zeros = [0u8; 8];
+        for (i, p) in payloads.iter().enumerate() {
+            if paddings[i] > 0 {
+                f.write_all(&zeros[..paddings[i]])?;
+            }
+            f.write_all(p)?;
+        }
+        f.flush()?;
+        Ok(())
     }
 
     pub fn load_from_reader<R: BufRead>(mut reader: R) -> io::Result<Self> {
@@ -744,7 +1134,7 @@ impl V6Decoder {
     }
 
     pub fn morph_vocab_logp(&self, word: &str) -> f32 {
-        if let Some(&lp) = self.ko_vocab.get(word) {
+        if let Some(lp) = self.ko_vocab.get(word) {
             return lp;
         }
         let n = word.chars().count();
@@ -757,7 +1147,7 @@ impl V6Decoder {
                         .map(|(i, _)| i)
                         .unwrap_or(word.len());
                     if self.ko_suffixes.contains(&word[split..]) {
-                        if let Some(&slp) = self.ko_vocab.get(&word[..split]) {
+                        if let Some(slp) = self.ko_vocab.get(&word[..split]) {
                             return slp + self.suf_logp;
                         }
                     }
@@ -810,7 +1200,7 @@ impl V6Decoder {
                     -5.5 * viols.len() as f32
                 };
             }
-            if let Some(&vlp) = self.ko_vocab.get(&text) {
+            if let Some(vlp) = self.ko_vocab.get(&text) {
                 return (5.6 + 0.22 * vlp).clamp(2.0, 3.6);
             }
             if self.morph_vocab_logp(&text) > f32::NEG_INFINITY {
@@ -844,7 +1234,7 @@ impl V6Decoder {
                 return -3.5;
             }
             let low = tok_keys.to_ascii_lowercase();
-            if let Some(&elp) = self.en_vocab.get(&low) {
+            if let Some(elp) = self.en_vocab.get(&low) {
                 if b.len() == 2 && b[0].is_ascii_uppercase() && b[1].is_ascii_lowercase() {
                     return 0.5;
                 }

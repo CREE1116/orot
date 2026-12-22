@@ -20,6 +20,14 @@ enum LoadedModel {
 
 impl LoadedModel {
     fn is_orot_v2(path: &str) -> bool {
+        use std::io::Read;
+        let Ok(mut file) = File::open(path) else {
+            return false;
+        };
+        let mut magic = [0u8; 8];
+        if file.read_exact(&mut magic).is_ok() && &magic == b"OROT3BIN" {
+            return true;
+        }
         let Ok(file) = File::open(path) else {
             return false;
         };

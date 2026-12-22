@@ -2,6 +2,7 @@ pub mod channel;
 pub mod decoder;
 pub mod hangul;
 pub mod lang_pack;
+pub mod mmap_store;
 pub mod personal;
 pub mod types;
 pub mod v6;
