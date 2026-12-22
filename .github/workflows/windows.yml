@@ -61,6 +61,11 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "x86 regsvr32 failed with exit code $($p.ExitCode)" }
           Start-Process "$env:SystemRoot\SysWOW64\regsvr32.exe" -ArgumentList "/u /s `"$dll32`"" -Wait
 
+          # 로그인할 때 콘솔 창이 뜨지 않아야 한다 (PE subsystem 2 = GUI)
+          $exe = [IO.File]::ReadAllBytes((Resolve-Path target\release\orot-daemon.exe).Path)
+          $subsystem = [BitConverter]::ToUInt16($exe, [BitConverter]::ToInt32($exe, 0x3c) + 92)
+          if ($subsystem -ne 2) { throw "daemon is not a GUI program (subsystem $subsystem)" }
+
           # 실제 Named Pipe 데몬 E2E (prdmf 단어 끝 -> pr을)
           Get-Process orot-daemon -ErrorAction SilentlyContinue | Stop-Process -Force
           $daemon = Start-Process (Resolve-Path target\release\orot-daemon.exe).Path -ArgumentList "`"$((Resolve-Path models\model.orot).Path)`"" -PassThru -WindowStyle Hidden

@@ -36,7 +36,7 @@ use windows::Win32::System::Registry::{
     KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ToUnicode, VK_CAPITAL, VK_CONTROL, VK_MENU, VK_SHIFT,
+    GetKeyState, ToUnicode, VK_CAPITAL, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
     CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
@@ -60,6 +60,7 @@ use windows::Win32::UI::TextServices::{
     IS_PASSWORD,
     TF_DEFAULT_SELECTION,
     TF_ES_READ,
+    TF_SD_READONLY,
     TF_TMAE_SECUREMODE,
 };
 
@@ -206,9 +207,10 @@ unsafe fn is_password(ctx: &ITfContext, ec: u32, range: &ITfRange) -> bool {
     found
 }
 
-/// 앱이 이 입력칸의 입력기를 꺼 두었는가 (브라우저의 비밀번호 칸 등)
+/// 글자를 받지 않는 곳인가 (브라우저의 비밀번호 칸, 메뉴, 읽기 전용 칸)
 fn is_disabled(ctx: &ITfContext) -> bool {
-    [GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_EMPTYCONTEXT]
+    let read_only = unsafe { ctx.GetStatus() }.is_ok_and(|s| s.dwDynamicFlags & TF_SD_READONLY != 0);
+    read_only || [GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_EMPTYCONTEXT]
         .iter()
         .any(|id| unsafe {
             ctx.cast::<ITfCompartmentMgr>()
@@ -388,7 +390,7 @@ impl OrotTextService {
         unsafe {
             let down = |vk: u16| (GetKeyState(vk as i32) as u16 & 0x8000) != 0;
             let vk = (wparam.0 & 0xFFFF) as u16;
-            if down(VK_CONTROL.0) || down(VK_MENU.0) {
+            if [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter().any(|k| down(k.0)) {
                 // 단축키는 조합을 확정한 뒤 앱으로 보낸다
                 return (!is_modifier(vk)).then_some(KeyEvent::NavOrBoundary);
             }
@@ -436,7 +438,7 @@ impl OrotTextService {
             return false;
         }
         if matches!(event, KeyEvent::Letter(_) | KeyEvent::ForcedPunct(_)) {
-            let password = ctx.is_some_and(|c| self.probe(c));
+            let password = ctx.map_or(true, |c| self.probe(c)); // 입력칸이 없으면 앱에 넘긴다
             self.probed_password.set(Some(password));
             return !password;
         }

@@ -2,12 +2,26 @@
 
 use crate::protocol::{decode_response, encode_request, Opts, Request, Response, ToggleKey, MAX_MSG};
 use orot_core::{
-    Advisor, AdvisorContext, EngineOutput, Feedback, KeyEvent, KeyStroke, Mode, OrotEngine, Suggestion,
+    Advisor, AdvisorContext, AppProfile, EngineOutput, Feedback, KeyEvent, KeyStroke, Mode, OrotEngine, Suggestion,
 };
 use std::time::{Duration, Instant};
 
 /// 데몬이 답하지 않으면 이 시간 동안 다시 묻지 않는다. 멈춘 데몬 때문에 매 단어가 느려지는 것을 막는다.
 const RETRY_AFTER: Duration = Duration::from_secs(3);
+
+/// 셸은 밑줄로 미뤄 둔 글자를 모르므로 터미널에서는 어절마다 바로 확정한다.
+const TERMINALS: [&str; 10] = [
+    "windowsterminal.exe", "openconsole.exe", "conhost.exe", "mintty.exe", "alacritty.exe",
+    "wezterm-gui.exe", "kitty.exe", "putty.exe", "warp.exe", "ghostty.exe",
+];
+
+fn profile_of(app: &str, excluded: bool) -> AppProfile {
+    if excluded || TERMINALS.contains(&app) {
+        AppProfile::Terminal
+    } else {
+        AppProfile::Normal
+    }
+}
 
 /// 제한 시간 안에 요청 1줄을 보내고 응답 1줄을 받는 함수. 실패하면 `None`.
 pub type Call = fn(&str) -> Option<String>;
@@ -165,7 +179,8 @@ impl Client {
             .ok()
             .and_then(|p| Some(p.file_name()?.to_string_lossy().to_lowercase()))
             .unwrap_or_default();
-        self.engine.advisor_mut().ask(&Request::Hello { app });
+        self.engine.advisor_mut().ask(&Request::Hello { app: app.clone() });
+        self.engine.set_app_profile(profile_of(&app, self.opts().excluded));
         self.apply_opts();
     }
 
@@ -248,6 +263,13 @@ mod tests {
             suggestion,
             ..Response::default()
         }))
+    }
+
+    #[test]
+    fn terminals_and_excluded_apps_commit_each_word() {
+        assert_eq!(profile_of("windowsterminal.exe", false), AppProfile::Terminal);
+        assert_eq!(profile_of("code.exe", true), AppProfile::Terminal);
+        assert_eq!(profile_of("notepad.exe", false), AppProfile::Normal);
     }
 
     #[test]
