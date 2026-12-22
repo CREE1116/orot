@@ -165,6 +165,6 @@ Fcitx5 애드온을 소스에서 빌드해 설치합니다. 방법은 [linux/REA
 - [아키텍처 · 포팅 가이드 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 크레이트 구조, 키 파이프라인, macOS IMK · Windows TSF · Linux(Fcitx5) 포팅 기준
 - [`.orot` 포맷 · FFI 명세 (`docs/OROT_FORMAT.md`)](docs/OROT_FORMAT.md) — 압축과 배치, 섹션, 모델 교체 규칙, `orot.h` API
 - [ML 구조 (`docs/ML_ARCHITECTURE.md`)](docs/ML_ARCHITECTURE.md) · [벤치마크 (`docs/BENCHMARK.md`)](docs/BENCHMARK.md) · [ML 작업 기록 (`docs/ML_WORKLOG.md`)](docs/ML_WORKLOG.md)
-- 지난 기록: [첫 설계 (`docs/DESIGN.md`)](docs/DESIGN.md) · [옛 모델 (`docs/MODEL.md`)](docs/MODEL.md) · [서체 핸드오프 (`docs/FONT_HANDOFF.md`)](docs/FONT_HANDOFF.md)
+- 지난 기록: [첫 설계 (`docs/DESIGN.md`)](docs/DESIGN.md) · [옛 모델 (`docs/MODEL.md`)](docs/MODEL.md)
 
 <sub>**데이터 출처**: `ark/data` 단어 빈도 목록은 [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018, CC-BY-SA 4.0)를 기반으로 합니다.</sub>

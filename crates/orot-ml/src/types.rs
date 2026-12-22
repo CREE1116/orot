@@ -1,4 +1,4 @@
-//! 트랙 1(`orot-core`)과의 인터페이스 계약 (`docs/ML_HANDOFF.md` 준수).
+//! 트랙 1(`orot-core`)과의 인터페이스 계약.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {

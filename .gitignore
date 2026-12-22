@@ -17,3 +17,6 @@ models/orot_v1.dat
 tools/font/direct.ttf
 tools/font/OrotDirect.ttf
 tools/font/OrotDirect.woff2
+
+# 세션 사이에 넘기는 작업 메모
+docs/*HANDOFF.md

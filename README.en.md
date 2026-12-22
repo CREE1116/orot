@@ -165,6 +165,6 @@ We also release **Orot Sebeol** (3-set) and **Orot Nebeol** (4-set), Hangul type
 - [Architecture & Porting Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — crate layout, key pipeline, macOS IMK · Windows TSF · Linux (Fcitx5) porting
 - [`.orot` Format & FFI Spec (`docs/OROT_FORMAT.md`)](docs/OROT_FORMAT.md) — compression and layout, sections, model replacement rules, `orot.h` API
 - [ML architecture (`docs/ML_ARCHITECTURE.md`)](docs/ML_ARCHITECTURE.md) · [Benchmarks (`docs/BENCHMARK.md`)](docs/BENCHMARK.md) · [ML work log (`docs/ML_WORKLOG.md`)](docs/ML_WORKLOG.md)
-- History: [First design (`docs/DESIGN.md`)](docs/DESIGN.md) · [Old model (`docs/MODEL.md`)](docs/MODEL.md) · [Font Handoff (`docs/FONT_HANDOFF.md`)](docs/FONT_HANDOFF.md)
+- History: [First design (`docs/DESIGN.md`)](docs/DESIGN.md) · [Old model (`docs/MODEL.md`)](docs/MODEL.md)
 
 <sub>**Data**: Word frequency lists in `ark/data` are based on [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018, CC-BY-SA 4.0).</sub>

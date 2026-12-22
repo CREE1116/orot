@@ -45,8 +45,7 @@ orot/
 │   └── install.sh              # ~/Library/Input Methods/OrotIM.app 설치
 ├── docs/
 │   ├── DESIGN.md               # 이 문서
-│   ├── MODEL.md                # 이전(pre-ark) 모델 기록
-│   └── ML_HANDOFF.md           # 트랙 2(ML) 독립 세션용 핸드오프
+│   └── MODEL.md                # 이전(pre-ark) 모델 기록
 └── ark/                        # 보존된 데이터·평가 사례·개인 기록
 ```
 
@@ -68,7 +67,7 @@ orot/
 
 ## 5. 트랙 2: 한/영 전환 + 두벌식 오타 통합 ML 모델
 
-세부 사양과 인터페이스 계약은 [ML_HANDOFF.md](ML_HANDOFF.md)에 정리한다.
+지금 구조는 [ML_ARCHITECTURE.md](ML_ARCHITECTURE.md)에 정리한다.
 
 - **비신경망 확률 모델**: 언어별 키 n-gram + 단어 트리(Trie) + 두벌식 오타 채널(AI Hub `71560` PC 쿼티 데이터 학습) + 2-상태/빔 디코더.
 - **오타 교정 타이밍**: 화면 깜빡임과 일렉트론 안전성을 위해 기본은 **단어 끝 확정 시점**에 교정.
