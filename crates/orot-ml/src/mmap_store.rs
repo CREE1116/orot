@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub const OROT3_MAGIC: &[u8; 8] = b"OROT3BIN";
-pub const OROT3_VERSION: u32 = 1;
+pub const OROT3_VERSION: u32 = 2;
 pub const OROT3_SECTIONS: usize = 16;
 pub const OROT3_HEADER_SIZE: usize = 16 + OROT3_SECTIONS * 16; // 272 bytes (8-byte aligned)
 
@@ -193,7 +193,35 @@ pub fn fast_range(hash: u32, cap: usize) -> usize {
     ((hash as u64 * cap as u64) >> 32) as usize
 }
 
-/// 8바이트/슬롯 정적 해시 테이블 (`key: u32` != 0, `val: f32`).
+/// 양수 f32 (값 >= 1.0, 최대 2^31) -> N비트 미니플로트 (5bit exp + (N-5)bit mantissa).
+#[inline]
+pub fn pack_pos_f32(v: f32, mant_bits: u32) -> u32 {
+    if v <= 0.0 {
+        return 0;
+    }
+    let bits = v.to_bits();
+    let exp = ((bits >> 23) & 0xFF) as i32 - 127;
+    if exp < 0 {
+        return 1;
+    }
+    let e = (exp as u32).min(31);
+    let m = (bits >> (23 - mant_bits)) & ((1u32 << mant_bits) - 1);
+    let packed = (e << mant_bits) | m;
+    if packed == 0 { 1 } else { packed }
+}
+
+#[inline]
+pub fn unpack_pos_f32(packed: u32, mant_bits: u32) -> f32 {
+    if packed == 0 {
+        return 0.0;
+    }
+    let e = (packed >> mant_bits) & 0x1F;
+    let m = packed & ((1u32 << mant_bits) - 1);
+    let bits = ((e + 127) << 23) | (m << (23 - mant_bits));
+    f32::from_bits(bits)
+}
+
+/// 6바이트/슬롯 정적 해시 테이블 (`30bit key != 0 | 18bit mini-f32`, 로드팩터 85%).
 #[derive(Clone)]
 pub struct StaticU32F32Table {
     buf: Arc<MappedBuf>,
@@ -203,13 +231,13 @@ pub struct StaticU32F32Table {
 
 impl StaticU32F32Table {
     pub fn from_mapped(buf: Arc<MappedBuf>, offset: usize, len: usize) -> io::Result<Self> {
-        if len % 8 != 0 || offset + len > buf.as_slice().len() {
+        if len % 6 != 0 || offset + len > buf.as_slice().len() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid u32f32 table"));
         }
         Ok(Self {
             buf,
             offset,
-            cap: len / 8,
+            cap: len / 6,
         })
     }
 
@@ -217,19 +245,23 @@ impl StaticU32F32Table {
         if entries.is_empty() {
             return Vec::new();
         }
-        // 빈도 내림차순 정렬 -> Hot 엔트리가 probe 0에 배치됨
         let mut sorted: Vec<(u32, f32)> = entries.iter().copied().filter(|&(k, _)| k != 0).collect();
         sorted.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
-        let cap = ((sorted.len() * 10) / 8 + 16).max(16);
-        let mut raw = vec![0u8; cap * 8];
+        let cap = ((sorted.len() * 100) / 85 + 16).max(16);
+        let mut raw = vec![0u8; cap * 6];
         for (k, v) in sorted {
+            let pv = pack_pos_f32(v, 13) as u64; // 5bit exp + 13bit mant = 18bit
+            let packed: u64 = ((k as u64) << 18) | pv;
+            let bytes = packed.to_le_bytes();
             let mut idx = fast_range(mix32(k), cap);
             loop {
-                let off = idx * 8;
-                let cur = u32::from_le_bytes(raw[off..off + 4].try_into().unwrap());
-                if cur == 0 || cur == k {
-                    raw[off..off + 4].copy_from_slice(&k.to_le_bytes());
-                    raw[off + 4..off + 8].copy_from_slice(&v.to_le_bytes());
+                let off = idx * 6;
+                let cur_u64 = u64::from_le_bytes([
+                    raw[off], raw[off + 1], raw[off + 2], raw[off + 3], raw[off + 4], raw[off + 5], 0, 0,
+                ]);
+                let cur_k = (cur_u64 >> 18) as u32;
+                if cur_k == 0 || cur_k == k {
+                    raw[off..off + 6].copy_from_slice(&bytes[..6]);
                     break;
                 }
                 idx += 1;
@@ -246,18 +278,16 @@ impl StaticU32F32Table {
         if self.cap == 0 || key == 0 {
             return 0.0;
         }
-        let data = &self.buf.as_slice()[self.offset..self.offset + self.cap * 8];
+        let data = &self.buf.as_slice()[self.offset..self.offset + self.cap * 6];
         let mut idx = fast_range(mix32(key), self.cap);
         loop {
-            let off = idx * 8;
-            let k = u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]);
+            let off = idx * 6;
+            let slot = u64::from_le_bytes([
+                data[off], data[off + 1], data[off + 2], data[off + 3], data[off + 4], data[off + 5], 0, 0,
+            ]);
+            let k = (slot >> 18) as u32;
             if k == key {
-                return f32::from_le_bytes([
-                    data[off + 4],
-                    data[off + 5],
-                    data[off + 6],
-                    data[off + 7],
-                ]);
+                return unpack_pos_f32((slot & 0x3_FFFF) as u32, 13);
             }
             if k == 0 {
                 return 0.0;
@@ -274,7 +304,7 @@ impl StaticU32F32Table {
     }
 }
 
-/// 12바이트/슬롯 정적 해시 테이블 (`key: u32` != 0, `tot: f32`, `ty: f32`).
+/// 8바이트/슬롯 정적 해시 테이블 (`24bit key != 0 | 20bit tot | 20bit ty`, 로드팩터 85%).
 #[derive(Clone)]
 pub struct StaticCtx34Table {
     buf: Arc<MappedBuf>,
@@ -284,13 +314,13 @@ pub struct StaticCtx34Table {
 
 impl StaticCtx34Table {
     pub fn from_mapped(buf: Arc<MappedBuf>, offset: usize, len: usize) -> io::Result<Self> {
-        if len % 12 != 0 || offset + len > buf.as_slice().len() {
+        if len % 8 != 0 || offset + len > buf.as_slice().len() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid ctx34 table"));
         }
         Ok(Self {
             buf,
             offset,
-            cap: len / 12,
+            cap: len / 8,
         })
     }
 
@@ -301,17 +331,19 @@ impl StaticCtx34Table {
         let mut sorted: Vec<(u32, (f32, f32))> =
             entries.iter().copied().filter(|&(k, _)| k != 0).collect();
         sorted.sort_unstable_by(|a, b| b.1 .0.total_cmp(&a.1 .0));
-        let cap = ((sorted.len() * 10) / 8 + 16).max(16);
-        let mut raw = vec![0u8; cap * 12];
+        let cap = ((sorted.len() * 100) / 85 + 16).max(16);
+        let mut raw = vec![0u8; cap * 8];
         for (k, (tot, ty)) in sorted {
+            let ptot = pack_pos_f32(tot, 15) as u64; // 20bit
+            let pty = pack_pos_f32(ty, 15) as u64;   // 20bit
+            let packed: u64 = ((k as u64) << 40) | (ptot << 20) | pty;
             let mut idx = fast_range(mix32(k), cap);
             loop {
-                let off = idx * 12;
-                let cur = u32::from_le_bytes(raw[off..off + 4].try_into().unwrap());
-                if cur == 0 || cur == k {
-                    raw[off..off + 4].copy_from_slice(&k.to_le_bytes());
-                    raw[off + 4..off + 8].copy_from_slice(&tot.to_le_bytes());
-                    raw[off + 8..off + 12].copy_from_slice(&ty.to_le_bytes());
+                let off = idx * 8;
+                let cur = u64::from_le_bytes(raw[off..off + 8].try_into().unwrap());
+                let cur_k = (cur >> 40) as u32;
+                if cur_k == 0 || cur_k == k {
+                    raw[off..off + 8].copy_from_slice(&packed.to_le_bytes());
                     break;
                 }
                 idx += 1;
@@ -328,24 +360,18 @@ impl StaticCtx34Table {
         if self.cap == 0 || key == 0 {
             return None;
         }
-        let data = &self.buf.as_slice()[self.offset..self.offset + self.cap * 12];
+        let data = &self.buf.as_slice()[self.offset..self.offset + self.cap * 8];
         let mut idx = fast_range(mix32(key), self.cap);
         loop {
-            let off = idx * 12;
-            let k = u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]);
+            let off = idx * 8;
+            let slot = u64::from_le_bytes([
+                data[off], data[off + 1], data[off + 2], data[off + 3],
+                data[off + 4], data[off + 5], data[off + 6], data[off + 7],
+            ]);
+            let k = (slot >> 40) as u32;
             if k == key {
-                let tot = f32::from_le_bytes([
-                    data[off + 4],
-                    data[off + 5],
-                    data[off + 6],
-                    data[off + 7],
-                ]);
-                let ty = f32::from_le_bytes([
-                    data[off + 8],
-                    data[off + 9],
-                    data[off + 10],
-                    data[off + 11],
-                ]);
+                let tot = unpack_pos_f32(((slot >> 20) & 0xF_FFFF) as u32, 15);
+                let ty = unpack_pos_f32((slot & 0xF_FFFF) as u32, 15);
                 return Some((tot, ty));
             }
             if k == 0 {
@@ -359,7 +385,7 @@ impl StaticCtx34Table {
     }
 }
 
-/// 8바이트/슬롯 정적 어휘 테이블 (`h48 << 16 | quant_u16`, logp 범위 `[-24.0, 0.0]`, 정밀도 0.00037).
+/// 6바이트/슬롯 정적 어휘 테이블 (`36bit hash tag != 0 | 12bit quant logp`, 로드팩터 85%).
 #[derive(Clone)]
 pub struct StaticVocabTable {
     buf: Arc<MappedBuf>,
@@ -368,7 +394,7 @@ pub struct StaticVocabTable {
 }
 
 const VOCAB_MIN_LP: f32 = -24.0;
-const VOCAB_SCALE: f32 = 65535.0 / 24.0;
+const VOCAB_SCALE: f32 = 4095.0 / 24.0;
 
 #[inline]
 fn quant_logp(lp: f32) -> u16 {
@@ -382,20 +408,20 @@ fn dequant_logp(q: u16) -> f32 {
 }
 
 #[inline]
-fn hash_to_tag48(h: u64) -> u64 {
-    let t = h >> 16;
+fn hash_to_tag36(h: u64) -> u64 {
+    let t = h >> 28;
     if t == 0 { 1 } else { t }
 }
 
 impl StaticVocabTable {
     pub fn from_mapped(buf: Arc<MappedBuf>, offset: usize, len: usize) -> io::Result<Self> {
-        if len % 8 != 0 || offset + len > buf.as_slice().len() {
+        if len % 6 != 0 || offset + len > buf.as_slice().len() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid vocab table"));
         }
         Ok(Self {
             buf,
             offset,
-            cap: len / 8,
+            cap: len / 6,
         })
     }
 
@@ -403,20 +429,22 @@ impl StaticVocabTable {
         if entries.is_empty() {
             return Vec::new();
         }
-        // 고빈도(logp 큰 순) 먼저 배치 -> 자주 쓰이는 단어는 probe 0
         let mut sorted: Vec<(u64, f32)> = entries.to_vec();
         sorted.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
-        let cap = ((sorted.len() * 10) / 8 + 16).max(16);
-        let mut raw = vec![0u8; cap * 8];
+        let cap = ((sorted.len() * 100) / 85 + 16).max(16);
+        let mut raw = vec![0u8; cap * 6];
         for (h, lp) in sorted {
-            let tag = hash_to_tag48(h);
-            let packed = (tag << 16) | (quant_logp(lp) as u64);
+            let tag = hash_to_tag36(h);
+            let packed = (tag << 12) | (quant_logp(lp) as u64);
+            let bytes = packed.to_le_bytes();
             let mut idx = fast_range(mix32(h as u32 ^ (h >> 32) as u32), cap);
             loop {
-                let off = idx * 8;
-                let cur = u64::from_le_bytes(raw[off..off + 8].try_into().unwrap());
-                if cur == 0 || (cur >> 16) == tag {
-                    raw[off..off + 8].copy_from_slice(&packed.to_le_bytes());
+                let off = idx * 6;
+                let cur = u64::from_le_bytes([
+                    raw[off], raw[off + 1], raw[off + 2], raw[off + 3], raw[off + 4], raw[off + 5], 0, 0,
+                ]);
+                if cur == 0 || (cur >> 12) == tag {
+                    raw[off..off + 6].copy_from_slice(&bytes[..6]);
                     break;
                 }
                 idx += 1;
@@ -433,26 +461,19 @@ impl StaticVocabTable {
         if self.cap == 0 {
             return None;
         }
-        let data = &self.buf.as_slice()[self.offset..self.offset + self.cap * 8];
-        let tag = hash_to_tag48(h);
+        let data = &self.buf.as_slice()[self.offset..self.offset + self.cap * 6];
+        let tag = hash_to_tag36(h);
         let mut idx = fast_range(mix32(h as u32 ^ (h >> 32) as u32), self.cap);
         loop {
-            let off = idx * 8;
+            let off = idx * 6;
             let slot = u64::from_le_bytes([
-                data[off],
-                data[off + 1],
-                data[off + 2],
-                data[off + 3],
-                data[off + 4],
-                data[off + 5],
-                data[off + 6],
-                data[off + 7],
+                data[off], data[off + 1], data[off + 2], data[off + 3], data[off + 4], data[off + 5], 0, 0,
             ]);
             if slot == 0 {
                 return None;
             }
-            if (slot >> 16) == tag {
-                return Some(dequant_logp((slot & 0xFFFF) as u16));
+            if (slot >> 12) == tag {
+                return Some(dequant_logp((slot & 0xFFF) as u16));
             }
             idx += 1;
             if idx == self.cap {

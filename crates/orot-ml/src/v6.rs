@@ -17,9 +17,9 @@ use crate::channel::key_geom;
 use crate::hangul::{choseong_to_keys, keys_to_hangul, shift_pair, text_to_keys};
 use crate::lang_pack::{logaddexp, FastMap, FastSet, SyllableLm, LN_2};
 use crate::mmap_store::{
-    MappedBuf, StaticCtx34Table, StaticU32F32Table, StaticVocabTable, OROT3_HEADER_SIZE,
-    OROT3_MAGIC, OROT3_SECTIONS, OROT3_VERSION, SEC_EN_CTX34, SEC_EN_GRAMS35, SEC_EN_VOCAB,
-    SEC_KO_CTX34, SEC_KO_GRAMS35, SEC_KO_VOCAB, SEC_META, SEC_SYLL,
+    pack_pos_f32, unpack_pos_f32, MappedBuf, StaticCtx34Table, StaticU32F32Table, StaticVocabTable,
+    OROT3_HEADER_SIZE, OROT3_MAGIC, OROT3_SECTIONS, OROT3_VERSION, SEC_EN_CTX34, SEC_EN_GRAMS35,
+    SEC_EN_VOCAB, SEC_KO_CTX34, SEC_KO_GRAMS35, SEC_KO_VOCAB, SEC_META, SEC_SYLL,
 };
 use crate::types::{
     Advisor, AdvisorContext, Feedback, KeyStroke, Mode, ScoreBreakdown, Suggestion,
@@ -625,7 +625,7 @@ impl V6Decoder {
             secs[SEC_EN_VOCAB].1,
         )?);
 
-        // 3) 음절 통계 바이너리 디코딩 (텍스트 파싱 0)
+        // 3) 음절 통계 바이너리 디코딩 (u16 문자 + u16 mini-f32, 텍스트 파싱 0)
         let sdata = &data[secs[SEC_SYLL].0..secs[SEC_SYLL].0 + secs[SEC_SYLL].1];
         let mut sc = 0usize;
         let su32 = |c: &mut usize| -> io::Result<u32> {
@@ -636,16 +636,23 @@ impl V6Decoder {
             *c += 4;
             Ok(v)
         };
-        let sf32 = |c: &mut usize| -> io::Result<f32> { Ok(f32::from_bits(su32(c)?)) };
+        let su16 = |c: &mut usize| -> io::Result<u16> {
+            if *c + 2 > sdata.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "syll u16 eof"));
+            }
+            let v = u16::from_le_bytes(sdata[*c..*c + 2].try_into().unwrap());
+            *c += 2;
+            Ok(v)
+        };
 
         let n_uni = su32(&mut sc)? as usize;
         let mut syll_uni: FastMap<char, f32> =
             FastMap::with_capacity_and_hasher(n_uni, Default::default());
         for _ in 0..n_uni {
-            if let Some(ch) = char::from_u32(su32(&mut sc)?) {
-                syll_uni.insert(ch, sf32(&mut sc)?);
-            } else {
-                let _ = sf32(&mut sc)?;
+            let c1 = char::from_u32(su16(&mut sc)? as u32);
+            let v = unpack_pos_f32(su16(&mut sc)? as u32, 11);
+            if let Some(ch) = c1 {
+                syll_uni.insert(ch, v);
             }
         }
         let n_bi = su32(&mut sc)? as usize;
@@ -654,9 +661,9 @@ impl V6Decoder {
         let mut syll_ctx: FastMap<char, f32> =
             FastMap::with_capacity_and_hasher(n_uni, Default::default());
         for _ in 0..n_bi {
-            let c1 = char::from_u32(su32(&mut sc)?);
-            let c2 = char::from_u32(su32(&mut sc)?);
-            let v = sf32(&mut sc)?;
+            let c1 = char::from_u32(su16(&mut sc)? as u32);
+            let c2 = char::from_u32(su16(&mut sc)? as u32);
+            let v = unpack_pos_f32(su16(&mut sc)? as u32, 11);
             if let (Some(a), Some(b)) = (c1, c2) {
                 *syll_ctx.entry(a).or_insert(0.0) += v;
                 syll_bi.insert((a, b), v);
@@ -668,10 +675,10 @@ impl V6Decoder {
         let mut syll_tri_ctx: FastMap<(char, char), f32> =
             FastMap::with_capacity_and_hasher(n_bi / 2 + 16, Default::default());
         for _ in 0..n_tri {
-            let c1 = char::from_u32(su32(&mut sc)?);
-            let c2 = char::from_u32(su32(&mut sc)?);
-            let c3 = char::from_u32(su32(&mut sc)?);
-            let v = sf32(&mut sc)?;
+            let c1 = char::from_u32(su16(&mut sc)? as u32);
+            let c2 = char::from_u32(su16(&mut sc)? as u32);
+            let c3 = char::from_u32(su16(&mut sc)? as u32);
+            let v = unpack_pos_f32(su16(&mut sc)? as u32, 11);
             if let (Some(a), Some(b), Some(c)) = (c1, c2, c3) {
                 *syll_tri_ctx.entry((a, b)).or_insert(0.0) += v;
                 syll_tri.insert((a, b, c), v);
@@ -773,23 +780,58 @@ impl V6Decoder {
         let ko_voc = StaticVocabTable::build_bytes(&self.ko_vocab.export_entries());
         let en_voc = StaticVocabTable::build_bytes(&self.en_vocab.export_entries());
 
-        let mut syll: Vec<u8> = Vec::with_capacity(2 * 1024 * 1024);
-        syll.extend_from_slice(&(self.syll_lm.syll_uni.len() as u32).to_le_bytes());
-        for (&ch, &v) in &self.syll_lm.syll_uni {
-            syll.extend_from_slice(&(ch as u32).to_le_bytes());
+        let mut syll: Vec<u8> = Vec::with_capacity(1800 * 1024);
+        let uni_items: Vec<(u16, u16)> = self
+            .syll_lm
+            .syll_uni
+            .iter()
+            .filter_map(|(&ch, &v)| {
+                u16::try_from(ch as u32)
+                    .ok()
+                    .map(|c| (c, pack_pos_f32(v, 11) as u16))
+            })
+            .collect();
+        syll.extend_from_slice(&(uni_items.len() as u32).to_le_bytes());
+        for (c, v) in uni_items {
+            syll.extend_from_slice(&c.to_le_bytes());
             syll.extend_from_slice(&v.to_le_bytes());
         }
-        syll.extend_from_slice(&(self.syll_lm.syll_bi.len() as u32).to_le_bytes());
-        for (&(c1, c2), &v) in &self.syll_lm.syll_bi {
-            syll.extend_from_slice(&(c1 as u32).to_le_bytes());
-            syll.extend_from_slice(&(c2 as u32).to_le_bytes());
+        let bi_items: Vec<(u16, u16, u16)> = self
+            .syll_lm
+            .syll_bi
+            .iter()
+            .filter_map(|(&(c1, c2), &v)| {
+                Some((
+                    u16::try_from(c1 as u32).ok()?,
+                    u16::try_from(c2 as u32).ok()?,
+                    pack_pos_f32(v, 11) as u16,
+                ))
+            })
+            .collect();
+        syll.extend_from_slice(&(bi_items.len() as u32).to_le_bytes());
+        for (a, b, v) in bi_items {
+            syll.extend_from_slice(&a.to_le_bytes());
+            syll.extend_from_slice(&b.to_le_bytes());
             syll.extend_from_slice(&v.to_le_bytes());
         }
-        syll.extend_from_slice(&(self.syll_lm.syll_tri.len() as u32).to_le_bytes());
-        for (&(c1, c2, c3), &v) in &self.syll_lm.syll_tri {
-            syll.extend_from_slice(&(c1 as u32).to_le_bytes());
-            syll.extend_from_slice(&(c2 as u32).to_le_bytes());
-            syll.extend_from_slice(&(c3 as u32).to_le_bytes());
+        let tri_items: Vec<(u16, u16, u16, u16)> = self
+            .syll_lm
+            .syll_tri
+            .iter()
+            .filter_map(|(&(c1, c2, c3), &v)| {
+                Some((
+                    u16::try_from(c1 as u32).ok()?,
+                    u16::try_from(c2 as u32).ok()?,
+                    u16::try_from(c3 as u32).ok()?,
+                    pack_pos_f32(v, 11) as u16,
+                ))
+            })
+            .collect();
+        syll.extend_from_slice(&(tri_items.len() as u32).to_le_bytes());
+        for (a, b, c, v) in tri_items {
+            syll.extend_from_slice(&a.to_le_bytes());
+            syll.extend_from_slice(&b.to_le_bytes());
+            syll.extend_from_slice(&c.to_le_bytes());
             syll.extend_from_slice(&v.to_le_bytes());
         }
 
