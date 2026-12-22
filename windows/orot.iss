@@ -41,6 +41,9 @@ Source: "..\target\i686-pc-windows-msvc\release\orot_tsf.dll"; DestDir: "{app}\x
 Source: "..\target\release\orot-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "..\models\model.orot"; DestDir: "{app}"; Flags: ignoreversion
 
+[Icons]
+Name: "{autoprograms}\오롯 설정"; Filename: "{app}\orot-daemon.exe"; Parameters: "--settings"; IconFilename: "{app}\Orot.ico"
+
 [Registry]
 ; 모든 사용자 Windows 로그인 시 orot-daemon.exe 자동 시작
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "OrotDaemon"; ValueData: """{app}\orot-daemon.exe"" ""{app}\model.orot"""; Flags: uninsdeletevalue

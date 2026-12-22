@@ -8,6 +8,15 @@ use orot_core::{AppProfile, KeyStroke, Mode, PrevWord, Suggestion, SuggestionRea
 /// 요청·응답 1건의 최대 크기. 파이프 버퍼와 같아 한 번의 write/read로 끝난다.
 pub const MAX_MSG: usize = 4096;
 
+/// 자동/수동 모드를 바꾸는 단축키
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToggleKey {
+    DoubleTap,
+    /// Ctrl + 한/영. Shift는 `Shift+Space`가 한/영 키인 자판과 겹쳐서 쓰지 않는다.
+    Ctrl,
+    Off,
+}
+
 /// 사용자 설정. 데몬이 원본을 들고 모든 응답에 실어 보낸다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Opts {
@@ -15,6 +24,12 @@ pub struct Opts {
     pub auto_switch: bool,
     pub typo_fix: bool,
     pub esc_to_english: bool,
+    /// 한글 모드에서 Caps Lock이 켜져 있으면 쌍자음
+    pub caps_double: bool,
+    pub toggle_key: ToggleKey,
+    pub double_tap_ms: u16,
+    /// 이 앱은 영문 모드에서 자동 전환을 하지 않는다. 앱 이름을 보낸 `Hello`의 응답에서만 뜻이 있다.
+    pub excluded: bool,
 }
 
 impl Default for Opts {
@@ -24,6 +39,10 @@ impl Default for Opts {
             auto_switch: true,
             typo_fix: true,
             esc_to_english: true,
+            caps_double: true,
+            toggle_key: ToggleKey::DoubleTap,
+            double_tap_ms: 320,
+            excluded: false,
         }
     }
 }
@@ -37,28 +56,40 @@ impl Opts {
         !self.manual_mode && self.typo_fix
     }
 
-    fn to_bits(self) -> u8 {
-        self.manual_mode as u8
-            | (self.auto_switch as u8) << 1
-            | (self.typo_fix as u8) << 2
-            | (self.esc_to_english as u8) << 3
+    fn to_bits(self) -> u32 {
+        self.manual_mode as u32
+            | (self.auto_switch as u32) << 1
+            | (self.typo_fix as u32) << 2
+            | (self.esc_to_english as u32) << 3
+            | (self.caps_double as u32) << 4
+            | (self.excluded as u32) << 5
+            | (self.toggle_key as u32) << 6
+            | (self.double_tap_ms as u32) << 8
     }
 
-    fn from_bits(b: u8) -> Self {
+    fn from_bits(b: u32) -> Self {
         Self {
             manual_mode: b & 1 != 0,
             auto_switch: b & 2 != 0,
             typo_fix: b & 4 != 0,
             esc_to_english: b & 8 != 0,
+            caps_double: b & 16 != 0,
+            excluded: b & 32 != 0,
+            toggle_key: match b >> 6 & 3 {
+                0 => ToggleKey::DoubleTap,
+                1 => ToggleKey::Ctrl,
+                _ => ToggleKey::Off,
+            },
+            double_tap_ms: (b >> 8) as u16,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    /// 설정만 가져온다
-    Hello,
-    /// 자동/수동 모드 전환 (한/영 2연타)
+    /// 설정만 가져온다. `app`은 예외 앱인지 확인할 실행 파일 이름.
+    Hello { app: String },
+    /// 자동/수동 모드 전환 (단축키)
     ToggleManual,
     /// 설정 메뉴를 커서 위치에 띄운다
     OpenMenu,
@@ -147,7 +178,7 @@ fn reason(s: &str) -> Option<SuggestionReason> {
 
 pub fn encode_request(req: &Request) -> String {
     match req {
-        Request::Hello => "H\n".into(),
+        Request::Hello { app } => format!("H\t{}\n", escape(app)),
         Request::ToggleManual => "T\n".into(),
         Request::OpenMenu => "O\n".into(),
         Request::WordEnd {
@@ -188,7 +219,7 @@ pub fn encode_request(req: &Request) -> String {
 pub fn decode_request(line: &str) -> Option<Request> {
     let parts: Vec<&str> = line.strip_suffix('\n')?.split('\t').collect();
     match parts.as_slice() {
-        ["H"] => Some(Request::Hello),
+        ["H", app] => Some(Request::Hello { app: unescape(app) }),
         ["T"] => Some(Request::ToggleManual),
         ["O"] => Some(Request::OpenMenu),
         ["W", keys, m, manual, profile, prev @ ..] if prev.len() % 2 == 0 => {
@@ -268,7 +299,9 @@ mod tests {
             KeyStroke::new('\\', false),
         ];
         for req in [
-            Request::Hello,
+            Request::Hello {
+                app: "code.exe".into(),
+            },
             Request::ToggleManual,
             Request::OpenMenu,
             Request::WordEnd {
@@ -303,6 +336,9 @@ mod tests {
                 opts: Opts {
                     manual_mode: true,
                     typo_fix: false,
+                    toggle_key: ToggleKey::Ctrl,
+                    double_tap_ms: 600,
+                    excluded: true,
                     ..Opts::default()
                 },
                 suggestion,

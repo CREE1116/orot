@@ -4,89 +4,113 @@
 //! 조합 상태는 들고 있지 않으므로 언제 죽거나 재시작해도 입력에 영향이 없다.
 //! (macOS/Linux에서는 stdin/stdout 테스트 모드로 바로 프로토콜 검증 가능.)
 
+// 로그인할 때 자동 실행되므로 콘솔 창이 뜨면 안 된다
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod settings_window;
+
 #[cfg(not(windows))]
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 #[cfg(windows)]
 use std::time::Duration;
 
 use orot_advisor::{Model, ModelAdvisor};
 use orot_core::{Advisor, AdvisorContext, Feedback};
-use orot_tsf::protocol::{decode_request, encode_response, Opts, Request, Response};
+use orot_tsf::protocol::{decode_request, encode_response, Opts, Request, Response, ToggleKey};
 
-/// 데몬 전역 실시간 옵션 (`%APPDATA%\Orot\config.ini` 영속화, 트레이 메뉴와 즉시 동기화).
-struct DaemonOpts {
-    manual_mode: AtomicBool,
-    auto_switch: AtomicBool,
-    typo_fix: AtomicBool,
-    esc_to_english: AtomicBool,
-    config_path: Option<PathBuf>,
+/// 사용자 설정 (`%APPDATA%\Orot\config.ini`). 설정 창, 트레이, 단축키가 함께 바꾼다.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Config {
+    opts: Opts,
+    /// 영문 자동 전환 예외 앱 (소문자 실행 파일 이름)
+    excluded: Vec<String>,
 }
 
-impl DaemonOpts {
-    fn load(config_path: Option<PathBuf>) -> Self {
-        let mut manual_mode = false;
-        let mut auto_switch = true;
-        let mut typo_fix = true;
-        let mut esc_to_english = true;
-        if let Some(ref p) = config_path {
-            if let Ok(txt) = std::fs::read_to_string(p) {
-                for line in txt.lines() {
-                    if let Some((k, v)) = line.split_once('=') {
-                        let on = v.trim() == "1" || v.trim().eq_ignore_ascii_case("true");
-                        match k.trim() {
-                            "manual_mode" => manual_mode = on,
-                            "auto_switch" => auto_switch = on,
-                            "typo_fix" => typo_fix = on,
-                            "esc_to_english" => esc_to_english = on,
-                            _ => {}
-                        }
+impl Config {
+    /// 모르는 줄은 건너뛰고, 없는 값은 기본값을 쓴다.
+    fn parse(ini: &str) -> Self {
+        let mut c = Self::default();
+        for (k, v) in ini.lines().filter_map(|l| l.split_once('=')) {
+            let v = v.trim();
+            let on = v == "1" || v.eq_ignore_ascii_case("true");
+            match k.trim() {
+                "manual_mode" => c.opts.manual_mode = on,
+                "auto_switch" => c.opts.auto_switch = on,
+                "typo_fix" => c.opts.typo_fix = on,
+                "esc_to_english" => c.opts.esc_to_english = on,
+                "caps_double" => c.opts.caps_double = on,
+                "toggle_key" => {
+                    c.opts.toggle_key = match v {
+                        "ctrl" => ToggleKey::Ctrl,
+                        "off" => ToggleKey::Off,
+                        _ => ToggleKey::DoubleTap,
                     }
                 }
+                "double_tap_ms" => {
+                    if let Ok(ms) = v.parse::<u16>() {
+                        c.opts.double_tap_ms = ms.clamp(150, 600);
+                    }
+                }
+                "excluded" => c.excluded = v.split('|').filter_map(exe_name).collect(),
+                _ => {}
             }
         }
-        Self {
-            manual_mode: AtomicBool::new(manual_mode),
-            auto_switch: AtomicBool::new(auto_switch),
-            typo_fix: AtomicBool::new(typo_fix),
-            esc_to_english: AtomicBool::new(esc_to_english),
-            config_path,
-        }
+        c
     }
 
-    fn save(&self) {
-        let Some(ref p) = self.config_path else {
-            return;
-        };
-        if let Some(parent) = p.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let body = format!(
-            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nesc_to_english={}\n",
-            u8::from(self.manual_mode.load(Ordering::Relaxed)),
-            u8::from(self.auto_switch.load(Ordering::Relaxed)),
-            u8::from(self.typo_fix.load(Ordering::Relaxed)),
-            u8::from(self.esc_to_english.load(Ordering::Relaxed)),
-        );
-        let _ = std::fs::write(p, body);
+    fn to_ini(&self) -> String {
+        let o = &self.opts;
+        format!(
+            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nesc_to_english={}\ncaps_double={}\ntoggle_key={}\ndouble_tap_ms={}\nexcluded={}\n",
+            u8::from(o.manual_mode),
+            u8::from(o.auto_switch),
+            u8::from(o.typo_fix),
+            u8::from(o.esc_to_english),
+            u8::from(o.caps_double),
+            match o.toggle_key {
+                ToggleKey::DoubleTap => "double_tap",
+                ToggleKey::Ctrl => "ctrl",
+                ToggleKey::Off => "off",
+            },
+            o.double_tap_ms,
+            self.excluded.join("|"),
+        )
     }
+}
 
-    fn snapshot(&self) -> Opts {
-        Opts {
-            manual_mode: self.manual_mode.load(Ordering::Relaxed),
-            auto_switch: self.auto_switch.load(Ordering::Relaxed),
-            typo_fix: self.typo_fix.load(Ordering::Relaxed),
-            esc_to_english: self.esc_to_english.load(Ordering::Relaxed),
-        }
+/// 경로나 이름에서 비교용 실행 파일 이름을 뽑는다. `C:\x\Code.exe`, `code` -> `code.exe`
+fn exe_name(input: &str) -> Option<String> {
+    let name = input.trim().trim_matches('"').rsplit(['\\', '/']).next()?.trim().to_lowercase();
+    if name.is_empty() || name.contains(['|', '\n', '\r']) {
+        return None;
     }
+    Some(if name.ends_with(".exe") { name } else { name + ".exe" })
+}
+
+/// `키\t한글\t영문` 횟수를 `키\t무엇을 유지하는지`로 바꾼다.
+fn learned_row(line: &str) -> Option<String> {
+    let mut parts = line.split('\t');
+    let key = parts.next()?;
+    let ko = parts.next()?.parse::<f64>().ok()? > 0.0;
+    let en = parts.next()?.parse::<f64>().ok()? > 0.0;
+    let keeps = match (ko, en) {
+        (true, true) => "한/영 모두 유지",
+        (true, false) => "한글 유지",
+        _ => "영문 유지",
+    };
+    Some(format!("{key}\t{keeps}"))
 }
 
 struct Daemon {
     advisor: Mutex<ModelAdvisor>,
     personal_path: Option<PathBuf>,
-    opts: DaemonOpts,
+    config: Mutex<Config>,
+    config_path: Option<PathBuf>,
 }
 
 impl Daemon {
@@ -95,17 +119,60 @@ impl Daemon {
         self.advisor.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn config(&self) -> MutexGuard<'_, Config> {
+        self.config.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn update(&self, f: impl FnOnce(&mut Config)) {
+        let mut c = self.config();
+        f(&mut c);
+        if let Some(p) = &self.config_path {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(p, c.to_ini());
+        }
+    }
+
+    fn save_personal(&self, adv: &ModelAdvisor) {
+        if let (Some(m), Some(p)) = (&adv.model, &self.personal_path) {
+            let _ = m.save_personal(p);
+        }
+    }
+
+    fn learned_words(&self) -> Vec<String> {
+        let dump = self.advisor().model.as_ref().map(|m| m.dump_personal()).unwrap_or_default();
+        dump.lines().filter_map(learned_row).collect()
+    }
+
+    /// 배운 단어 하나를, `None`이면 모두 지운다.
+    fn forget(&self, word: Option<&str>) {
+        let mut adv = self.advisor();
+        if let Some(m) = adv.model.as_mut() {
+            match word {
+                Some(w) => {
+                    m.remove_personal(w);
+                }
+                None => m.clear_personal(),
+            }
+        }
+        self.save_personal(&adv);
+    }
+
     fn respond(&self, line: &str) -> Option<String> {
+        let mut excluded = false;
         let suggestion = match decode_request(line)? {
-            Request::Hello => None,
+            Request::Hello { app } => {
+                excluded = self.config().excluded.contains(&app);
+                None
+            }
             Request::OpenMenu => {
                 #[cfg(windows)]
                 open_settings_menu();
                 None
             }
             Request::ToggleManual => {
-                self.opts.manual_mode.fetch_xor(true, Ordering::Relaxed);
-                self.opts.save();
+                self.update(|c| c.opts.manual_mode ^= true);
                 None
             }
             Request::WordEnd {
@@ -115,7 +182,7 @@ impl Daemon {
                 profile,
                 prev,
             } => {
-                let opts = self.opts.snapshot();
+                let opts = self.config().opts;
                 let mut adv = self.advisor();
                 adv.auto_switch = opts.auto();
                 adv.typo_fix = opts.typo();
@@ -147,14 +214,12 @@ impl Daemon {
                         reason,
                     }
                 });
-                if let (Some(m), Some(p)) = (&adv.model, &self.personal_path) {
-                    let _ = m.save_personal(p);
-                }
+                self.save_personal(&adv);
                 None
             }
         };
         Some(encode_response(&Response {
-            opts: self.opts.snapshot(),
+            opts: Opts { excluded, ..self.config().opts },
             suggestion,
         }))
     }
@@ -328,6 +393,22 @@ fn open_settings_menu() {
     }
 }
 
+/// 이미 떠 있는 데몬에게 설정 창을 열게 한다 (시작 메뉴의 "오롯 설정").
+#[cfg(windows)]
+fn open_settings_in_running_daemon() {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, FindWindowW, PostMessageW, ASFW_ANY, WM_LBUTTONUP,
+    };
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        if let Ok(hwnd) = FindWindowW(w!("OrotTrayClass"), PCWSTR::null()) {
+            let _ = PostMessageW(hwnd, WM_TRAY, WPARAM(0), LPARAM(WM_LBUTTONUP as isize));
+        }
+    }
+}
+
 /// `orot-daemon.exe` 옆의 `Orot.ico`. 없으면 기본 아이콘.
 #[cfg(windows)]
 unsafe fn tray_icon() -> windows::Win32::UI::WindowsAndMessaging::HICON {
@@ -377,10 +458,10 @@ unsafe fn add_tray_icon(hwnd: windows::Win32::Foundation::HWND) {
 }
 
 #[cfg(windows)]
-fn spawn_tray_thread(daemon: Arc<Daemon>) {
+fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
     let _ = TRAY.set(daemon);
 
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
         use windows::core::{w, PCWSTR};
         use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -389,7 +470,7 @@ fn spawn_tray_thread(daemon: Arc<Daemon>) {
         };
         use windows::Win32::UI::WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-            DispatchMessageW, GetCursorPos, GetMessageW, PostQuitMessage,
+            DispatchMessageW, GetCursorPos, GetMessageW, IsDialogMessageW, PostQuitMessage,
             RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
             RegisterWindowMessageW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
             TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP,
@@ -402,7 +483,7 @@ fn spawn_tray_thread(daemon: Arc<Daemon>) {
         const ID_AUTO_MODE: usize = 1001;
         const ID_AUTO_SWITCH: usize = 1002;
         const ID_TYPO_FIX: usize = 1003;
-        const ID_ESC_EN: usize = 1004;
+        const ID_SETTINGS: usize = 1004;
         const ID_MODEL_UPDATE: usize = 1005;
         const ID_QUIT: usize = 1006;
 
@@ -417,48 +498,28 @@ fn spawn_tray_thread(daemon: Arc<Daemon>) {
                     add_tray_icon(hwnd);
                     LRESULT(0)
                 }
-                WM_TRAY if matches!(lparam.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP) => {
-                    if let (Ok(hmenu), Some(opts)) = (CreatePopupMenu(), TRAY.get().map(|d| &d.opts)) {
-                        let auto_mode = !opts.manual_mode.load(Ordering::Relaxed);
-                        let f_auto = if auto_mode { MF_CHECKED } else { MF_UNCHECKED };
-                        let f_sw = if opts.auto_switch.load(Ordering::Relaxed) {
-                            MF_CHECKED
-                        } else {
-                            MF_UNCHECKED
+                WM_TRAY if lparam.0 as u32 == WM_LBUTTONUP => {
+                    settings_window::open();
+                    LRESULT(0)
+                }
+                WM_TRAY if lparam.0 as u32 == WM_RBUTTONUP => {
+                    if let (Ok(hmenu), Some(d)) = (CreatePopupMenu(), TRAY.get()) {
+                        let o = d.config().opts;
+                        let item = |id: usize, on: bool, text: PCWSTR| {
+                            let check = if on { MF_CHECKED } else { MF_UNCHECKED };
+                            let _ = AppendMenuW(hmenu, MF_STRING | check, id, text);
                         };
-                        let f_ty = if opts.typo_fix.load(Ordering::Relaxed) {
-                            MF_CHECKED
-                        } else {
-                            MF_UNCHECKED
+                        let line = || {
+                            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                         };
-                        let f_esc = if opts.esc_to_english.load(Ordering::Relaxed) {
-                            MF_CHECKED
-                        } else {
-                            MF_UNCHECKED
-                        };
-                        let _ = AppendMenuW(
-                            hmenu,
-                            MF_STRING | f_auto,
-                            ID_AUTO_MODE,
-                            w!("자동 모드 (한/영 2연타)"),
-                        );
-                        let _ = AppendMenuW(hmenu, MF_STRING | f_sw, ID_AUTO_SWITCH, w!("자동 한/영 전환"));
-                        let _ = AppendMenuW(hmenu, MF_STRING | f_ty, ID_TYPO_FIX, w!("두벌식 오타 교정"));
-                        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-                        let _ = AppendMenuW(
-                            hmenu,
-                            MF_STRING | f_esc,
-                            ID_ESC_EN,
-                            w!("ESC 영문 전환 (Vim/IDE용)"),
-                        );
-                        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-                        let _ = AppendMenuW(
-                            hmenu,
-                            MF_STRING,
-                            ID_MODEL_UPDATE,
-                            w!("최신 모델 업데이트 확인"),
-                        );
-                        let _ = AppendMenuW(hmenu, MF_STRING, ID_QUIT, w!("오롯 종료"));
+                        item(ID_SETTINGS, false, w!("설정…"));
+                        line();
+                        item(ID_AUTO_MODE, !o.manual_mode, w!("자동 모드"));
+                        item(ID_AUTO_SWITCH, o.auto_switch, w!("자동 한/영 전환"));
+                        item(ID_TYPO_FIX, o.typo_fix, w!("두벌식 오타 교정"));
+                        line();
+                        item(ID_MODEL_UPDATE, false, w!("최신 모델 업데이트 확인"));
+                        item(ID_QUIT, false, w!("오롯 종료"));
 
                         let mut pt = POINT::default();
                         let _ = GetCursorPos(&mut pt);
@@ -478,29 +539,15 @@ fn spawn_tray_thread(daemon: Arc<Daemon>) {
                 }
                 WM_COMMAND => {
                     let id = wparam.0 & 0xFFFF;
-                    if let Some(opts) = TRAY.get().map(|d| &d.opts) {
+                    if let Some(d) = TRAY.get() {
                         match id {
-                            ID_AUTO_MODE => {
-                                opts.manual_mode.fetch_xor(true, Ordering::Relaxed);
-                                opts.save();
-                            }
-                            ID_AUTO_SWITCH => {
-                                opts.auto_switch.fetch_xor(true, Ordering::Relaxed);
-                                opts.save();
-                            }
-                            ID_TYPO_FIX => {
-                                opts.typo_fix.fetch_xor(true, Ordering::Relaxed);
-                                opts.save();
-                            }
-                            ID_ESC_EN => {
-                                opts.esc_to_english.fetch_xor(true, Ordering::Relaxed);
-                                opts.save();
-                            }
+                            ID_SETTINGS => settings_window::open(),
+                            ID_AUTO_MODE => d.update(|c| c.opts.manual_mode ^= true),
+                            ID_AUTO_SWITCH => d.update(|c| c.opts.auto_switch ^= true),
+                            ID_TYPO_FIX => d.update(|c| c.opts.typo_fix ^= true),
                             ID_MODEL_UPDATE => {
-                                if let Some(d) = TRAY.get() {
-                                    let d = Arc::clone(d);
-                                    std::thread::spawn(move || check_and_hotswap_model(d));
-                                }
+                                let d = Arc::clone(d);
+                                std::thread::spawn(move || check_and_hotswap_model(d));
                             }
                             ID_QUIT => {
                                 let mut nid = NOTIFYICONDATAW {
@@ -556,9 +603,18 @@ fn spawn_tray_thread(daemon: Arc<Daemon>) {
 
             TRAY_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
             add_tray_icon(hwnd);
+            if open_settings {
+                settings_window::open();
+            }
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).into() {
+                // Tab 이동과 ESC로 닫기
+                if settings_window::window()
+                    .is_some_and(|w| IsDialogMessageW(w, &msg).as_bool())
+                {
+                    continue;
+                }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -652,12 +708,25 @@ fn serve_windows_pipe(daemon: Arc<Daemon>) {
 }
 
 fn main() {
+    let arg = std::env::args().nth(1);
     #[cfg(windows)]
-    if !ensure_single_instance() {
-        return;
+    let open_settings = arg.as_deref() == Some("--settings");
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::HiDpi::{
+            SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE,
+        };
+        if !ensure_single_instance() {
+            if open_settings {
+                open_settings_in_running_daemon();
+            }
+            return;
+        }
+        // 고해상도 화면에서 설정 창과 메뉴가 흐려지지 않게 한다
+        let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE) };
     }
 
-    let installed = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| {
+    let installed = arg.filter(|a| a != "--settings").map(PathBuf::from).unwrap_or_else(|| {
         std::env::current_exe()
             .ok()
             .and_then(|exe| Some(exe.parent()?.join("model.orot")))
@@ -672,15 +741,22 @@ fn main() {
     if let (Some(m), Some(p)) = (model.as_mut(), &personal_path) {
         let _ = m.load_personal(p);
     }
+    let config_path = file("config.ini");
+    let config = config_path
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|ini| Config::parse(&ini))
+        .unwrap_or_default();
     let daemon = Arc::new(Daemon {
         advisor: Mutex::new(ModelAdvisor::new(model)),
         personal_path,
-        opts: DaemonOpts::load(file("config.ini")),
+        config: Mutex::new(config),
+        config_path,
     });
 
     #[cfg(windows)]
     {
-        spawn_tray_thread(Arc::clone(&daemon));
+        spawn_tray_thread(Arc::clone(&daemon), open_settings);
         // 시작 15초 후 백그라운드에서 최신 호환 모델(`model-v6.*`) 1회 확인 & 자동 핫스왑
         let bg = Arc::clone(&daemon);
         std::thread::spawn(move || {
@@ -719,15 +795,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn daemon(model: Option<Model>, config: Config) -> Daemon {
+        Daemon {
+            advisor: Mutex::new(ModelAdvisor::new(model)),
+            personal_path: None,
+            config: Mutex::new(config),
+            config_path: None,
+        }
+    }
+
+    fn opts(d: &Daemon, line: &str) -> Opts {
+        orot_tsf::protocol::decode_response(&d.respond(line).unwrap()).unwrap().opts
+    }
+
     #[test]
     fn answers_without_a_model() {
-        let d = Daemon {
-            advisor: Mutex::new(ModelAdvisor::new(None)),
-            personal_path: None,
-            opts: DaemonOpts::load(None),
-        };
-        assert_eq!(d.respond("W\t0d0k\t0\t0\t0\n").as_deref(), Some("R\t14\n"));
-        assert_eq!(d.respond("T\n").as_deref(), Some("R\t15\n"));
+        let d = daemon(None, Config::default());
+        assert_eq!(opts(&d, "W\t0d0k\t0\t0\t0\n"), Opts::default());
+        assert!(opts(&d, "T\n").manual_mode);
         assert_eq!(d.respond("garbage"), None);
+    }
+
+    #[test]
+    fn config_survives_a_round_trip_and_bad_values() {
+        let c = Config {
+            opts: Opts {
+                manual_mode: true,
+                caps_double: false,
+                toggle_key: ToggleKey::Ctrl,
+                double_tap_ms: 450,
+                ..Opts::default()
+            },
+            excluded: vec!["code.exe".into(), "카카오톡.exe".into()],
+        };
+        assert_eq!(Config::parse(&c.to_ini()), c);
+        // 이전 버전의 파일과 손으로 고친 값
+        let old = Config::parse("typo_fix=0\ndouble_tap_ms=9\ntoggle_key=?\n???\n");
+        assert!(!old.opts.typo_fix && old.opts.caps_double && old.excluded.is_empty());
+        assert_eq!(old.opts.double_tap_ms, 150);
+    }
+
+    #[test]
+    fn excluded_app_is_matched_by_exe_name() {
+        for input in [r"C:\VS Code\Code.exe", "code", " \"Code.EXE\" "] {
+            assert_eq!(exe_name(input).as_deref(), Some("code.exe"), "{input}");
+        }
+        assert_eq!(exe_name(r"C:\"), None);
+        assert_eq!(exe_name("a|b"), None);
+        let d = daemon(None, Config { excluded: vec!["code.exe".into()], ..Config::default() });
+        assert!(opts(&d, "H\tcode.exe\n").excluded);
+        assert!(!opts(&d, "H\tnotepad.exe\n").excluded);
+    }
+
+    #[test]
+    fn learned_words_can_be_listed_and_removed() {
+        let d = daemon(Some(Model::load_from_path(SHIPPED).unwrap()), Config::default());
+        // 영문 git, 한글 rmfo를 자동 변환했다가 되돌림
+        for line in ["F\t0g0i0t\t1\t1\t1\n", "F\t0r0m0f0o\t0\t1\t1\n"] {
+            d.respond(line).unwrap();
+        }
+        let mut words = d.learned_words();
+        words.sort();
+        assert_eq!(words, ["git\t영문 유지", "rmfo\t한글 유지"]);
+        d.forget(Some("git"));
+        assert_eq!(d.learned_words(), ["rmfo\t한글 유지"]);
+        d.forget(None);
+        assert!(d.learned_words().is_empty());
     }
 }

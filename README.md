@@ -117,7 +117,7 @@ brew install --cask orot
 1. [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 **`OrotIM-0.6.1-windows-x64-setup.exe`**를 내려받아 실행합니다.  
    *(TSF 입력기 등록과 `orot-daemon` 백그라운드 자동 시작이 함께 설정됩니다.)*
 2. 작업 표시줄 언어 표시기 또는 **`Win + Space`**로 **`오롯 (Orot)`**을 선택합니다.
-3. 설정은 트레이의 오롯 아이콘을 클릭하거나 작업 표시줄의 **가/A**를 우클릭하면 열립니다. 트레이 아이콘이 안 보이면 `^`(숨겨진 아이콘)를 눌러 보세요.
+3. 설정은 시작 메뉴의 **오롯 설정**이나 트레이의 오롯 아이콘을 클릭하면 열립니다. 배운 단어와 예외 앱도 여기서 관리합니다. 트레이 아이콘이 안 보이면 `^`(숨겨진 아이콘)를 눌러 보세요.
 
 #### 수동 ZIP 설치
 [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)의 `OrotIM-*-windows-x64.zip` 압축을 푼 뒤 `install.bat`을 **관리자 권한으로 실행**합니다. 제거는 `uninstall.bat`을 실행하세요.

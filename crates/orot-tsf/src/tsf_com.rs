@@ -64,9 +64,10 @@ use windows::Win32::UI::TextServices::{
 };
 
 use crate::client::Client;
-use crate::keymap::{is_modifier, map_windows_key};
+use crate::keymap::{is_modifier, map_windows_key, VK_HANGUL};
 use crate::lang_bar::{Indicator, ModeButton};
 use crate::pipe::{self, CallError};
+use crate::protocol::ToggleKey;
 
 fn diag_log(msg: &str) {
     if let Ok(tmp) = std::env::var("TEMP") {
@@ -379,19 +380,35 @@ impl OrotTextService {
             } else {
                 None
             };
-            let korean = self.client.borrow_mut().engine().mode() == Mode::Korean;
-            map_windows_key(vk, lparam.0, shift, caps, korean, translated)
+            let mut client = self.client.borrow_mut();
+            let caps_double = client.opts().caps_double;
+            let korean = client.engine().mode() == Mode::Korean;
+            map_windows_key(vk, lparam.0, shift, caps, korean, caps_double, translated)
         }
+    }
+
+    /// Ctrl + 한/영으로 자동/수동을 바꾸도록 설정했고 지금 그 키인가
+    fn is_manual_toggle(&self, wparam: WPARAM) -> bool {
+        (wparam.0 & 0xFFFF) as u16 == VK_HANGUL
+            && unsafe { GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0 }
+            && self.client.borrow().opts().toggle_key == ToggleKey::Ctrl
     }
 
     /// 앱이 키를 먼저 물어볼 때. 우리가 가져갈 키면 true.
     fn test_key(&self, ctx: Option<&ITfContext>, wparam: WPARAM, lparam: LPARAM) -> bool {
         self.probed_password.set(None);
+        if self.is_manual_toggle(wparam) {
+            return true;
+        }
         let Some(event) = self.key_event_from_win(wparam, lparam) else {
             return false;
         };
         if self.is_composing() || event == KeyEvent::LangSwitch {
             return true;
+        }
+        if matches!(event, KeyEvent::Letter(_)) && self.client.borrow().passes_letters() {
+            self.needs_context.set(true);
+            return false;
         }
         if matches!(event, KeyEvent::Letter(_) | KeyEvent::ForcedPunct(_)) {
             let password = ctx.is_some_and(|c| self.probe(c));
@@ -418,6 +435,13 @@ impl OrotTextService {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> bool {
+        if self.is_manual_toggle(wparam) {
+            // 누르고 있을 때의 반복 입력은 무시한다
+            if lparam.0 & (1 << 30) == 0 {
+                self.client.borrow_mut().toggle_manual();
+            }
+            return true;
+        }
         let Some(event) = self.key_event_from_win(wparam, lparam) else {
             return false;
         };
@@ -488,6 +512,7 @@ impl ITfTextInputProcessor_Impl for OrotTextService_Impl {
         if let Err(e) = self.add_mode_button(tm) {
             diag_log(&format!("AddItem err={e:?}"));
         }
+        guarded((), || self.client.borrow_mut().refresh_opts());
         Ok(())
     }
 

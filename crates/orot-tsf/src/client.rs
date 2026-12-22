@@ -1,14 +1,13 @@
 //! 앱 프로세스 안에서 도는 입력 엔진. 데몬이 없어도 두벌식과 한/영 전환은 여기서 끝난다.
 
-use crate::protocol::{decode_response, encode_request, Opts, Request, Response, MAX_MSG};
+use crate::protocol::{decode_response, encode_request, Opts, Request, Response, ToggleKey, MAX_MSG};
 use orot_core::{
-    Advisor, AdvisorContext, EngineOutput, Feedback, KeyEvent, OrotEngine, Suggestion,
+    Advisor, AdvisorContext, EngineOutput, Feedback, KeyEvent, Mode, OrotEngine, Suggestion,
 };
 use std::time::{Duration, Instant};
 
 /// 데몬이 답하지 않으면 이 시간 동안 다시 묻지 않는다. 멈춘 데몬 때문에 매 단어가 느려지는 것을 막는다.
 const RETRY_AFTER: Duration = Duration::from_secs(3);
-const LANG_DOUBLE_TAP_WINDOW: Duration = Duration::from_millis(320);
 
 /// 제한 시간 안에 요청 1줄을 보내고 응답 1줄을 받는 함수. 실패하면 `None`.
 pub type Call = fn(&str) -> Option<String>;
@@ -35,7 +34,11 @@ impl RemoteAdvisor {
         match (self.call)(&line).and_then(|l| decode_response(&l)) {
             Some(Response { opts, suggestion }) => {
                 self.down_since = None;
-                self.opts = opts;
+                let excluded = match req {
+                    Request::Hello { .. } => opts.excluded,
+                    _ => self.opts.excluded,
+                };
+                self.opts = Opts { excluded, ..opts };
                 suggestion
             }
             None => {
@@ -52,7 +55,7 @@ impl RemoteAdvisor {
 
 impl Advisor for RemoteAdvisor {
     fn wants_english_preedit(&self) -> bool {
-        self.active()
+        self.active() && !self.opts.excluded
     }
 
     fn needs_word_preedit(&self) -> bool {
@@ -60,6 +63,9 @@ impl Advisor for RemoteAdvisor {
     }
 
     fn on_word_end(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
+        if self.opts.excluded && ctx.mode == Mode::English {
+            return None;
+        }
         self.ask(&Request::WordEnd {
             keys: ctx.keys.to_vec(),
             mode: ctx.mode,
@@ -121,12 +127,33 @@ impl Client {
 
     /// 트레이에서 바꾼 설정을 가져온다 (포커스를 얻을 때).
     pub fn refresh_opts(&mut self) {
-        self.engine.advisor_mut().ask(&Request::Hello);
+        let app = std::env::current_exe()
+            .ok()
+            .and_then(|p| Some(p.file_name()?.to_string_lossy().to_lowercase()))
+            .unwrap_or_default();
+        self.engine.advisor_mut().ask(&Request::Hello { app });
         self.apply_opts();
     }
 
     pub fn open_menu(&mut self) {
         self.engine.advisor_mut().ask(&Request::OpenMenu);
+    }
+
+    pub fn opts(&self) -> Opts {
+        self.engine.advisor().opts
+    }
+
+    /// 영문 글자를 앱이 직접 받아도 되는가 (자동 전환을 하지 않는 상태)
+    pub fn passes_letters(&self) -> bool {
+        self.engine.mode() == Mode::English
+            && !self.engine.is_composing()
+            && !self.engine.advisor().wants_english_preedit()
+    }
+
+    /// 자동/수동 모드를 바꾼다. 한/영은 그대로 둔다.
+    pub fn toggle_manual(&mut self) {
+        self.last_lang_switch = None;
+        self.engine.advisor_mut().ask(&Request::ToggleManual);
     }
 
     fn apply_opts(&mut self) {
@@ -135,18 +162,20 @@ impl Client {
     }
 
     pub fn handle_key(&mut self, event: KeyEvent) -> EngineOutput {
+        let opts = self.opts();
         let double_tap = event == KeyEvent::LangSwitch
+            && opts.toggle_key == ToggleKey::DoubleTap
             && self
                 .last_lang_switch
                 .take()
-                .is_some_and(|t| t.elapsed() <= LANG_DOUBLE_TAP_WINDOW);
+                .is_some_and(|t| t.elapsed() <= Duration::from_millis(opts.double_tap_ms.into()));
         self.last_lang_switch =
             (event == KeyEvent::LangSwitch && !double_tap).then(Instant::now);
 
         // 모드부터 바꾸고 나서 데몬에 알린다
         let mut out = self.engine.handle_key(event);
         if double_tap {
-            self.engine.advisor_mut().ask(&Request::ToggleManual);
+            self.toggle_manual();
         }
         // 확정은 이미 동기적으로 끝났으므로 Tab은 앱으로 보낸다 (macOS만 재전송이 필요하다)
         if event == KeyEvent::Tab {
@@ -161,7 +190,7 @@ impl Client {
 mod tests {
     use super::*;
     use crate::protocol::{decode_request, encode_response};
-    use orot_core::{KeyStroke, Mode, SuggestionReason};
+    use orot_core::{KeyStroke, SuggestionReason};
     use std::cell::Cell;
 
     fn letters(c: &mut Client, s: &str) {
@@ -191,6 +220,48 @@ mod tests {
         let mut c = Client::new(daemon);
         letters(&mut c, "prdmf");
         assert_eq!(c.handle_key(KeyEvent::Space).commit.as_deref(), Some("pr을 "));
+    }
+
+    #[test]
+    fn excluded_app_keeps_english_untouched() {
+        fn excluding(line: &str) -> Option<String> {
+            let excluded = matches!(decode_request(line)?, Request::Hello { .. });
+            Some(encode_response(&Response {
+                opts: Opts { excluded, ..Opts::default() },
+                suggestion: None,
+            }))
+        }
+        let mut c = Client::new(excluding);
+        c.refresh_opts();
+        assert!(!c.passes_letters(), "한글은 계속 조합한다");
+        letters(&mut c, "dkssud");
+        assert_eq!(c.handle_key(KeyEvent::Space).commit.as_deref(), Some("안녕 "));
+        c.handle_key(KeyEvent::LangSwitch);
+        // 다른 응답이 와도 예외 앱 표시는 남아 있어야 한다
+        assert!(c.passes_letters());
+    }
+
+    #[test]
+    fn double_tap_toggles_only_when_chosen() {
+        thread_local!(static TOGGLES: Cell<u32> = const { Cell::new(0) });
+        fn count<const CTRL: bool>(line: &str) -> Option<String> {
+            if decode_request(line)? == Request::ToggleManual {
+                TOGGLES.with(|c| c.set(c.get() + 1));
+            }
+            let toggle_key = if CTRL { ToggleKey::Ctrl } else { ToggleKey::DoubleTap };
+            Some(encode_response(&Response {
+                opts: Opts { toggle_key, ..Opts::default() },
+                suggestion: None,
+            }))
+        }
+        for (call, want) in [(count::<false> as Call, 1), (count::<true> as Call, 0)] {
+            TOGGLES.with(|c| c.set(0));
+            let mut c = Client::new(call);
+            c.refresh_opts();
+            c.handle_key(KeyEvent::LangSwitch);
+            c.handle_key(KeyEvent::LangSwitch);
+            assert_eq!(TOGGLES.with(Cell::get), want);
+        }
     }
 
     #[test]
