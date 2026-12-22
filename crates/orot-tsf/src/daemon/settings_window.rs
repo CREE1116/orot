@@ -85,7 +85,7 @@ const OUTSIDE: i32 = -3;
 const TOGGLES: [(i32, i32, &str, &str); 5] = [
     (AUTO_MODE, 100, "자동 모드", "끄면 한/영 키로만 바꿉니다"),
     (AUTO_SWITCH, 152, "자동 한/영 전환", "dkssud을 치면 안녕으로 바꿉니다"),
-    (TYPO_FIX, 204, "두벌식 오타 교정", "순서가 바뀌거나 빗나간 글쇠를 바로잡습니다"),
+    (TYPO_FIX, 204, "두벌식 오타 교정", "Shift가 밀리거나 순서가 바뀐 것을 바로잡습니다"),
     (ESC_ENGLISH, 404, "ESC를 누르면 영문으로", "Vim이나 IDE를 쓸 때 편합니다"),
     (CAPS_DOUBLE, 456, "Caps Lock으로 쌍자음", "켜져 있는 동안 ㄱ을 ㄲ으로 칩니다"),
 ];
