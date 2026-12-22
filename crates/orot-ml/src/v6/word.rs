@@ -205,7 +205,9 @@ impl V6Decoder {
             }
         }
         if viols.is_empty() {
-            let known = self.morph_vocab_logp(&text);
+            // 센 것은 거기서 끝난 낱말이다. 바로 뒤에 영어가 이어지는 해석은 본 적이 없다
+            let user = if right { f32::NEG_INFINITY } else { self.user_logp(&text) };
+            let known = logaddexp(self.morph_vocab_logp(&text), user);
             let tail = if left && self.ko_suffixes.contains(&text) { self.suf_logp } else { f32::NEG_INFINITY };
             f[F::KO_OOV as usize] = (known == f32::NEG_INFINITY && tail == f32::NEG_INFINITY) as u8 as f32;
             f[F::KO_LM as usize] = logaddexp(known, self.syll_lm.seq_logp(&text)) - LN_2;
@@ -232,7 +234,7 @@ impl V6Decoder {
         }
         let low = keys.to_ascii_lowercase();
         let lp = from_ctx(&self.en_lm, low.as_bytes(), false, false);
-        let known = self.en_vocab.get(&low).unwrap_or(f32::NEG_INFINITY);
+        let known = logaddexp(self.en_vocab.get(&low).unwrap_or(f32::NEG_INFINITY), self.user_logp(&low));
         f[F::EN_KEY as usize] = lp;
         f[F::EN_LM as usize] = logaddexp(known, lp) - LN_2;
         f[F::EN_OOV as usize] = (known == f32::NEG_INFINITY) as u8 as f32;
@@ -243,7 +245,7 @@ impl V6Decoder {
     }
 
     /// 조사를 뗀 앞 두 음절. 학습(`train_v7.py ko_stem`)과 같아야 한다.
-    fn pair_stem(&self, w: &str) -> String {
+    pub(super) fn pair_stem(&self, w: &str) -> String {
         let w = w.trim_matches(|c: char| !c.is_alphanumeric());
         let ch: Vec<char> = w.chars().collect();
         let cut = (1..=4.min(ch.len().saturating_sub(1)))
@@ -296,6 +298,16 @@ impl V6Decoder {
             }
             if touched.is_some() {
                 feats[F::ED_OOV as usize] = feats[F::KO_OOV as usize];
+            }
+            // 갤럭시S처럼 사용자가 한 낱말로 쓰는 섞인 말은 사전에 실린 말과 같다: 전환값을 물지 않는다
+            if first_ko && segs.len() == 2 {
+                let whole = self.user_logp(&text.to_ascii_lowercase()) - LN_2;
+                if whole > f32::NEG_INFINITY {
+                    for f in [F::EN_LM, F::KO_EN, F::EN_ONE, F::KO_OOV, F::EN_OOV] {
+                        feats[f as usize] = 0.0;
+                    }
+                    feats[F::KO_LM as usize] = whole;
+                }
             }
             let start = if first_ko { Mode::Korean } else { Mode::English };
             let score = feats.iter().zip(w).map(|(a, b)| a * b).sum::<f32>() - if touched.is_some() { CHANGE_COST } else { 0.0 };
@@ -386,17 +398,20 @@ impl V6Decoder {
         let Some((text, lang)) = prev else { return out };
         if lang == start && h.segs.len() == 1 {
             if lang == Mode::English {
-                let pmi = self.en_vocab.pair(&format!("{text} {}", h.text).to_ascii_lowercase());
+                let (l, r) = (text.to_ascii_lowercase(), h.text.to_ascii_lowercase());
+                let pmi = self.merged_pair(self.en_vocab.pair(&format!("{l} {r}")), &l, &r);
                 if pmi.is_some() || self.en_vocab.contains_key(&format!("{text} ").to_ascii_lowercase()) {
                     out.push(pmi.map_or((F::EN_PAIR_NO, 1.0), |v| (F::EN_PAIR, v)));
                 }
             } else {
-                let stem = self.pair_stem(&h.text);
-                if self.ko_vocab.contains_key(&format!("{stem} ")) {
-                    let left = self.pair_stem(text);
-                    let tail = text.chars().rev().find(|c| c.is_alphanumeric()).map_or(String::new(), |c| format!("~{c}"));
-                    for (l, seen, unseen) in [(left, F::KO_PAIR, F::KO_PAIR_NO), (tail, F::KO_TAIL, F::KO_TAIL_NO)] {
-                        out.push(self.ko_vocab.pair(&format!("{l} {stem}")).map_or((unseen, 1.0), |v| (seen, v)));
+                let keys = self.ko_pair_keys(text, &h.text);
+                let counted = self.ko_vocab.contains_key(&format!("{} ", keys[0].1));
+                for ((l, stem), (seen, unseen)) in keys.iter().zip([(F::KO_PAIR, F::KO_PAIR_NO), (F::KO_TAIL, F::KO_TAIL_NO)]) {
+                    let corpus = if counted { self.ko_vocab.pair(&format!("{l} {stem}")) } else { None };
+                    match self.merged_pair(corpus, l, stem) {
+                        Some(v) => out.push((seen, v)),
+                        None if counted => out.push((unseen, 1.0)),
+                        None => {}
                     }
                 }
             }

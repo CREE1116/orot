@@ -48,6 +48,8 @@ pub struct OrotEngine<A: Advisor = NoopAdvisor> {
     erased_from: Option<Vec<KeyStroke>>,
     /// 문맥용 최근 확정 단어
     prev_words: VecDeque<PrevWord>,
+    /// 방금 확정한 어절의 `Accepted`. 다음 어절까지 남아 있어야 모델에 알린다
+    unconfirmed: Option<Feedback>,
     /// Caps Lock 길게 누르기(0.5초) 시 직전 한/영 전환을 되돌리기 위한 스냅샷
     lang_switch_undo: Option<(Mode, bool, Option<String>, Option<(SuggestionReason, Mode)>)>,
     /// ESC 누르면 영문 전환 여부
@@ -84,6 +86,7 @@ impl<A: Advisor> OrotEngine<A> {
             last_word: None,
             erased_from: None,
             prev_words: VecDeque::with_capacity(MAX_PREV_WORDS),
+            unconfirmed: None,
             lang_switch_undo: None,
             esc_to_english: true,
             advisor,
@@ -344,6 +347,11 @@ impl<A: Advisor> OrotEngine<A> {
         let known = self.prev_words.len().saturating_sub(self.held.len());
         for (i, s) in found.into_iter().enumerate() {
             let Some(s) = s else { continue };
+            if i + 1 == self.held.len() {
+                if let Some(Feedback::Accepted { text, mode, was_auto_changed, .. }) = &mut self.unconfirmed {
+                    (*text, *mode, *was_auto_changed) = (s.text.clone(), s.mode, true);
+                }
+            }
             self.held[i].1 = PrevWord { text: s.text, mode: s.mode };
             if let Some(p) = self.prev_words.get_mut(known + i) {
                 *p = self.held[i].1.clone();
@@ -370,6 +378,7 @@ impl<A: Advisor> OrotEngine<A> {
 
     /// 빈 어절에서 ⌫: 미뤄 둔 마지막 어절 뒤의 공백을 지우고 다시 조합 상태로 연다
     fn reopen_held(&mut self) -> EngineOutput {
+        self.unconfirmed = None;
         if let Some((keys, word)) = self.held.pop() {
             self.prev_words.pop_back();
             self.mode = word.mode;
@@ -683,6 +692,7 @@ impl<A: Advisor> OrotEngine<A> {
 
     fn handle_backspace(&mut self) -> EngineOutput {
         if !self.word_active() {
+            self.unconfirmed = None; // 방금 쓴 말을 지우고 있다
             return EngineOutput {
                 commit: None,
                 preedit: String::new(),
@@ -892,11 +902,15 @@ impl<A: Advisor> OrotEngine<A> {
             return None;
         }
 
+        if let Some(kept) = self.unconfirmed.take() {
+            self.advisor.feedback(kept);
+        }
         if !keys.is_empty() {
-            self.advisor.feedback(Feedback::Accepted {
+            self.unconfirmed = Some(Feedback::Accepted {
                 keys,
                 text: final_text.clone(),
                 mode: self.mode,
+                prev: self.prev_words.back().map(|p| p.text.clone()),
                 was_auto_changed: was_auto,
             });
         }

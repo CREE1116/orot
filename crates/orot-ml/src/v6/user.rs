@@ -1,0 +1,304 @@
+//! 사용자가 쓴 말의 횟수. 코퍼스 횟수에 합쳐 읽으므로 판단하는 곳은 `word.rs` 하나뿐이다.
+//!
+//! 배우는 단위는 어절, 조사를 뗀 앞부분, 영어 낱말, 섞인 말(갤럭시S)이고 짝은 모델의 짝 표와 같은 열쇠로 센다.
+use super::*;
+use std::collections::hash_map::Entry;
+
+/// 사용자의 한 번을 코퍼스 비율로 바꾸는 크기. 이만큼 쓰기 전에는 코퍼스를 더 믿는다
+const PRIOR: f32 = 1000.0;
+/// 앞말 하나를 이만큼 봐야 그 뒤의 비율을 반쯤 믿는다
+const PAIR_PRIOR: f32 = 20.0;
+/// 한 번 쓴 말은 오타일 수 있다. 판단에도 쓰지 않고 파일에도 적지 않는다
+const MIN_COUNT: f32 = 2.0;
+/// 다 더해 이만큼 배우면 모두 반으로 줄인다. 오래 안 쓴 말은 이렇게 잊힌다
+const HALVE_AT: f32 = 20_000.0;
+const MAX_CHARS: usize = 40;
+
+#[derive(Default)]
+pub(super) struct UserCounts {
+    pub on: bool,
+    words: FastMap<String, f32>,
+    total: f32,
+    /// `앞말 뒷말`, `앞말 `, ` 뒷말` → 횟수
+    pairs: FastMap<String, f32>,
+    pair_total: f32,
+}
+
+fn is_tail(l: &str) -> bool {
+    l.starts_with('~')
+}
+
+impl UserCounts {
+    fn add_pair(&mut self, l: &str, r: &str, n: f32) {
+        *self.pairs.entry(format!("{l} {r}")).or_default() += n;
+        *self.pairs.entry(format!("{l} ")).or_default() += n;
+        // 어간 짝과 끝 음절 짝이 함께 오므로 뒷말은 한쪽에서만 센다
+        if !is_tail(l) {
+            *self.pairs.entry(format!(" {r}")).or_default() += n;
+            self.pair_total += n;
+        }
+    }
+
+    /// 실제 짝만 (합계 줄은 뺀다)
+    fn pair_rows(&self) -> impl Iterator<Item = (&str, &str, f32)> {
+        self.pairs.iter().filter_map(|(k, &n)| {
+            let (l, r) = k.split_once(' ')?;
+            (!l.is_empty() && !r.is_empty()).then_some((l, r, n))
+        })
+    }
+
+    /// 낱말과 짝을 골라 남기거나 줄이고 합계를 다시 센다
+    fn rebuild(&mut self, word: impl Fn(&str, f32) -> f32, pair: impl Fn(&str, &str, f32) -> f32) {
+        self.words.retain(|w, n| {
+            *n = word(w, *n);
+            *n > 0.0
+        });
+        self.total = self.words.values().sum();
+        let kept: Vec<(String, String, f32)> =
+            self.pair_rows().map(|(l, r, n)| (l.to_string(), r.to_string(), pair(l, r, n))).filter(|p| p.2 > 0.0).collect();
+        self.pairs.clear();
+        self.pair_total = 0.0;
+        for (l, r, n) in kept {
+            self.add_pair(&l, &r, n);
+        }
+    }
+
+    /// 모델이 바뀌어도 배운 말은 그대로다
+    fn known(&self, w: &str) -> Option<f32> {
+        self.words.get(w).copied().filter(|&n| n >= MIN_COUNT)
+    }
+
+    pub fn rows(&self) -> Vec<(&str, f32)> {
+        let mut v: Vec<(&str, f32)> = self.words.iter().filter(|w| *w.1 >= MIN_COUNT).map(|(w, &n)| (w.as_str(), n)).collect();
+        v.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        v
+    }
+
+    pub fn save(&self, f: &mut impl Write) -> io::Result<()> {
+        for (w, n) in self.rows() {
+            writeln!(f, "WORD\t{w}\t{n:.2}")?;
+        }
+        let mut pairs: Vec<_> = self.pair_rows().filter(|p| p.2 >= MIN_COUNT).collect();
+        pairs.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        for (l, r, n) in pairs {
+            writeln!(f, "PAIR\t{l} {r}\t{n:.2}")?;
+        }
+        Ok(())
+    }
+
+    pub fn load_row(&mut self, parts: &[&str]) {
+        let [kind, key, n] = parts else { return };
+        let Some(n) = n.parse::<f32>().ok().filter(|n| (MIN_COUNT..=HALVE_AT).contains(n)) else { return };
+        if key.is_empty() || key.chars().count() > 2 * MAX_CHARS || self.total + n > 2.0 * HALVE_AT {
+            return;
+        }
+        match (*kind, key.split_once(' ')) {
+            ("WORD", None) => {
+                if let Entry::Vacant(e) = self.words.entry(key.to_string()) {
+                    e.insert(n);
+                    self.total += n;
+                }
+            }
+            ("PAIR", Some((l, r))) if !l.is_empty() && !r.is_empty() && !r.contains(' ') => self.add_pair(l, r, n),
+            _ => {}
+        }
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self { on: self.on, ..Self::default() };
+    }
+}
+
+impl V6Decoder {
+    pub fn set_learning(&mut self, on: bool) {
+        self.user.on = on;
+        self.forget_recent();
+    }
+
+    fn forget_recent(&mut self) {
+        self.recent.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// 조사를 떼고 남을 수 있는 앞부분들 (제도는 → 제|도는, 제도|는)
+    fn stems<'a>(&'a self, w: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        w.char_indices().skip(2).filter(|&(i, _)| self.ko_suffixes.contains(&w[i..])).map(|(i, _)| &w[..i])
+    }
+
+    /// `word`이거나 거기에 조사가 (겹쳐서라도) 붙은 꼴 (서연 → 서연이가)
+    fn is_form_of(&self, w: &str, word: &str) -> bool {
+        w == word || self.stems(w).any(|s| self.is_form_of(s, word))
+    }
+
+    /// 어절에서 배울 말들. 영어 바로 뒤의 조사는 낱말로 치지 않는다.
+    fn units(&self, text: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for run in text.split(|c: char| !c.is_alphabetic()).filter(|r| !r.is_empty() && r.chars().count() <= MAX_CHARS) {
+            let ko_first = !run.starts_with(|c: char| c.is_ascii());
+            let mut after_en = false;
+            let mut a = 0;
+            while a < run.len() {
+                let en = run[a..].starts_with(|c: char| c.is_ascii());
+                let end = run[a..].find(|c: char| c.is_ascii() != en).map_or(run.len(), |i| a + i);
+                let part = &run[a..end];
+                if en {
+                    if part.len() >= 2 {
+                        out.push(part.to_ascii_lowercase());
+                    }
+                    if ko_first {
+                        out.push(run[..end].to_ascii_lowercase());
+                    }
+                } else if !(after_en && self.ko_suffixes.contains(part)) {
+                    out.push(part.to_string());
+                    out.extend(self.stems(part).map(str::to_string));
+                }
+                (after_en, a) = (en, end);
+            }
+        }
+        out
+    }
+
+    /// 확정되어 다음 낱말까지 남은 말을 배운다.
+    pub fn learn(&mut self, prev: Option<&str>, text: &str) {
+        if !self.user.on {
+            return;
+        }
+        for u in self.units(text) {
+            *self.user.words.entry(u).or_default() += 1.0;
+            self.user.total += 1.0;
+        }
+        let one_lang = |s: &str| !s.is_empty() && s.chars().count() <= MAX_CHARS && s.chars().all(char::is_alphabetic) && s.chars().all(|c| c.is_ascii() == s.starts_with(|c: char| c.is_ascii()));
+        if let Some(prev) = prev.filter(|p| one_lang(p) && one_lang(text) && p.is_ascii() == text.is_ascii()) {
+            if text.is_ascii() {
+                self.user.add_pair(&prev.to_ascii_lowercase(), &text.to_ascii_lowercase(), 1.0);
+            } else {
+                for (l, r) in self.ko_pair_keys(prev, text) {
+                    self.user.add_pair(&l, &r, 1.0);
+                }
+            }
+        }
+        if self.user.total > HALVE_AT {
+            let half = |n: f32| if n >= 1.0 { n / 2.0 } else { 0.0 };
+            self.user.rebuild(|_, n| half(n), |_, _, n| half(n));
+        }
+        self.forget_recent();
+    }
+
+    /// 그 말과 그 말에 조사가 붙은 꼴, 그 말이 든 짝을 모두 지운다.
+    pub(super) fn forget_word(&mut self, word: &str) -> bool {
+        let mut user = std::mem::take(&mut self.user);
+        let before = user.words.len();
+        let stem = self.pair_stem(word);
+        user.rebuild(
+            |w, n| if self.is_form_of(w, word) { 0.0 } else { n },
+            |l, r, n| if [l, r].iter().any(|s| *s == word || *s == stem) { 0.0 } else { n },
+        );
+        let found = user.words.len() < before;
+        self.user = user;
+        self.forget_recent();
+        found
+    }
+
+    /// 사용자 몫의 낱말 로그확률. 쓴 적 없으면 -inf라 판단이 조금도 달라지지 않는다.
+    pub(super) fn user_logp(&self, word: &str) -> f32 {
+        if !self.user.on || self.user.total == 0.0 {
+            return f32::NEG_INFINITY;
+        }
+        let of = |w: &str| Some((self.user.known(w)? / (self.user.total + PRIOR)).ln());
+        self.stems(word).filter_map(|w| Some(of(w)? + self.suf_logp)).chain(of(word)).fold(f32::NEG_INFINITY, f32::max)
+    }
+
+    /// 한글 짝을 세는 두 앞말: 앞 어간, 앞말의 끝 음절
+    pub(super) fn ko_pair_keys(&self, prev: &str, word: &str) -> [(String, String); 2] {
+        let stem = self.pair_stem(word);
+        let tail = prev.chars().rev().find(|c| c.is_alphanumeric()).map_or(String::new(), |c| format!("~{c}"));
+        [(self.pair_stem(prev), stem.clone()), (tail, stem)]
+    }
+
+    /// 코퍼스의 결합도(PMI)에 사용자 횟수를 합친다. 코퍼스가 모르는 짝은 독립(0)에서 시작한다.
+    pub(super) fn merged_pair(&self, corpus: Option<f32>, l: &str, r: &str) -> Option<f32> {
+        if !self.user.on || self.user.pair_total == 0.0 {
+            return corpus;
+        }
+        let get = |k: String| self.user.pairs.get(&k).copied();
+        let mine = (|| Some((get(format!("{l} {r}"))? - 0.5, get(format!("{l} "))?, get(format!(" {r}")).filter(|&n| n >= MIN_COUNT)?)))();
+        let Some((both, left, right)) = mine.filter(|m| m.0 > 0.0) else { return corpus };
+        let share = left / (left + PAIR_PRIOR);
+        Some(((1.0 - share) * corpus.unwrap_or(0.0).exp() + share * both * self.user.pair_total / (left * right)).ln())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model() -> V6Decoder {
+        let mut m = V6Decoder::load_from_path(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/model.orot")).unwrap();
+        m.set_learning(true);
+        m
+    }
+
+    fn read(m: &V6Decoder, keys: &str, mode: Mode) -> String {
+        let ctx = AdvisorContext { keys: &[], mode, manual_switch: false, prev_words: &[], app_profile: crate::types::AppProfile::Normal };
+        let literal = if mode == Mode::Korean { keys_to_hangul(keys).0 } else { keys.to_string() };
+        m.decide(&[keys], &ctx)[0].as_ref().map_or(literal, |s| s.text.clone())
+    }
+
+    #[test]
+    fn learns_after_two_uses_and_forgets_on_request() {
+        let mut m = model();
+        let keys = "roffjrtlS";
+        let before = read(&m, keys, Mode::Korean);
+        assert_ne!(before, "갤럭시S");
+        m.learn(None, "갤럭시S");
+        assert_eq!(read(&m, keys, Mode::Korean), before, "한 번으로는 바뀌지 않는다");
+        m.learn(None, "갤럭시S");
+        assert_eq!(read(&m, keys, Mode::Korean), "갤럭시S");
+        m.set_learning(false);
+        assert_eq!(read(&m, keys, Mode::Korean), before, "끄면 배운 말을 쓰지 않는다");
+        m.set_learning(true);
+        assert!(m.remove_personal_word("갤럭시s"));
+        assert_eq!(read(&m, keys, Mode::Korean), before);
+    }
+
+    #[test]
+    fn saves_only_repeated_words_and_removes_every_trace() {
+        let mut m = model();
+        for _ in 0..3 {
+            m.learn(Some("오늘"), "서연이가");
+        }
+        m.learn(Some("오늘"), "비밀번호열쇠");
+        let path = std::env::temp_dir().join(format!("orot_user_{}.tsv", std::process::id()));
+        m.save_personal(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("WORD\t서연이가\t3.00") && text.contains("PAIR\t") && !text.contains("비밀"), "{text}");
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);
+
+        let mut back = model();
+        back.load_personal(&path).unwrap();
+        assert_eq!(back.user_logp("서연이가"), {
+            m.user.rebuild(|_, n| if n >= MIN_COUNT { n } else { 0.0 }, |_, _, n| n);
+            m.user_logp("서연이가")
+        });
+        assert!(back.remove_personal_word("서연"));
+        back.save_personal(&path).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("서연"));
+        fs::write(&path, "WORD\t가나\tNaN\nWORD\t\t3\nPAIR\t다\t3\nWORD\t라마\t1e30\nWORD\n").unwrap();
+        assert_eq!(back.load_personal(&path).unwrap(), 0, "망가진 줄은 버린다");
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn old_words_fade_and_memory_stays_bounded() {
+        let mut m = model();
+        for _ in 0..4 {
+            m.learn(None, "서연");
+        }
+        for i in 0..60_000u32 {
+            let c = |n: u32| char::from_u32(0xAC00 + n % 11172).unwrap();
+            m.learn(None, &format!("{}{}", c(i * 7), c(i / 3)));
+        }
+        assert!(m.user.total <= HALVE_AT && m.user.words.len() <= HALVE_AT as usize);
+        assert_eq!(m.user_logp("서연"), f32::NEG_INFINITY, "오래 안 쓴 말은 잊는다");
+    }
+}

@@ -177,7 +177,7 @@ final class StatusBarController: NSObject {
         menu.addItem(settingsItem)
 
         let learnedItem = NSMenuItem(
-            title: "예외 단어… (\(store.learnedWordCount))",
+            title: "배운 단어… (\(store.learnedWordCount))",
             action: #selector(openLearnedWords),
             keyEquivalent: ""
         )
@@ -500,7 +500,7 @@ final class StatusBarController: NSObject {
         let view = LearnedWordsView(state: learnedState)
         let host = NSHostingController(rootView: view)
         let win = NSWindow(contentViewController: host)
-        win.title = "자동 변환 예외 단어"
+        win.title = "배운 단어"
         win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         win.setContentSize(NSSize(width: 480, height: 420))
         win.center()
@@ -708,8 +708,9 @@ struct OrotSettingsView: View {
             }
 
             Section {
+                Toggle("자주 쓰는 말 배우기 (이 Mac에만 저장)", isOn: binding({ store.learnWords }, { store.learnWords = $0 }))
                 HStack {
-                    Text("자동 변환 예외 단어")
+                    Text("배운 단어")
                     Spacer()
                     Text("\(store.learnedWordCount)개")
                         .foregroundStyle(.secondary)

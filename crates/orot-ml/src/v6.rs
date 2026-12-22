@@ -1,5 +1,6 @@
 //! 오롯(Orot) v6 — 모델 파일과 언어 모델 (키 5-gram, 음절, 어휘). 해석 탐색은 [`word`]에 있다.
 
+mod user;
 pub mod word;
 
 use std::fs::{self, File};
@@ -391,6 +392,15 @@ fn is_clean_en_case(s: &str) -> bool {
     all_lower || all_upper || title || is_camel_or_pascal(s)
 }
 
+/// 사용자가 쓴 말이 담기므로 본인만 읽게 만든다.
+fn private_file(path: &Path) -> io::Result<File> {
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(path)
+}
+
 pub struct V6Decoder {
     model_name: String,
     model_version: String,
@@ -414,6 +424,8 @@ pub struct V6Decoder {
     /// 반복 오탐 방지 1단 증분 가드: `keys_lower -> (ko_guard_cnt, en_guard_cnt)`.
     /// 가중치를 건드리지 않으므로 모델 드리프트가 전혀 발생하지 않는다.
     user_guard: FastMap<String, (u16, u16)>,
+    /// 사용자가 쓴 말의 횟수. 코퍼스 횟수에 합쳐 읽는다
+    user: user::UserCounts,
 }
 
 const MAX_USER_GUARD_ENTRIES: usize = 2_048;
@@ -653,6 +665,7 @@ impl V6Decoder {
             word_weights,
             recent: Default::default(),
             user_guard: FastMap::default(),
+            user: Default::default(),
         })
     }
 
@@ -1015,6 +1028,7 @@ impl V6Decoder {
             word_weights,
             recent: Default::default(),
             user_guard: FastMap::default(),
+            user: Default::default(),
         })
     }
 
@@ -1054,9 +1068,10 @@ impl V6Decoder {
 
     pub fn load_personal<P: AsRef<Path>>(&mut self, path: P) -> io::Result<usize> {
         let content = fs::read_to_string(path)?;
-        self.user_guard.clear();
+        self.clear_personal();
         for line in content.lines() {
             let parts: Vec<&str> = line.split('\t').collect();
+            self.user.load_row(&parts);
             if let ["GUARD", k, ko, en] = parts.as_slice() {
                 if k.len() >= 2
                     && k.len() <= 40
@@ -1072,12 +1087,13 @@ impl V6Decoder {
                 }
             }
         }
-        Ok(self.user_guard.len())
+        Ok(self.personal_entry_count())
     }
 
     /// 모델 교체 때 배운 단어를 넘겨받는다.
     pub fn take_personal(&mut self, old: &mut Self) {
         self.user_guard = std::mem::take(&mut old.user_guard);
+        self.user = std::mem::take(&mut old.user);
     }
 
     pub fn save_personal<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
@@ -1086,12 +1102,13 @@ impl V6Decoder {
             fs::create_dir_all(parent)?;
         }
         let tmp = path.with_extension("tsv.tmp");
-        let mut f = File::create(&tmp)?;
+        let mut f = private_file(&tmp)?;
         let mut items: Vec<(&String, &(u16, u16))> = self.user_guard.iter().collect();
         items.sort_by(|a, b| a.0.cmp(b.0));
         for (k, &(ko, en)) in items {
             writeln!(f, "GUARD\t{}\t{}\t{}", k, ko, en)?;
         }
+        self.user.save(&mut f)?;
         f.flush()?;
         drop(f);
         fs::rename(&tmp, path)?;
@@ -1099,7 +1116,7 @@ impl V6Decoder {
     }
 
     pub fn personal_entry_count(&self) -> usize {
-        self.user_guard.len()
+        self.user_guard.len() + self.user.rows().len()
     }
 
     pub fn dump_personal_tsv(&self) -> String {
@@ -1113,15 +1130,22 @@ impl V6Decoder {
         for (k, &(ko, en)) in items {
             out.push_str(&format!("{}\t{}.00\t{}.00\n", k, ko, en));
         }
+        for (w, n) in self.user.rows() {
+            out.push_str(&format!("WORD\t{w}\t{n:.0}\n"));
+        }
         out
     }
 
     pub fn remove_personal_word(&mut self, key: &str) -> bool {
-        self.user_guard.remove(&key.to_ascii_lowercase()).is_some()
+        let low = key.to_ascii_lowercase();
+        let guard = self.user_guard.remove(&low).is_some();
+        self.forget_word(&low) || guard
     }
 
     pub fn clear_personal(&mut self) {
         self.user_guard.clear();
+        self.user.clear();
+        self.set_learning(self.user.on);
     }
 
     pub fn model_label(&self) -> String {
@@ -1243,7 +1267,7 @@ impl Advisor for V6Decoder {
             Feedback::ManualSwitch { keys, target_mode } => {
                 self.record_guard(&keys, target_mode);
             }
-            Feedback::Accepted { .. } => {}
+            Feedback::Accepted { text, prev, .. } => self.learn(prev.as_deref(), &text),
         }
     }
 }

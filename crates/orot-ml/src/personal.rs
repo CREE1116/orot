@@ -131,7 +131,7 @@ impl PersonalModel {
 
     pub fn observe(&mut self, signal: Feedback) {
         let (keys, mode, weight, is_strong) = match signal {
-            Feedback::Accepted { keys, mode } => (keys, mode, 1.0f32, false),
+            Feedback::Accepted { keys, mode, .. } => (keys, mode, 1.0f32, false),
             Feedback::Reverted { keys, intended_mode } => (keys, intended_mode, 8.0f32, true),
             Feedback::ManualSwitch { keys, target_mode } => (keys, target_mode, 6.0f32, true),
         };

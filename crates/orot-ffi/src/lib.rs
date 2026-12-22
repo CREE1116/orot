@@ -112,6 +112,14 @@ pub unsafe extern "C" fn orot_engine_set_ml_options(
     }
 }
 
+/// 자주 쓰는 말 배우기. 켜기 전에는 배우지 않고, 꺼도 배운 말은 남는다.
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_set_learning(handle: *mut OrotEngineHandle, enabled: bool) {
+    if let Some(m) = handle.as_mut().and_then(|h| h.inner.advisor_mut().model.as_mut()) {
+        m.set_learning(enabled);
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn orot_engine_free(handle: *mut OrotEngineHandle) {
     if !handle.is_null() {

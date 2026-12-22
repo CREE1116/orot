@@ -43,11 +43,12 @@ pub struct Suggestion {
 /// 온라인 개인화 학습용 사용자 피드백 신호
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Feedback {
-    /// 단어가 수정 없이 확정됨
+    /// 단어가 확정된 뒤 다음 단어를 칠 때까지 지워지지 않음
     Accepted {
         keys: Vec<KeyStroke>,
         text: String,
         mode: Mode,
+        prev: Option<String>,
         was_auto_changed: bool,
     },
     /// 자동 변환된 단어를 사용자가 한영 키로 되돌림

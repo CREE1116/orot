@@ -1230,7 +1230,7 @@ impl Advisor for OrotAdvisor {
 
     fn feedback(&mut self, signal: Feedback) {
         let (sig_keys, target_mode, weight, immediate) = match &signal {
-            Feedback::Accepted { keys, mode } => (keys.to_ascii_lowercase(), *mode, 1.0f32, false),
+            Feedback::Accepted { keys, mode, .. } => (keys.to_ascii_lowercase(), *mode, 1.0f32, false),
             Feedback::Reverted {
                 keys,
                 intended_mode,

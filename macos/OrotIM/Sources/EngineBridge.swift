@@ -94,6 +94,7 @@ final class EngineBridge {
             typoOn,
             settings.electronOneSyllableSafe
         )
+        orot_engine_set_learning(handle, settings.learnWords)
     }
 
     deinit {
@@ -172,6 +173,7 @@ final class EngineBridge {
     func reloadModel(from url: URL) -> Bool {
         let rc = url.path.withCString { orot_engine_reload_model(handle, $0) }
         guard rc == 0 else { return false }
+        syncMlOptions()
         refreshModelStatus()
         settings.learnedWordCount = Int(orot_engine_personal_count(handle))
         return true
@@ -274,6 +276,11 @@ final class EngineBridge {
         var out: [LearnedWordRow] = []
         for line in tsv.split(separator: "\n") {
             let parts = line.split(separator: "\t")
+            if parts.count == 3, parts[0] == "WORD", let n = Double(parts[2]) {
+                let key = String(parts[1])
+                out.append(LearnedWordRow(id: "w:" + key, key: key, ko: 0, en: 0, uses: Int(n)))
+                continue
+            }
             guard parts.count == 3,
                   let ko = Double(parts[1]),
                   let en = Double(parts[2]) else { continue }

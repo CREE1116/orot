@@ -79,7 +79,12 @@ pub struct Suggestion {
 #[derive(Debug, Clone)]
 pub enum Feedback {
     /// 다음 단어까지 수정 없이 유지됨 (약한 긍정 학습).
-    Accepted { keys: String, mode: Mode },
+    Accepted {
+        keys: String,
+        mode: Mode,
+        text: String,
+        prev: Option<String>,
+    },
     /// 자동 변환 직후 사용자가 ⌫로 삭제함 (원래 모드 쪽 강한 학습).
     Reverted { keys: String, intended_mode: Mode },
     /// 단어 중간에 사용자가 직접 한/영 전환함 (해당 모드 쪽 강한 학습).

@@ -105,6 +105,13 @@ impl Model {
         each!(self, m => m.clear_personal())
     }
 
+    /// 자주 쓰는 말을 배우고 쓸지. 꺼도 배운 말은 지우지 않는다.
+    pub fn set_learning(&mut self, on: bool) {
+        if let Self::V6(m) = self {
+            m.set_learning(on);
+        }
+    }
+
     /// 새 모델을 끝까지 읽은 뒤에만 교체하고, 배운 단어는 옮겨 담는다. 실패하면 기존 모델이 그대로 남는다.
     pub fn reload(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
         let mut next = Self::load_from_path(path)?;
@@ -271,13 +278,18 @@ impl CoreAdvisor for ModelAdvisor {
     }
 
     fn feedback(&mut self, signal: CoreFeedback) {
+        let syllables = !self.needs_word_preedit();
         let Some(model) = self.model.as_mut() else {
             return;
         };
         let sig = match signal {
-            CoreFeedback::Accepted { keys, mode, .. } => MlFeedback::Accepted {
+            // 한 음절씩 내보내는 앱에서는 확정된 글자가 낱말이 아니다
+            CoreFeedback::Accepted { .. } if syllables => return,
+            CoreFeedback::Accepted { keys, mode, text, prev, .. } => MlFeedback::Accepted {
                 keys: keys_to_string(&keys),
                 mode: to_ml_mode(mode),
+                text,
+                prev,
             },
             CoreFeedback::RevertedByLangKey {
                 keys,
@@ -325,6 +337,22 @@ mod tests {
             }
         }
         out
+    }
+
+    /// 쓴 말은 다음 낱말을 칠 때 배우고, 그 전에 지우면 배우지 않는다.
+    #[test]
+    fn learns_only_words_the_user_keeps() {
+        let words = |keys: &str, on: bool| {
+            let mut model = Model::load_from_path(shipped()).unwrap();
+            model.set_learning(on);
+            let mut e = OrotEngine::with_advisor(ModelAdvisor::new(Some(model)));
+            type_keys(&mut e, keys);
+            e.advisor().model.as_ref().unwrap().dump_personal()
+        };
+        assert!(!words("dkssud dkssud ", true).contains("안녕"), "마지막 말은 아직 모른다");
+        assert!(words("dkssud dkssud gktpdy ", true).contains("WORD\t안녕\t2"));
+        assert!(!words("dkssud dkssud <gktpdy ", true).contains("안녕"), "지운 말은 배우지 않는다");
+        assert_eq!(words("dkssud dkssud gktpdy ", false), "", "켜지 않으면 배우지 않는다");
     }
 
     /// 모든 플랫폼이 공유하는 기본 동작 시나리오.
