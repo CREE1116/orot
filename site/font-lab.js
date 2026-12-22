@@ -53,8 +53,10 @@
   function slug(lab, id, s, parent) {
     const g = svg('g', {}, parent);
     const [d, path] = lab.slugs[id], w = Math.max(0, d + s.grow) * 2;
+    const a = s.turn * Math.PI / 180, up = lab.upper.includes(id);
+    const mx = up ? lab.head * Math.sin(a) : 0, my = up ? lab.head * (Math.cos(a) - 1) : 0;
     for (const side of s.strike || lab.rise ? [-0.5, 0.5] : [0]) {
-      svg('path', { d: path, transform: `translate(${side * s.strike} ${side * lab.rise}) rotate(${-s.turn} ${lab.body})`, 'stroke-width': w.toFixed(1), class: 'slug' }, g);
+      svg('path', { d: path, transform: `translate(${side * s.strike + mx} ${side * lab.rise + my}) rotate(${-s.turn} ${lab.body})`, 'stroke-width': w.toFixed(1), class: 'slug' }, g);
     }
     return g;
   }
@@ -210,7 +212,7 @@
   seg('du-jong', (v) => { duel.jong = +v; drawDuel(); });
 
   // ── 3. 볼드와 기울임 ───────────────────────────────────────
-  const mix = { word: '활자', grow: 0, strike: 0, turn: 0, job: 0, seen: false };
+  const mix = { word: '글밭', grow: 0, strike: 0, turn: 0, job: 0, seen: false };
   const PRESET = { regular: [0, 0, 0], bold: [0, 18, 0], italic: [0, 0, 6], bolditalic: [0, 18, 6] };
   async function drawMix() {
     const lab = await load(face.sets, face.name), g = $('mx-ink');
@@ -226,30 +228,42 @@
     const r = $('mx-rule');
     r.replaceChildren();
     for (const c of cells) {
-      // 해머와 축. 활자는 해머 끝이나 아래에 붙어 있어, 해머가 기울면 점선 자리에서 호를 그리며 옮겨 간다
-      const b = svg('g', { transform: `translate(${c.x} 0)`, class: 'mx-body' }, $('mx-bone'));
-      const [px, py] = lab.body;
-      svg('rect', { x: px - 34, y: py - 410, width: 68, height: 820, rx: 34, class: 'mx-hammer', transform: `rotate(${-mix.turn} ${lab.body})` }, b);
-      const a = mix.turn * Math.PI / 180;
+      // 점선은 기울기 전 자리, 굵은 줄은 헤드 위쪽 글자가 밀린 길
       for (let i = c.from; i < c.to; i++) {
-        const h = hits[i], q = g.children[i].querySelector('path').getBBox();   // 기울기 전 활자의 테두리
-        const left = q.x + h.at - c.x, x = left + q.width / 2, y = q.y + q.height / 2, dx = x - px, dy = y - py, r = Math.hypot(dx, dy);
-        const nx = px + dx * Math.cos(a) + dy * Math.sin(a), ny = py - dx * Math.sin(a) + dy * Math.cos(a);
-        svg('rect', { x: left, y: q.y, width: q.width, height: q.height, class: 'mx-from' }, b);
-        svg('path', { d: `M${px} ${py}L${nx} ${ny}` }, b);
-        svg('path', { d: `M${x} ${y}A${r} ${r} 0 0 0 ${nx} ${ny}`, class: 'mx-arc' }, b);
-        svg('circle', { cx: nx, cy: ny, r: 7, class: 'mx-dot' }, b);
+        const h = hits[i], q = g.children[i].querySelector('path').getBBox();
+        svg('rect', { x: q.x + h.at, y: q.y, width: q.width, height: q.height, class: 'mx-from' }, $('mx-bone'));
+        if (lab.upper.includes(h.id) && mix.turn) {
+          const x = q.x + h.at + q.width / 2;
+          svg('path', { d: `M${x} ${q.y - 18}h${lab.head * Math.sin(mix.turn * Math.PI / 180)}`, class: 'mx-arc' }, $('mx-bone'));
+        }
       }
-      svg('path', { d: `M${px - 16} ${py}h32M${px} ${py - 16}v32` }, b);
       svg('path', { d: `M${c.x + 6} 806v26M${c.x + 6} 819H${c.x + c.w - 6}M${c.x + c.w - 6} 806v26`, class: 'mx-line' }, r);
       svg('text', { x: c.x + c.w / 2, y: 872, 'text-anchor': 'middle', class: 'mx-num' }, r).textContent = c.w;
     }
+    drawHead2(lab);
     for (const [k, unit] of [['grow', ''], ['strike', ''], ['turn', '°']]) {
       $(`mx-${k}`).value = mix[k];
       $(`mx-${k}-v`).textContent = (k === 'grow' && mix[k] > 0 ? '+' : '') + (+mix[k]).toFixed(k === 'strike' ? 0 : 1) + unit;
     }
     const now = Object.keys(PRESET).find((p) => PRESET[p].every((v, i) => Math.abs(v - [mix.grow, mix.strike, mix.turn][i]) < 0.05));
     [...$('mx-preset').children].forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === now));
+  }
+  // 활자대 끝의 헤드: 위아래 두 글자가 헤드의 중심을 축으로 함께 기운다
+  function drawHead2(lab) {
+    const root = $('mx-head'), [bx, by] = lab.body, half = lab.head / 2, deg = mix.turn, a = deg * Math.PI / 180;
+    root.replaceChildren();
+    svg('path', { d: 'M0 -1040V1000', class: 'mx-from' }, root);
+    const h = svg('g', { transform: `rotate(${-deg})` }, root);
+    svg('path', { d: 'M-70 -930L-95 -1500H95L70 -930Z', class: 'mx-arm' }, h);
+    svg('rect', { x: -330, y: -940, width: 660, height: 1880, rx: 50, class: 'mx-block' }, h);
+    const [low, high] = face.sets === 3 ? [lab.jong[8][0], lab.jong[25][0]] : [lab.cho[16][0], lab.jong[25][0]];
+    [[low, -half], [high, half]].forEach(([id, y], i) => {
+      slug(lab, id, { grow: mix.grow, strike: 0, turn: 0 }, svg('g', { transform: `translate(${-bx} ${y - by})`, class: i ? 'mx-up' : '' }, h));
+      if (!deg) return;
+      const x = half * Math.sin(a) * (i ? 1 : -1), yy = i ? 1010 : -1010;
+      svg('path', { d: `M0 ${yy}h${x * 1010 / half}`, class: 'mx-arc' }, root);
+    });
+    svg('path', { d: 'M-40 0H40M0 -40V40', class: 'mx-cross' }, root);
   }
   function glide(to, ms = 520) {
     const job = ++mix.job, from = [mix.grow, mix.strike, mix.turn], t0 = performance.now();

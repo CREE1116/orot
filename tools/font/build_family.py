@@ -25,11 +25,15 @@ import build_orot_noto as base
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "sources")
 NOTO = ("NotoSerifKR_VF.ttf", {"wght": 200}, "Noto Serif KR (Copyright 2017-2024 Adobe / Google)")
-TURN = 6             # 기울임: 해머가 시계 방향으로 기운 각도(전단이 아니라 회전이라 가로획도 기운다)
-# 해머의 중심. 활자는 해머 끝(초성)이나 아래(받침)에 붙어 있어 제자리에서 돌지 않고 이 축 둘레로 호를 그린다.
-# 해머는 모두 같은 곳을 치므로 축은 하나다. 축을 해머 위아래로 옮겨도 글 전체가 평행 이동할 뿐 활자 사이 관계는 같다.
-HAMMER = (290, 450)
-
+TURN = 6             # 기울임: 헤드가 시계 방향으로 기운 각도(전단이 아니라 회전이라 가로획도 기운다)
+# 활자대 끝의 헤드에는 글자가 위아래로 둘 새겨져 있고 시프트를 누르면 위 글자가 찍힌다.
+# 헤드가 제 중심을 축으로 기울면 위 글자는 오른쪽, 아래 글자는 왼쪽으로 밀린다.
+# 종이 여백으로 아래 글자를 제자리에 맞추므로, 위 글자만 두 글자 간격만큼의 호를 따라 옮기면 된다.
+HEAD = 1000          # 헤드에 새긴 두 글자의 중심 간격 (활자대 사진 references/07에서 잰 값)
+BODY = (290, 450)    # 글자 한 칸의 중심. 글씨의 중심과 다르다
+# 시프트로 치는 받침. 3벌식은 세벌식 자판의 윗글쇠 ㄷㅈㅊㅋㅌㅍ, 4벌식은 초성과 받침이 한 헤드에 있는 배열이라 전부.
+# 세벌식 자판은 ㅒ도 윗글쇠지만, 밀리면 다음 글자를 덮어 읽을 수 없으므로 아래에 둔다
+UPPER = {"set3": (7, 22, 23, 24, 25, 26), "set4": range(1, 28)}
 STRIKE = 18          # 볼드: 기본 활자 그대로 종이만 이만큼 비껴 한 번 더 친다. 살은 붙이지 않으므로 세로획만 굵어진다
 # rise: 위아래로 겹쳐 가로획만 살찌우기, narrow: 쌍자음·겹받침 활자를 더 좁게, latin: 영문 살 더하기
 # grow: 획 살 더하기, strike: 겹쳐치기 간격(같은 활자를 이만큼 비껴 한 번 더), stem: 목표 획 굵기(다른 원본용)
@@ -83,7 +87,27 @@ def shape_key(glyph):
     return tuple(map(tuple, glyph.coordinates)), tuple(glyph.endPtsOfContours)
 
 
-def export_lab(font, bones, spec, rise, path):
+def upper_slugs(font, style):
+    """시프트로 치는 활자의 이름."""
+    glyf, cmap = font["glyf"], font.getBestCmap()
+    return {q.glyphName for j in UPPER[style] for q in glyf[cmap[0xAC00 + j]].components[2:]}
+
+
+def swing(font, style):
+    """헤드 위쪽 글자를 기운 만큼 옮긴다."""
+    a, glyf = math.radians(TURN), font["glyf"]
+    for name in upper_slugs(font, style):
+        glyf[name].coordinates.translate((round(HEAD * math.sin(a)), round(HEAD * (math.cos(a) - 1))))
+        glyf[name].recalcBounds(glyf)
+    for name in font.getGlyphOrder():
+        g = glyf[name]
+        if g.isComposite():
+            g.recalcBounds(glyf)
+        if g.numberOfContours:
+            font["hmtx"][name] = (font["hmtx"][name][0], g.xMin)
+
+
+def export_lab(font, style, bones, spec, rise, path):
     """웹 체험용: 활자마다 살 붙이기 전 뼈대와 붙인 폭, 그리고 음절을 활자로 푸는 표."""
     glyf, cmap = font["glyf"], font.getBestCmap()
     ids, slugs = {}, []
@@ -102,7 +126,7 @@ def export_lab(font, bones, spec, rise, path):
 
     hits = lambda c, v, j: [(slug(q.glyphName), q.x) for q in glyf[cmap[0xAC00 + c*588 + v*28 + j]].components]
     twins, (_, step, push), (_, cluster) = base.DOUBLE_CHO_SPEC, spec["twin"], spec["cluster"]
-    lab = dict(rise=rise, body=HAMMER, step=step, push=push, cluster=cluster,
+    lab = dict(rise=rise, body=BODY, step=step, push=push, cluster=cluster,
                adv=[font["hmtx"][cmap[0xAC00 + v*28]][0] for v in range(21)],
                cho=[[i for i, _ in hits(c, 0, 0)[:-1]] for c in range(19)],
                open=[[i for i, _ in hits(0, v, 0)[1:]] for v in range(21)],
@@ -116,7 +140,7 @@ def export_lab(font, bones, spec, rise, path):
                 want += [(i, p) for i in lab["closed" if j else "open"][v]] + [(i, p + k*cluster) for k, i in enumerate(lab["jong"][j])]
                 assert want == hits(c, v, j), (c, v, j)
                 assert font["hmtx"][cmap[0xAC00 + c*588 + v*28 + j]][0] == lab["adv"][v] + p
-    lab["slugs"] = slugs
+    lab.update(head=HEAD, upper=sorted(ids[x] for x in upper_slugs(font, style)), slugs=slugs)
     with open(path, "w") as f:
         json.dump(lab, f, separators=(",", ":"))
 
@@ -189,9 +213,9 @@ def build(job):
         if not (strike or turn or rise):
             bones[shape_key(g)] = (body, d)
             return g
-        # 영문은 활자 하나가 한 글자라 해머 한가운데에 붙어 있다
+        # 영문은 제 폭의 한가운데를 축으로 돈다(대소문자를 헤드 위아래로 밀면 낱말이 끊어져 밀지 않는다)
         latin = transform[4] == 0 and transform[5] == base.NOTO_PROFILE["latin"][style][1]
-        cx, cy = ((body.bounds[0] + body.bounds[2]) / 2 if latin else HAMMER[0]), HAMMER[1]
+        cx, cy = ((body.bounds[0] + body.bounds[2]) / 2 if latin else BODY[0]), BODY[1]
         spin = Transform().translate(cx, cy).rotate(-math.radians(turn)).translate(-cx, -cy)
         hits = pathops.Path()
         for x, y in {(-strike/2, -rise/2), (strike/2, rise/2)}:
@@ -226,9 +250,11 @@ def build(job):
     font["head"].macStyle = bold | italic << 1
     font["post"].italicAngle = -TURN if italic else 0
     font["hhea"].caretSlopeRise, font["hhea"].caretSlopeRun = (1000, round(math.tan(math.radians(TURN))*1000)) if italic else (1, 0)
+    if italic:
+        swing(font, style)
     font.save(out)
     if not (bold or italic):
-        export_lab(font, bones, spec, rise, out[:-4] + ".json")
+        export_lab(font, style, bones, spec, rise, out[:-4] + ".json")
     font.flavor = "woff2"
     font.save(out[:-4] + ".woff2")
 
