@@ -51,6 +51,7 @@ try {
   Start-Sleep -Milliseconds 500
   Check ((Msg 101 0xF0) -eq 1) "기본값은 자동 모드"
   Check ((Msg 112 0x18B) -eq 2) "배운 단어 2개가 보인다"
+  Shoot ($Shot -replace "\.png$", "-first.png")
 
   Click 103
   Check ((Ini) -match "typo_fix=0") "오타 교정 끄기가 저장된다"
@@ -62,6 +63,8 @@ try {
   Check (((Bits "code.exe") -band 32) -ne 0) "예외 앱에는 예외로 답한다"
   Check (((Bits "x.exe") -band 32) -eq 0) "다른 앱은 그대로다"
   Shoot $Shot
+  Start-Sleep -Milliseconds 300
+  Check (-not $proc.HasExited) "창을 다 그린 뒤에도 데몬이 살아 있다"
 
   Click 111
   Check ((Ini) -match "excluded=\r?\n") "예외 앱이 지워진다"

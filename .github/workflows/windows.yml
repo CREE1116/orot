@@ -92,7 +92,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: settings-window
-          path: settings.png
+          path: settings*.png
           if-no-files-found: ignore
 
       - name: Build Inno Setup installer (.exe)

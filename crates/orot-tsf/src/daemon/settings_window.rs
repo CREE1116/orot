@@ -348,6 +348,10 @@ unsafe fn fill(dc: HDC, r: &RECT, color: u32) {
 }
 
 unsafe fn text(dc: HDC, s: &str, mut r: RECT, f: usize, color: u32, align: DRAW_TEXT_FORMAT) {
+    // 빈 Vec의 주소는 읽을 수 없는데 DrawTextW는 길이 0이어도 읽는다
+    if s.is_empty() {
+        return;
+    }
     let old = SelectObject(dc, font(f));
     SetTextColor(dc, rgb(color));
     SetBkMode(dc, TRANSPARENT);
