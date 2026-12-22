@@ -569,11 +569,9 @@ impl OrotAdvisor {
         }
     }
 
-    pub fn reload_from_path<P: AsRef<Path>>(&mut self, path: P) -> io::Result<()> {
-        let mut next = Self::load_from_path(path)?;
-        std::mem::swap(&mut next.personal, &mut self.personal);
-        *self = next;
-        Ok(())
+    /// 모델 교체 때 배운 단어를 넘겨받는다.
+    pub fn take_personal(&mut self, old: &mut Self) {
+        std::mem::swap(&mut self.personal, &mut old.personal);
     }
 
     pub fn set_weights(&mut self, w: [f32; NUM_FEATURES]) {

@@ -1,0 +1,9 @@
+[package]
+name = "orot-advisor"
+version = "0.1.0"
+edition = "2021"
+description = "orot-core::Advisor <-> orot-ml bridge shared by every platform shell"
+
+[dependencies]
+orot-core = { path = "../orot-core" }
+orot-ml = { path = "../orot-ml" }

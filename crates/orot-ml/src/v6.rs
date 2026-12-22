@@ -1123,6 +1123,11 @@ impl V6Decoder {
         Ok(self.user_guard.len())
     }
 
+    /// 모델 교체 때 배운 단어를 넘겨받는다.
+    pub fn take_personal(&mut self, old: &mut Self) {
+        self.user_guard = std::mem::take(&mut old.user_guard);
+    }
+
     pub fn save_personal<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {

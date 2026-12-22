@@ -55,7 +55,7 @@ syll_lm	1.5345
 
 ## 3. 검증 및 원자적 핫스왑 규칙
 
-`OrotAdvisor::reload_from_path(path)`는 다음 순서로 동작합니다.
+`orot_advisor::Model::reload(path)`는 다음 순서로 동작합니다.
 
 1. 새 `.orot` 파일을 임시 `OrotAdvisor` 인스턴스로 끝까지 파싱합니다.
 2. **최소 유효성 검증**: `ko_grams`와 `en_grams`가 모두 비어 있으면 `InvalidData` 에러를 반환하고 기존 모델을 유지합니다.

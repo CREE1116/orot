@@ -1,0 +1,376 @@
+//! `orot-core`와 `orot-ml`을 잇는 유일한 어댑터. macOS·Linux(FFI), Windows 데몬, WASM이 모두 이것을 쓴다.
+//!
+//! 모델은 조언자일 뿐이다. 모델이 없거나 패닉해도 두벌식 입력과 한영전환은 `orot-core`만으로 계속된다.
+
+use orot_core::{
+    Advisor as CoreAdvisor, AdvisorContext as CoreContext, AppProfile, Feedback as CoreFeedback,
+    KeyStroke, Mode, Suggestion as CoreSuggestion, SuggestionReason as CoreReason,
+};
+use orot_ml::{
+    Advisor as MlAdvisor, AdvisorContext as MlContext, AppProfile as MlAppProfile,
+    Feedback as MlFeedback, KeyStroke as MlKeyStroke, Mode as MlMode, OrotAdvisor,
+    PrevWord as MlPrevWord, Suggestion as MlSuggestion, SuggestionReason as MlReason, V6Decoder,
+};
+use std::io::{self, Cursor, Read};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+
+const OROT3_MAGIC: &[u8] = b"OROT3BIN";
+
+pub enum Model {
+    V5(OrotAdvisor),
+    V6(V6Decoder),
+}
+
+/// 두 디코더가 같은 이름의 메서드를 가지므로 그대로 위임한다.
+macro_rules! each {
+    ($self:expr, $m:ident => $e:expr) => {
+        match $self {
+            Model::V5($m) => $e,
+            Model::V6($m) => $e,
+        }
+    };
+}
+
+fn is_v6(head: &[u8]) -> bool {
+    head.starts_with(OROT3_MAGIC)
+        || String::from_utf8_lossy(head)
+            .lines()
+            .take(12)
+            .any(|l| l.trim() == "format\torot/2")
+}
+
+/// 깨진 모델 파일은 파서 안에서 패닉할 수도 있으므로 로드 오류로 바꾼다.
+fn guard_load<T>(f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    catch_unwind(AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::InvalidData, "model loader panicked")))
+}
+
+impl Model {
+    pub fn load_from_path(path: impl AsRef<Path>) -> io::Result<Self> {
+        let path = path.as_ref();
+        let mut head = Vec::new();
+        std::fs::File::open(path)?.take(512).read_to_end(&mut head)?;
+        guard_load(|| {
+            Ok(if is_v6(&head) {
+                Self::V6(V6Decoder::load_from_path(path)?)
+            } else {
+                Self::V5(OrotAdvisor::load_from_path(path)?)
+            })
+        })
+    }
+
+    pub fn load_from_bytes(bytes: &[u8]) -> io::Result<Self> {
+        let head = &bytes[..bytes.len().min(512)];
+        guard_load(|| {
+            Ok(if head.starts_with(OROT3_MAGIC) {
+                Self::V6(V6Decoder::from_orot3_bytes(bytes.to_vec())?)
+            } else if is_v6(head) {
+                Self::V6(V6Decoder::load_from_reader(Cursor::new(bytes))?)
+            } else {
+                Self::V5(OrotAdvisor::load_from_reader(Cursor::new(bytes))?)
+            })
+        })
+    }
+
+    pub fn label(&self) -> String {
+        each!(self, m => m.model_label())
+    }
+
+    pub fn version(&self) -> &str {
+        each!(self, m => m.model_version())
+    }
+
+    pub fn load_personal(&mut self, path: impl AsRef<Path>) -> io::Result<usize> {
+        each!(self, m => m.load_personal(path))
+    }
+
+    pub fn save_personal(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        each!(self, m => m.save_personal(path))
+    }
+
+    pub fn personal_count(&self) -> usize {
+        each!(self, m => m.personal_entry_count())
+    }
+
+    pub fn dump_personal(&self) -> String {
+        each!(self, m => m.dump_personal_tsv())
+    }
+
+    pub fn remove_personal(&mut self, key: &str) -> bool {
+        each!(self, m => m.remove_personal_word(key))
+    }
+
+    pub fn clear_personal(&mut self) {
+        each!(self, m => m.clear_personal())
+    }
+
+    /// 새 모델을 끝까지 읽은 뒤에만 교체하고, 배운 단어는 옮겨 담는다. 실패하면 기존 모델이 그대로 남는다.
+    pub fn reload(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
+        let mut next = Self::load_from_path(path)?;
+        match (&mut next, &mut *self) {
+            (Self::V5(n), Self::V5(o)) => n.take_personal(o),
+            (Self::V6(n), Self::V6(o)) => n.take_personal(o),
+            _ => {} // v5와 v6은 학습 형식이 다르다
+        }
+        *self = next;
+        Ok(())
+    }
+}
+
+/// 코어 엔진에 끼우는 모델 어댑터.
+pub struct ModelAdvisor {
+    pub model: Option<Model>,
+    pub auto_switch: bool,
+    pub typo_fix: bool,
+    pub electron_one_syllable_safe: bool,
+}
+
+impl ModelAdvisor {
+    pub fn new(model: Option<Model>) -> Self {
+        Self {
+            model,
+            auto_switch: true,
+            typo_fix: true,
+            electron_one_syllable_safe: false,
+        }
+    }
+
+    pub fn reload(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
+        match self.model.as_mut() {
+            Some(m) => m.reload(path),
+            None => {
+                self.model = Some(Model::load_from_path(path)?);
+                Ok(())
+            }
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.model.is_some() && (self.auto_switch || self.typo_fix)
+    }
+
+    fn query(&mut self, ctx: &CoreContext, word_end: bool) -> Option<CoreSuggestion> {
+        if !self.active() {
+            return None;
+        }
+        let model = self.model.as_mut()?;
+        let keys: Vec<MlKeyStroke> = ctx
+            .keys
+            .iter()
+            .map(|k| MlKeyStroke::new(k.key, k.shift))
+            .collect();
+        let prev: Vec<MlPrevWord> = ctx
+            .prev_words
+            .iter()
+            .map(|p| MlPrevWord {
+                text: p.text.clone(),
+                mode: to_ml_mode(p.mode),
+            })
+            .collect();
+        let ml_ctx = MlContext {
+            keys: &keys,
+            mode: to_ml_mode(ctx.mode),
+            manual_switch: ctx.manual_switch,
+            prev_words: &prev,
+            app_profile: match ctx.app_profile {
+                AppProfile::Normal => MlAppProfile::Normal,
+                AppProfile::Electron => MlAppProfile::Electron,
+                AppProfile::Terminal => MlAppProfile::Terminal,
+            },
+        };
+        let sug = contained(|| {
+            each!(model, m => if word_end { m.on_word_end(&ml_ctx) } else { m.on_key(&ml_ctx) })
+        })??;
+        self.convert(sug)
+    }
+
+    fn convert(&self, sug: MlSuggestion) -> Option<CoreSuggestion> {
+        let reason = match sug.reason {
+            MlReason::AutoLangSwitch => CoreReason::AutoLangSwitch,
+            MlReason::MixedLang => CoreReason::MixedLang,
+            MlReason::Choseong => CoreReason::Choseong,
+            MlReason::TypoCorrection => CoreReason::TypoCorrection,
+        };
+        let allowed = match reason {
+            CoreReason::TypoCorrection => self.typo_fix,
+            _ => self.auto_switch,
+        };
+        allowed.then(|| CoreSuggestion {
+            text: sug.text,
+            mode: match sug.mode {
+                MlMode::Korean => Mode::Korean,
+                MlMode::English => Mode::English,
+            },
+            reason,
+            score: sug.score,
+        })
+    }
+}
+
+/// 모델 패닉은 "제안 없음"으로 끝난다. 입력까지 번지지 않는다.
+fn contained<T>(f: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(f)).ok()
+}
+
+fn to_ml_mode(m: Mode) -> MlMode {
+    match m {
+        Mode::Korean => MlMode::Korean,
+        Mode::English => MlMode::English,
+    }
+}
+
+fn keys_to_string(keys: &[KeyStroke]) -> String {
+    keys.iter().map(|k| k.as_english_char()).collect()
+}
+
+impl CoreAdvisor for ModelAdvisor {
+    fn wants_english_preedit(&self) -> bool {
+        self.active()
+    }
+
+    fn needs_word_preedit(&self) -> bool {
+        self.active() && !self.electron_one_syllable_safe
+    }
+
+    fn on_key(&mut self, ctx: &CoreContext) -> Option<CoreSuggestion> {
+        self.query(ctx, false)
+    }
+
+    fn on_word_end(&mut self, ctx: &CoreContext) -> Option<CoreSuggestion> {
+        self.query(ctx, true)
+    }
+
+    fn feedback(&mut self, signal: CoreFeedback) {
+        let Some(model) = self.model.as_mut() else {
+            return;
+        };
+        let sig = match signal {
+            CoreFeedback::Accepted { keys, mode, .. } => MlFeedback::Accepted {
+                keys: keys_to_string(&keys),
+                mode: to_ml_mode(mode),
+            },
+            CoreFeedback::RevertedByLangKey {
+                keys,
+                expected_mode,
+                ..
+            } => MlFeedback::ManualSwitch {
+                keys: keys_to_string(&keys),
+                target_mode: to_ml_mode(expected_mode),
+            },
+            CoreFeedback::DeletedAfterAutoChange {
+                keys,
+                original_mode,
+                ..
+            } => MlFeedback::Reverted {
+                keys: keys_to_string(&keys),
+                intended_mode: to_ml_mode(original_mode),
+            },
+        };
+        contained(|| each!(model, m => m.feedback(sig)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orot_core::{KeyEvent, OrotEngine};
+
+    fn shipped() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/model.orot")
+    }
+
+    fn type_keys(e: &mut OrotEngine<ModelAdvisor>, s: &str) -> String {
+        let mut out = String::new();
+        for c in s.chars() {
+            let ev = match c {
+                ' ' => KeyEvent::Space,
+                '|' => KeyEvent::LangSwitch,
+                '<' => KeyEvent::Backspace,
+                c => KeyEvent::Letter(KeyStroke::new(c, c.is_ascii_uppercase())),
+            };
+            let r = e.handle_key(ev);
+            out.push_str(&r.commit.unwrap_or_default());
+            if !r.consume_key && c == ' ' {
+                out.push(' ');
+            }
+        }
+        out
+    }
+
+    /// 모든 플랫폼이 공유하는 기본 동작 시나리오.
+    #[test]
+    fn shipped_model_scenarios() {
+        for (keys, want) in [("dkssud ", "안녕 "), ("prdmf ", "pr을 "), ("|hello ", "hello ")] {
+            let mut e = OrotEngine::with_advisor(ModelAdvisor::new(Some(
+                Model::load_from_path(shipped()).unwrap(),
+            )));
+            assert_eq!(type_keys(&mut e, keys), want, "{keys}");
+        }
+    }
+
+    #[test]
+    fn typing_and_lang_switch_work_without_a_model() {
+        let mut e = OrotEngine::with_advisor(ModelAdvisor::new(None));
+        assert_eq!(type_keys(&mut e, "dkssud |"), "안녕 ");
+        assert_eq!(e.mode(), Mode::English);
+        type_keys(&mut e, "|");
+        assert_eq!(type_keys(&mut e, "rk "), "가 ");
+    }
+
+    #[test]
+    fn hot_swap_keeps_learned_words_and_survives_bad_files() {
+        let mut m = Model::load_from_path(shipped()).unwrap();
+        let sig = MlFeedback::Reverted {
+            keys: "dkssud".into(),
+            intended_mode: MlMode::English,
+        };
+        each!(&mut m, d => d.feedback(sig));
+        assert_eq!(m.personal_count(), 1);
+        m.reload(shipped()).unwrap();
+        assert_eq!(m.personal_count(), 1, "핫스왑이 배운 단어를 지웠다");
+
+        let bad = std::env::temp_dir().join(format!("orot_bad_{}.orot", std::process::id()));
+        for body in [&b""[..], b"OROT3BIN", b"OROT3BIN\x02\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff"] {
+            std::fs::write(&bad, body).unwrap();
+            assert!(m.reload(&bad).is_err());
+        }
+        let _ = std::fs::remove_file(&bad);
+        assert_eq!(m.personal_count(), 1);
+    }
+
+    /// 무작위 입력 20만 개: 패닉이 없고 한영 키는 언제나 모드를 뒤집어야 한다.
+    #[test]
+    fn random_keys_never_break_typing_or_lang_switch() {
+        let model = Model::load_from_path(shipped()).unwrap();
+        let mut e = OrotEngine::with_advisor(ModelAdvisor::new(Some(model)));
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        for i in 0..200_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let r = (seed >> 32) as u32;
+            let ev = match r % 40 {
+                0..=25 => KeyEvent::Letter(KeyStroke::new(
+                    (b'a' + (r % 26) as u8) as char,
+                    r & 0x1000 != 0,
+                )),
+                26..=28 => KeyEvent::Space,
+                29 | 30 => KeyEvent::Backspace,
+                31 => KeyEvent::Enter,
+                32 => KeyEvent::Tab,
+                33 => KeyEvent::Escape,
+                34 => KeyEvent::NavOrBoundary,
+                35 => KeyEvent::ForcedPunct('`'),
+                36 | 37 => KeyEvent::Punct(b"-'_/@.:1"[(r >> 8) as usize % 8] as char),
+                _ => KeyEvent::LangSwitch,
+            };
+            let before = e.mode();
+            let out = e.handle_key(ev);
+            if ev == KeyEvent::LangSwitch {
+                assert_ne!(out.mode, before, "한영전환 실패 (키 {i})");
+                assert!(out.consume_key);
+            }
+        }
+    }
+}

@@ -8,4 +8,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 orot-core = { path = "../orot-core" }
-orot-ml = { path = "../orot-ml" }
+orot-advisor = { path = "../orot-advisor" }

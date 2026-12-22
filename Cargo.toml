@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/orot-core",
+    "crates/orot-advisor",
     "crates/orot-ffi",
     "crates/orot-wasm",
     "crates/orot-tsf",
@@ -9,3 +10,7 @@ members = [
 exclude = [
     "crates/orot-ml",
 ]
+
+# 모델 연산은 디버그 빌드에서 너무 느려 테스트가 오래 걸린다
+[profile.dev.package.orot-ml]
+opt-level = 2
