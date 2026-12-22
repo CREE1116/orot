@@ -42,7 +42,7 @@ pub fn scancode_to_qwerty_letter(scancode: u8) -> Option<char> {
 }
 
 /// Windows `OnKeyDown(wParam=vk, lParam)` + Shift/Caps 상태 -> `orot_core::KeyEvent`.
-/// - 한글 모드에서 Caps Lock 켜짐 시 쌍자음·쌍모음 입력 지원
+/// - 한글 모드에서 Caps Lock 켜짐 시 쌍자음·쌍모음 입력 지원 (`caps_double`)
 /// - 한글 모드에서 백틱 스캔코드(0x29)를 ₩ 대신 `` ` `` / `~`로 입력
 pub fn map_windows_key(
     vk: u16,
@@ -50,6 +50,7 @@ pub fn map_windows_key(
     shift: bool,
     caps_on: bool,
     is_korean: bool,
+    caps_double: bool,
     translated_char: Option<char>,
 ) -> Option<KeyEvent> {
     if vk == VK_HANGUL {
@@ -60,7 +61,7 @@ pub fn map_windows_key(
         return Some(KeyEvent::ForcedPunct(if shift { '~' } else { '`' }));
     }
     if let Some(ch) = scancode_to_qwerty_letter(scancode) {
-        let upper_or_double = shift || caps_on;
+        let upper_or_double = shift || (caps_on && (!is_korean || caps_double));
         return Some(KeyEvent::Letter(KeyStroke::new(ch, upper_or_double)));
     }
     match vk {
@@ -85,19 +86,27 @@ mod tests {
     #[test]
     fn maps_qwerty_scancodes_and_boundaries() {
         // 'd' = scancode 0x20
-        let ev = map_windows_key(0x44, 0x20 << 16, false, false, true, Some('d'));
+        let ev = map_windows_key(0x44, 0x20 << 16, false, false, true, true, Some('d'));
         assert_eq!(ev, Some(KeyEvent::Letter(KeyStroke::new('d', false))));
 
         // Shift + 't' (scancode 0x14) -> 'T' (ㅆ)
-        let ev_shift = map_windows_key(0x54, 0x14 << 16, true, false, true, Some('T'));
+        let ev_shift = map_windows_key(0x54, 0x14 << 16, true, false, true, true, Some('T'));
         assert_eq!(ev_shift, Some(KeyEvent::Letter(KeyStroke::new('t', true))));
 
+        // Caps Lock 쌍자음을 꺼도 영문 대문자는 그대로다
+        for (korean, upper) in [(true, false), (false, true)] {
+            assert_eq!(
+                map_windows_key(0x54, 0x14 << 16, false, true, korean, false, None),
+                Some(KeyEvent::Letter(KeyStroke::new('t', upper)))
+            );
+        }
+
         assert_eq!(
-            map_windows_key(VK_HANGUL, 0, false, false, true, None),
+            map_windows_key(VK_HANGUL, 0, false, false, true, true, None),
             Some(KeyEvent::LangSwitch)
         );
         assert_eq!(
-            map_windows_key(VK_SPACE, 0x39 << 16, false, false, true, Some(' ')),
+            map_windows_key(VK_SPACE, 0x39 << 16, false, false, true, true, Some(' ')),
             Some(KeyEvent::Space)
         );
     }

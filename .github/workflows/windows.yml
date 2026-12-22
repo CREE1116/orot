@@ -16,6 +16,8 @@ on:
       - "crates/orot-ml/**"
       - "crates/orot-advisor/**"
       - "crates/orot-tsf/**"
+      - "windows/**"
+      - ".github/workflows/windows.yml"
   workflow_dispatch:
 
 jobs:
@@ -80,6 +82,18 @@ jobs:
           $u = Start-Process regsvr32.exe -ArgumentList "/u /s `"$dll`"" -Wait -PassThru
           if ($u.ExitCode -ne 0) { throw "regsvr32 unregister failed with exit code $($u.ExitCode)" }
           Write-Host "regsvr32 unregister succeeded (exit 0)!"
+
+      - name: Drive the settings window
+        shell: pwsh
+        run: ./windows/test-settings.ps1 -Daemon (Resolve-Path target/release/orot-daemon.exe) -Model (Resolve-Path models/model.orot) -Shot "$PWD/settings.png"
+
+      - name: Upload settings window screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: settings-window
+          path: settings.png
+          if-no-files-found: ignore
 
       - name: Build Inno Setup installer (.exe)
         shell: pwsh
