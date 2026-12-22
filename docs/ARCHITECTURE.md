@@ -1,6 +1,6 @@
 # 오롯 (Orot) 아키텍처 및 포팅 가이드
 
-이 문서는 현재 구현(`v0.4.0`, 모델 `v4.0`)을 기준으로 저장소 구조, 키 처리 파이프라인, macOS 셸의 특이사항, 그리고 Linux/Windows 포팅 기준을 정리합니다.
+이 문서는 현재 구현(앱 0.6.4 이후, 모델 v16)을 기준으로 저장소 구조, 키 처리 파이프라인, macOS 셸의 특이사항, 그리고 Linux/Windows 포팅 기준을 정리합니다.
 
 ---
 
@@ -9,19 +9,19 @@
 | 경로 | 역할 |
 | :--- | :--- |
 | `crates/orot-core/` | OS 독립 순수 Rust 입력기 코어. 두벌식 조합기(`composer.rs`), 상태/경계 처리 엔진(`engine.rs`), 키 모델(`key.rs`), `Advisor` 트레이트(`advisor.rs`), 프라이버시 안전 진단 링버퍼(`diag.rs`). |
-| `crates/orot-ml/` | 비신경망 통계/확률 ML 크레이트 (자체 `[workspace]` 포함). 빔 격자 디코더(`decoder.rs`), 한글 자모·음절 헬퍼(`hangul.rs`), 온라인 개인화 학습(`personal.rs`). |
+| `crates/orot-ml/` | 비신경망 통계 모델. 통합 낱말 모델(`v6/word.rs`), n-gram·모델 읽기(`v6.rs`), `mmap` 해시 테이블(`mmap_store.rs`), 한글 자모 도구(`hangul.rs`). `decoder.rs`·`personal.rs`는 옛 v5 모델을 읽을 때만 쓴다. |
 | `crates/orot-ffi/` | C ABI 정적 라이브러리(`liborot_ffi.a`) 및 헤더(`include/orot.h`). 모델 연결은 `orot-advisor`에 있다. |
 | `crates/orot-advisor/` | `orot-core`와 `orot-ml`을 잇는 공용 어댑터. 모델 로드·핫스왑·패닉 차단. |
-| `crates/orot-tsf/` | Windows TSF DLL과 모델 데몬. |
+| `crates/orot-tsf/` | Windows TSF DLL(`tsf_com.rs`, `client.rs`)과 모델 데몬(`src/daemon/`: 설정 창, 업데이트). |
 | `linux/fcitx5/` | Linux Fcitx5 애드온. |
 | `crates/orot-wasm/` | 브라우저 체험판용 WebAssembly 빌드(`site/assets/orot.wasm`). |
-| `macos/OrotIM/` | 얇은 Swift `InputMethodKit` 셸 (`main.swift`, `EngineBridge.swift`, `HID.swift`, `AppDetector.swift`, `SettingsStore.swift`, `StatusBar.swift`, `LearnedWordsWindow.swift`, `Onboarding.swift`, `UpdateChecker.swift`). |
+| `macos/OrotIM/` | 얇은 Swift `InputMethodKit` 셸 (`main.swift`, `EngineBridge.swift`, `HID.swift`, `AppDetector.swift`, `SettingsStore.swift`, `StatusBar.swift`, `LearnedWordsWindow.swift`, `Onboarding.swift`, `UpdateChecker.swift`, `Installer.swift`). |
 | `macos/build.sh` | `orot-ffi` 릴리즈 빌드 + `OrotIM.app` 번들 조립 + `swiftc` 링크 + ad-hoc 코드 서명. |
 | `macos/install.sh` | `~/Library/Input Methods/OrotIM.app` 설치 + `lsregister` + `TISRegisterInputSource` + `TextInputMenuAgent` 재시작. |
 | `macos/package_dmg.sh` | `OrotIM-<ver>-macos.dmg` 패키징 (`OrotIM.app`, 안내문) 및 SHA-256 출력. |
 | `Casks/orot.rb` | Homebrew Cask 정의 (`input_method "OrotIM.app"`). |
-| `models/model.orot` | 현재 배포용 통합 모델 (`.orot` 포맷 `orot/1`). |
-| `ml/scripts/` | 학습·리랭커·내보내기 파이프라인 (`train_model.py`, `train_reranker_v4.py`, `export_model.py`). |
+| `models/model.orot` | 현재 배포용 모델 (`orot/3` 바이너리, [OROT_FORMAT.md](OROT_FORMAT.md)). |
+| `ml/scripts/` | 정제·학습·평가 (`clean_corpus.py`, `train_v7.py`, `fit_word.py`, `bench_v2.py`). 순서는 [ML_ARCHITECTURE.md](ML_ARCHITECTURE.md) 5장. |
 | `site/` | GitHub Pages 정적 사이트 + WASM 체험판 (`.github/workflows/pages.yml`로 자동 배포). |
 
 ---
@@ -36,10 +36,10 @@ OS 키 이벤트
        └─ orot_engine_handle_key(kind, codepoint, shift)
             └─ OrotEngine (crates/orot-core)
                  ├─ HangulComposer (두벌식 조합 · 맥 방식 ⌫)
-                 ├─ Advisor::on_key / on_word_end (crates/orot-ml)
-                 │    ├─ 키 n-gram + 음절 uni/bi/tri + 어절/경계 통계
-                 │    ├─ 파라메트릭 오타 채널(op_logp, adj_sub_logp)
-                 │    └─ PersonalModel 편향(word_bias)
+                 ├─ 낱말이 끝나면 Advisor에 묻는다 (crates/orot-ml)
+                 │    ├─ 한/영 구간과 오타를 한 번에 푸는 통합 낱말 모델
+                 │    ├─ 애매하면 밑줄을 둔 채 다음 낱말까지 기다린다
+                 │    └─ 되돌린 적 있는 낱말은 건드리지 않는다
                  └─ OrotResult { commit, preedit, mode, consume_key, sync_mode_icon }
 ```
 
@@ -60,8 +60,8 @@ OS 키 이벤트
 - 저장 위치 (macOS): `~/Library/Application Support/orot/personal.tsv`
 - 원자적 저장: `.tsv.tmp` 작성 후 `rename`으로 교체합니다.
 - 저장 시점: 입력기 비활성화·단어 확정 시 20초 스로틀 저장, 앱 종료·단어 삭제·초기화 시 즉시 저장.
-- 삭제 피드백: 자동 변환된 단어를 사용자가 `⌫`로 지우면 `OrotEngine`이 보관한 `erased_from: Option<Vec<KeyStroke>>`의 **원본 키 시퀀스 전체**를 `PersonalModel`에 전달해 다음번 같은 오변환을 억제합니다.
-- 관리 UI: 메뉴바 `배운 단어 보기…` 또는 설정 창 `목록 보기…`에서 검색, 한/영 편향·점수 확인, 개별 삭제, 전체 초기화가 가능합니다.
+- 삭제 피드백: 자동 변환된 단어를 사용자가 `⌫`로 지우면 `OrotEngine`이 보관한 **원본 키 시퀀스 전체**를 `GUARD` 줄로 적어, 다음부터 같은 모드에서 같은 글쇠열을 건드리지 않습니다. 가중치는 바꾸지 않습니다.
+- 관리 UI: 메뉴바 `배운 단어 보기…` 또는 설정 창 `목록 보기…`에서 검색, 유지할 언어 확인, 개별 삭제, 전체 초기화가 가능합니다.
 
 ---
 
@@ -84,14 +84,15 @@ OS 키 이벤트
 ## 5. 업데이트 감지 & 모델 핫스왑
 
 - **자동 업데이트 감지 (`UpdateChecker.swift`)**:
-  - 시작 10초 뒤 + 6시간마다 `https://api.github.com/repos/CREE1116/orot/releases/latest` 조회.
+  - 시작 10초 뒤 + 6시간마다 `https://api.github.com/repos/CREE1116/orot/releases` 조회. 앱(`v*`)과 모델(`model-v16.*`) 릴리즈를 따로 본다.
   - `CFBundleShortVersionString`과 릴리즈 `tag_name`을 semver 비교.
-  - 새 릴리즈 에셋에 `model.orot`이 있으면 재시작 없이 핫스왑으로 즉시 교체할 수 있고, 앱 업데이트는 DMG를 내려받아 SHA-256·버전·번들 무결성을 확인하고 교체한 뒤 다시 시작합니다 (`Installer.swift`). 앱을 Input Methods 밖에서 열면 같은 코드로 스스로 설치합니다.
+  - 새 모델은 재시작 없이 바로 교체하고, 앱 업데이트는 DMG를 내려받아 SHA-256·버전·번들 무결성을 확인하고 교체한 뒤 다시 시작합니다 (`Installer.swift`). 앱을 Input Methods 밖에서 열면 같은 코드로 스스로 설치합니다.
+- **Windows (`src/daemon/update.rs`)**: 로그인 15초 뒤 한 번 확인한다. 새 모델은 바로 갈아 끼우고, 새 앱은 알림을 띄운 뒤 설정 창에서 누르면 설치 파일을 받아 SHA-256을 확인하고 `/SILENT`로 실행한다.
 - **모델 자동 업데이트**: `model-v16.*` 태그의 릴리즈만 받는다. 통합 모델(`w.*` 가중치)을 읽지 못하는 0.6.3 이하는 `model-v6.*`를 보므로, **새 모델을 `model-v6.*`로 내면 안 된다.**
 - **로컬 핫스왑 드롭존**:
-  - macOS: `~/Library/Application Support/orot/model.orot`
+  - macOS: `~/Library/Application Support/orot/model.orot`, Windows: `%APPDATA%\Orot\model.orot`
   - 드롭존과 번들의 `model.orot` 중 `[META] version`이 새것을 쓴다(macOS·Windows). 예전에 내려받은 모델이 새 앱의 모델을 가리지 않는다.
-  - `DispatchSource`로 디렉터리 변경을 감시하고 0.3초 디바운스 후 `orot_engine_reload_model`을 호출합니다. 파싱 실패 시 기존 모델을 유지합니다.
+  - macOS는 `DispatchSource`로 디렉터리 변경을 감시하고 0.3초 디바운스 후 `orot_engine_reload_model`을 호출합니다. 파싱 실패 시 기존 모델을 유지합니다.
 
 ---
 

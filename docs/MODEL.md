@@ -1,5 +1,7 @@
 # 모델 구조
 
+> **지난 기록입니다.** v1 이전의 4-gram 판별 모델과 규칙을 적은 문서입니다. 지금 구조는 [ML_ARCHITECTURE.md](ML_ARCHITECTURE.md), 모델 파일은 [OROT_FORMAT.md](OROT_FORMAT.md)를 보세요.
+
 코드는 지웠지만(이전 구현: git 태그 `pre-ark`), 다시 만들 때 그대로 따라 할 수 있게 지금까지의 모델과 판단 규칙을 적어 둔다. 앞으로 갈 구조는 `DESIGN.md`.
 
 ## 1. 입력 표현

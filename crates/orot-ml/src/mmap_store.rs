@@ -1,7 +1,7 @@
 //! `orot/3` 바이너리 모델 포맷 & 크로스플랫폼 Zero-Copy `mmap` 정적 해시 테이블 (Pure-std, 외부 의존성 0).
 //!
 //! 특징:
-//! - Frequency-Ordered Linear Probing + Lemire fast range (로드팩터 80%, 나눗셈 0)
+//! - Frequency-Ordered Linear Probing + Lemire fast range (로드팩터 85%, 나눗셈 0)
 //! - 빈도 높은(Hot) 엔트리를 먼저 삽입해 자주 조회되는 n-gram/단어는 probe 0(첫 슬롯)에서 즉시 히트
 //! - Unix(`mmap`), Windows(`CreateFileMappingW`/`MapViewOfFile`), WASM(`Owned(Vec<u8>)`) 모두 지원
 

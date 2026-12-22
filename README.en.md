@@ -10,7 +10,7 @@
 
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
 [![Release](https://img.shields.io/badge/Release-v0.6.4-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
-[![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(Planned)-242422?style=for-the-badge)](#platforms)
+[![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(Experimental)-242422?style=for-the-badge)](#platforms)
 [![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot/font.html)
 
 <a href="README.md">한국어</a> · <b>English</b> &nbsp;|&nbsp;
@@ -27,7 +27,7 @@
 
 > **Think, uninterrupted.**  
 > **Orot (오롯이)** *[adv.]* Whole, complete, without a missing piece.  
-> A **100% local** Korean/English IME powered by a single pure-std Rust core (`orot-core` · `orot-ml`), supporting **macOS** and **Windows** today, with **Linux** on the way.
+> A **100% local** Korean/English IME powered by a single pure-std Rust core (`orot-core` · `orot-ml`), supporting **macOS** and **Windows** today, with an experimental **Linux** build.
 
 <br />
 
@@ -81,8 +81,8 @@ Orot shares one Rust core and `.orot` model across every desktop shell.
 | Platform | Status | Native Shell | Installation | Notes |
 | :--- | :---: | :--- | :--- | :--- |
 | **macOS** | ✅ Available | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / Source | Single input source, `한`/`A` menu bar, key details, Electron fix |
-| **Windows** | ✅ Available | TSF (`orot_tsf.dll` + `orot-daemon`) | Installer (`.exe`) / Manual ZIP | Switch via `Win + Space`, auto-start daemon on login |
-| **Linux** | 🚧 Planned | IBus / Fcitx5 bridge | In progress | Shares the same `orot-core` & `model.orot` |
+| **Windows** | ✅ Available | TSF (`orot_tsf.dll` + `orot-daemon`) | Installer (`.exe`) | Switch via `Win + Space`, auto-start daemon on login |
+| **Linux** | 🧪 Experimental | Fcitx5 addon | Build from source (`.deb`) | Wayland · X11, [install guide](linux/README.md) |
 
 ---
 
@@ -130,14 +130,13 @@ brew install --cask orot
    *(Registers the TSF input method and sets `orot-daemon` to start automatically on login.)*
 2. Select **`오롯 (Orot)`** from the taskbar language indicator or press **`Win + Space`**.
 
-#### Manual ZIP
-Extract `OrotIM-*-windows-x64.zip` from the [latest release](https://github.com/CREE1116/orot/releases/latest) and run `install.bat` **as Administrator**. Run `uninstall.bat` to remove.
+3. Open settings from **오롯 설정** (Orot Settings) in the Start menu or the tray icon. When a new version is out you get a notification and can install it from there.
 
 ---
 
-### Linux (Planned)
+### Linux (experimental)
 
-An **IBus / Fcitx5** bridge sharing the exact same Rust core (`orot-core` · `orot-ml`) and `.orot` model is in progress. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the porting architecture.
+Build and install the Fcitx5 addon from source; see [linux/README.md](linux/README.md). Register **only Orot** in Fcitx5, or the language key will not work properly.
 
 ---
 
@@ -145,9 +144,11 @@ An **IBus / Fcitx5** bridge sharing the exact same Rust core (`orot-core` · `or
 
 - **`.orot` hot-swap**: Drop in a new `model.orot` without reinstalling the app.
   - macOS: `~/Library/Application Support/orot/model.orot` (or Settings → `교체…`)
-  - Windows: `%ProgramFiles%\Orot\model.orot`
+  - Windows: `%APPDATA%\Orot\model.orot`
+  - On restart, both use whichever is newer: this file or the model inside the app.
+- **Small, fast model file**: values are packed into bits and frequent entries are placed first, so the 13.9 MB file is read directly through `mmap`. See the [format document](docs/OROT_FORMAT.md) (Korean).
 - **On-device personalization**: Undoing an auto-edit with `⌫` or the language key records the original key sequence locally (`personal.tsv`) so Orot won't touch that word again.
-- **Privacy (0 byte)**: Keystrokes, learned words, and diagnostic logs never leave your machine. (The optional macOS update checker only queries GitHub Releases and can be turned off.)
+- **Privacy (0 byte)**: Keystrokes, learned words, and diagnostic logs never leave your machine. (The update check only queries GitHub Releases. You can turn it off on macOS; Windows checks once at login.)
 
 ---
 
@@ -161,8 +162,9 @@ We also release **Orot Sebeol** (3-set) and **Orot Nebeol** (4-set), Hangul type
 
 ## Docs
 
-- [Architecture & Porting Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — crate layout, key pipeline, macOS IMK · Windows TSF · Linux (IBus/Fcitx5) porting
-- [`.orot` Format & FFI Spec (`docs/OROT_FORMAT.md`)](docs/OROT_FORMAT.md) — section schema, atomic hot-swap rules, `orot.h` API
-- [Design (`docs/DESIGN.md`)](docs/DESIGN.md) · [Model (`docs/MODEL.md`)](docs/MODEL.md) · [ML Handoff (`docs/ML_HANDOFF.md`)](docs/ML_HANDOFF.md) · [Font Handoff (`docs/FONT_HANDOFF.md`)](docs/FONT_HANDOFF.md)
+- [Architecture & Porting Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — crate layout, key pipeline, macOS IMK · Windows TSF · Linux (Fcitx5) porting
+- [`.orot` Format & FFI Spec (`docs/OROT_FORMAT.md`)](docs/OROT_FORMAT.md) — compression and layout, sections, model replacement rules, `orot.h` API
+- [ML architecture (`docs/ML_ARCHITECTURE.md`)](docs/ML_ARCHITECTURE.md) · [Benchmarks (`docs/BENCHMARK.md`)](docs/BENCHMARK.md) · [ML work log (`docs/ML_WORKLOG.md`)](docs/ML_WORKLOG.md)
+- History: [First design (`docs/DESIGN.md`)](docs/DESIGN.md) · [Old model (`docs/MODEL.md`)](docs/MODEL.md) · [Font Handoff (`docs/FONT_HANDOFF.md`)](docs/FONT_HANDOFF.md)
 
 <sub>**Data**: Word frequency lists in `ark/data` are based on [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018, CC-BY-SA 4.0).</sub>

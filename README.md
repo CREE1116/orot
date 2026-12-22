@@ -10,7 +10,7 @@
 
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
 [![Release](https://img.shields.io/badge/Release-v0.6.4-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
-[![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(예정)-242422?style=for-the-badge)](#지원-플랫폼)
+[![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(시험판)-242422?style=for-the-badge)](#지원-플랫폼)
 [![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot/font.html)
 
 <b>한국어</b> · <a href="README.en.md">English</a> &nbsp;|&nbsp;
@@ -27,7 +27,7 @@
 
 > **생각, 오롯이.**  
 > **오롯이** *[부사]* 모자람이 없이 온전하게.  
-> 하나의 Rust 코어(`orot-core` · `orot-ml`) 위에서 **macOS · Windows**를 지원하는 100% 로컬 입력기이며, **Linux**도 같은 엔진으로 준비 중입니다.
+> 하나의 Rust 코어(`orot-core` · `orot-ml`) 위에서 **macOS · Windows**를 지원하는 100% 로컬 입력기이며, **Linux**는 시험판입니다.
 
 <br />
 
@@ -81,7 +81,7 @@
 | 플랫폼 | 상태 | 네이티브 셸 | 설치 방식 | 비고 |
 | :--- | :---: | :--- | :--- | :--- |
 | **macOS** | ✅ 지원 | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / 소스 빌드 | 단일 입력 소스, 메뉴바 `한`/`A`, 키 디테일, 일렉트론 깨짐 완화 |
-| **Windows** | ✅ 지원 | TSF (`orot_tsf.dll` + `orot-daemon`) | 설치 파일 (`.exe`) / 수동 ZIP | `Win + Space` 전환, 로그인 시 데몬 자동 시작 |
+| **Windows** | ✅ 지원 | TSF (`orot_tsf.dll` + `orot-daemon`) | 설치 파일 (`.exe`) | `Win + Space` 전환, 로그인 시 데몬 자동 시작 |
 | **Linux** | 🧪 시험판 | Fcitx5 애드온 | 소스 빌드 (`.deb`) | Wayland · X11, [설치 안내](linux/README.md) |
 
 ---
@@ -131,8 +131,7 @@ brew install --cask orot
 2. 작업 표시줄 언어 표시기 또는 **`Win + Space`**로 **`오롯 (Orot)`**을 선택합니다.
 3. 설정은 시작 메뉴의 **오롯 설정**이나 트레이의 오롯 아이콘을 클릭하면 열립니다. 배운 단어와 예외 앱도 여기서 관리합니다. 트레이 아이콘이 안 보이면 `^`(숨겨진 아이콘)를 눌러 보세요.
 
-#### 수동 ZIP 설치
-[최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)의 `OrotIM-*-windows-x64.zip` 압축을 푼 뒤 `install.bat`을 **관리자 권한으로 실행**합니다. 제거는 `uninstall.bat`을 실행하세요.
+새 버전이 나오면 알림이 뜨고, 설정 창의 버튼으로 바로 설치할 수 있습니다.
 
 ---
 
@@ -145,10 +144,11 @@ Fcitx5 애드온을 소스에서 빌드해 설치합니다. 방법은 [linux/REA
 ## 모델 · 개인화 · 프라이버시
 
 - **`.orot` 모델 핫스왑**: 앱을 다시 설치하지 않아도 새 `model.orot` 파일만 교체하면 어휘와 가중치가 반영됩니다.
-  - macOS: `~/Library/Application Support/orot/model.orot` (또는 메뉴바 → 설정 → `교체…`). 다시 켤 때는 앱에 든 모델과 비교해 새 버전을 씁니다
-  - Windows: `%ProgramFiles%\Orot\model.orot`
+  - macOS: `~/Library/Application Support/orot/model.orot` (또는 메뉴바 → 설정 → `교체…`). 두 플랫폼 모두 다시 켤 때 앱에 든 모델과 비교해 새 버전을 씁니다
+  - Windows: `%APPDATA%\Orot\model.orot`
+- **작고 빠른 모델 파일**: 값을 비트 단위로 줄이고 자주 쓰는 항목을 앞에 둔 13.9 MB 파일을 `mmap`으로 바로 읽습니다. 자세한 구조는 [포맷 문서](docs/OROT_FORMAT.md)에 있습니다.
 - **로컬 개인화 학습**: 자동 변환을 `⌫`나 한/영 키로 되돌리면 원본 키 시퀀스를 로컬(`personal.tsv`)에 기록해 같은 오탐을 반복하지 않습니다.
-- **프라이버시 (0 byte)**: 입력 내용, 학습 단어, 진단 로그는 어떤 경우에도 외부로 전송되지 않습니다. (macOS 자동 업데이트 확인은 GitHub Releases API만 조회하며 설정에서 끌 수 있습니다.)
+- **프라이버시 (0 byte)**: 입력 내용, 학습 단어, 진단 로그는 어떤 경우에도 외부로 전송되지 않습니다. (업데이트 확인은 GitHub Releases만 조회합니다. macOS에서는 설정에서 끌 수 있고, Windows에서는 로그인할 때 한 번 확인합니다.)
 
 ---
 
@@ -162,8 +162,9 @@ Fcitx5 애드온을 소스에서 빌드해 설치합니다. 방법은 [linux/REA
 
 ## 문서
 
-- [아키텍처 · 포팅 가이드 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 크레이트 구조, 키 파이프라인, macOS IMK · Windows TSF · Linux(IBus/Fcitx5) 포팅 기준
-- [`.orot` 포맷 · FFI 명세 (`docs/OROT_FORMAT.md`)](docs/OROT_FORMAT.md) — 섹션 스키마, 핫스왑 검증 규칙, `orot.h` API
-- [설계 문서 (`docs/DESIGN.md`)](docs/DESIGN.md) · [모델 개요 (`docs/MODEL.md`)](docs/MODEL.md) · [ML 핸드오프 (`docs/ML_HANDOFF.md`)](docs/ML_HANDOFF.md) · [서체 핸드오프 (`docs/FONT_HANDOFF.md`)](docs/FONT_HANDOFF.md)
+- [아키텍처 · 포팅 가이드 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 크레이트 구조, 키 파이프라인, macOS IMK · Windows TSF · Linux(Fcitx5) 포팅 기준
+- [`.orot` 포맷 · FFI 명세 (`docs/OROT_FORMAT.md`)](docs/OROT_FORMAT.md) — 압축과 배치, 섹션, 모델 교체 규칙, `orot.h` API
+- [ML 구조 (`docs/ML_ARCHITECTURE.md`)](docs/ML_ARCHITECTURE.md) · [벤치마크 (`docs/BENCHMARK.md`)](docs/BENCHMARK.md) · [ML 작업 기록 (`docs/ML_WORKLOG.md`)](docs/ML_WORKLOG.md)
+- 지난 기록: [첫 설계 (`docs/DESIGN.md`)](docs/DESIGN.md) · [옛 모델 (`docs/MODEL.md`)](docs/MODEL.md) · [서체 핸드오프 (`docs/FONT_HANDOFF.md`)](docs/FONT_HANDOFF.md)
 
 <sub>**데이터 출처**: `ark/data` 단어 빈도 목록은 [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018, CC-BY-SA 4.0)를 기반으로 합니다.</sub>

@@ -1,5 +1,7 @@
 # 트랙 2 핸드오프: 한/영 전환 + 두벌식 오타 통합 ML 모델
 
+> **지난 기록입니다.** ML 작업을 처음 나눌 때 쓴 핸드오프입니다. 지금 구조는 [ML_ARCHITECTURE.md](ML_ARCHITECTURE.md), 모델 파일은 [OROT_FORMAT.md](OROT_FORMAT.md)를 보세요.
+
 이 문서는 **오롯(Orot)의 ML 트랙(트랙 2)**을 별도 세션에서 독립적으로 진행하기 위한 핸드오프입니다.
 입력기 껍데기(트랙 1: Swift macOS IMK + Rust `Composer`/`Engine`)는 다른 세션에서 구축하며, 두 트랙은 `crates/orot-core`의 `Advisor` 트레이트로 연결됩니다.
 
