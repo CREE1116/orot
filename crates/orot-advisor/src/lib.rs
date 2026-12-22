@@ -150,37 +150,22 @@ impl ModelAdvisor {
         self.model.is_some() && (self.auto_switch || self.typo_fix)
     }
 
+    fn v6(&self) -> Option<&V6Decoder> {
+        match &self.model {
+            Some(Model::V6(m)) if self.auto_switch => Some(m),
+            _ => None,
+        }
+    }
+
     fn query(&mut self, ctx: &CoreContext, word_end: bool) -> Option<CoreSuggestion> {
         if !self.active() {
             return None;
         }
         let model = self.model.as_mut()?;
-        let keys: Vec<MlKeyStroke> = ctx
-            .keys
-            .iter()
-            .map(|k| MlKeyStroke::new(k.key, k.shift))
-            .collect();
-        let prev: Vec<MlPrevWord> = ctx
-            .prev_words
-            .iter()
-            .map(|p| MlPrevWord {
-                text: p.text.clone(),
-                mode: to_ml_mode(p.mode),
+        let sug = with_ml_ctx(ctx, |ml_ctx| {
+            contained(|| {
+                each!(model, m => if word_end { m.on_word_end(ml_ctx) } else { m.on_key(ml_ctx) })
             })
-            .collect();
-        let ml_ctx = MlContext {
-            keys: &keys,
-            mode: to_ml_mode(ctx.mode),
-            manual_switch: ctx.manual_switch,
-            prev_words: &prev,
-            app_profile: match ctx.app_profile {
-                AppProfile::Normal => MlAppProfile::Normal,
-                AppProfile::Electron => MlAppProfile::Electron,
-                AppProfile::Terminal => MlAppProfile::Terminal,
-            },
-        };
-        let sug = contained(|| {
-            each!(model, m => if word_end { m.on_word_end(&ml_ctx) } else { m.on_key(&ml_ctx) })
         })??;
         self.convert(sug)
     }
@@ -208,6 +193,33 @@ impl ModelAdvisor {
     }
 }
 
+fn with_ml_ctx<T>(ctx: &CoreContext, f: impl FnOnce(&MlContext) -> T) -> T {
+    let keys: Vec<MlKeyStroke> = ctx
+        .keys
+        .iter()
+        .map(|k| MlKeyStroke::new(k.key, k.shift))
+        .collect();
+    let prev: Vec<MlPrevWord> = ctx
+        .prev_words
+        .iter()
+        .map(|p| MlPrevWord {
+            text: p.text.clone(),
+            mode: to_ml_mode(p.mode),
+        })
+        .collect();
+    f(&MlContext {
+        keys: &keys,
+        mode: to_ml_mode(ctx.mode),
+        manual_switch: ctx.manual_switch,
+        prev_words: &prev,
+        app_profile: match ctx.app_profile {
+            AppProfile::Normal => MlAppProfile::Normal,
+            AppProfile::Electron => MlAppProfile::Electron,
+            AppProfile::Terminal => MlAppProfile::Terminal,
+        },
+    })
+}
+
 /// 모델 패닉은 "제안 없음"으로 끝난다. 입력까지 번지지 않는다.
 fn contained<T>(f: impl FnOnce() -> T) -> Option<T> {
     catch_unwind(AssertUnwindSafe(f)).ok()
@@ -231,6 +243,23 @@ impl CoreAdvisor for ModelAdvisor {
 
     fn needs_word_preedit(&self) -> bool {
         self.active() && !self.electron_one_syllable_safe
+    }
+
+    fn is_ambiguous(&mut self, words: &[Vec<KeyStroke>], ctx: &CoreContext) -> bool {
+        let words: Vec<String> = words.iter().map(|w| keys_to_string(w)).collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        self.v6().is_some_and(|m| contained(|| with_ml_ctx(ctx, |c| m.is_ambiguous(&words, c))) == Some(true))
+    }
+
+    fn on_words_end(&mut self, words: &[Vec<KeyStroke>], ctx: &CoreContext) -> Vec<Option<CoreSuggestion>> {
+        let keys: Vec<String> = words.iter().map(|w| keys_to_string(w)).collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let found = self.v6().and_then(|m| contained(|| with_ml_ctx(ctx, |c| m.decide(&keys, c))));
+        found.map_or(vec![None; words.len()], |v| v.into_iter().map(|s| self.convert(s?)).collect())
+    }
+
+    fn identifier_tail(&mut self, keys: &str) -> Option<String> {
+        contained(|| self.v6()?.identifier_tail(keys))?
     }
 
     fn on_key(&mut self, ctx: &CoreContext) -> Option<CoreSuggestion> {
@@ -301,12 +330,33 @@ mod tests {
     /// 모든 플랫폼이 공유하는 기본 동작 시나리오.
     #[test]
     fn shipped_model_scenarios() {
-        for (keys, want) in [("dkssud ", "안녕 "), ("prdmf ", "pr을 "), ("|hello ", "hello ")] {
+        for (keys, want) in [("dkssud ", "안녕 "), ("prdmf dhffuTek ", "pr을 올렸다 "), ("|hello ", "hello ")] {
             let mut e = OrotEngine::with_advisor(ModelAdvisor::new(Some(
                 Model::load_from_path(shipped()).unwrap(),
             )));
             assert_eq!(type_keys(&mut e, keys), want, "{keys}");
         }
+    }
+
+    /// 관사 a는 혼자서는 ㅁ으로 남고, 다음 어절이 영어면 함께 바뀐다.
+    #[test]
+    fn one_letter_word_waits_for_the_next_word() {
+        let mut e = OrotEngine::with_advisor(ModelAdvisor::new(Some(Model::load_from_path(shipped()).unwrap())));
+        assert_eq!(type_keys(&mut e, "a "), "");
+        assert_eq!(e.current_preedit(), "ㅁ ");
+        assert_eq!(type_keys(&mut e, "book "), "a book ");
+        // 미뤄 둔 채 한영 키를 누르면 보이던 모드가 뒤집힌다
+        let mut e = OrotEngine::with_advisor(ModelAdvisor::new(Some(Model::load_from_path(shipped()).unwrap())));
+        type_keys(&mut e, "a ");
+        assert_eq!(e.current_preedit(), "ㅁ ");
+        type_keys(&mut e, "|");
+        assert_eq!(e.mode(), Mode::English);
+        // 앱이 조합을 스스로 끝냈으면 글자는 이미 앱에 있다. 미뤄 둔 어절이 다시 나오면 안 된다
+        let mut e = OrotEngine::with_advisor(ModelAdvisor::new(Some(Model::load_from_path(shipped()).unwrap())));
+        type_keys(&mut e, "a ");
+        e.abandon();
+        assert!(!e.is_composing());
+        assert_eq!(e.force_commit().commit, None);
     }
 
     #[test]

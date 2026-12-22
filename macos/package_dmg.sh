@@ -1,7 +1,7 @@
 #!/bin/sh
 set -euo pipefail
 
-VERSION="${1:-0.6.1}"
+VERSION="${1:-0.6.4}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/build/OrotIM.app"
 STAGE="$ROOT/build/dmg-stage"

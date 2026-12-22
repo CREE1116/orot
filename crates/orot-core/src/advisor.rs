@@ -90,6 +90,22 @@ pub trait Advisor: Send {
         None
     }
 
+    /// 이어진 어절들(마지막이 지금 어절)을 한 번에 다시 판단한다. `None`인 어절은 친 그대로 둔다.
+    /// `ctx`의 모드와 앞말은 첫 어절의 것이고 `ctx.keys`는 쓰지 않는다.
+    fn on_words_end(&mut self, words: &[Vec<KeyStroke>], _ctx: &AdvisorContext) -> Vec<Option<Suggestion>> {
+        vec![None; words.len()]
+    }
+
+    /// 마지막 어절이 어느 말인지 정하기 어려워(새/to) 다음 어절까지 확정을 미룰지 여부.
+    fn is_ambiguous(&mut self, _words: &[Vec<KeyStroke>], _ctx: &AdvisorContext) -> bool {
+        false
+    }
+
+    /// `main.o에`, `src/lib를`처럼 점·빗금 뒤 영문 조각에 조사가 붙었으면 고친 글자를 반환.
+    fn identifier_tail(&mut self, _keys: &str) -> Option<String> {
+        None
+    }
+
     /// 사용자 수락/취소 신호로 온라인 개인화 학습 수행.
     fn feedback(&mut self, _signal: Feedback) {}
 }

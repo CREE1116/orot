@@ -1,6 +1,6 @@
 cask "orot" do
-  version "0.6.3"
-  sha256 "12b781f0a4992dab852ecadccf09459681e99bd15ffb07ee6a7aeb4fb1c577bb"
+  version "0.6.4"
+  sha256 "847f921895b3e9a8d693e722b074a662b492b0f33bcf71b102cd2bcbf364354e"
 
   url "https://github.com/CREE1116/orot/releases/download/v#{version}/OrotIM-#{version}-macos.dmg"
   name "오롯 (Orot)"

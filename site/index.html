@@ -671,7 +671,7 @@ brew install --cask orot</pre>
       wasmLoading = (async () => {
         try {
           playStatus.textContent = lang === 'ko' ? '모델 불러오는 중…' : 'Loading model…';
-          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm?v=65'), fetch('assets/model.orot?v=65')]);
+          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm?v=66'), fetch('assets/model.orot?v=66')]);
           const { instance } = await WebAssembly.instantiate(await wasmRes.arrayBuffer(), {});
           wasm = instance.exports;
           const model = new Uint8Array(await modelRes.arrayBuffer());

@@ -87,9 +87,10 @@ OS 키 이벤트
   - 시작 10초 뒤 + 6시간마다 `https://api.github.com/repos/CREE1116/orot/releases/latest` 조회.
   - `CFBundleShortVersionString`과 릴리즈 `tag_name`을 semver 비교.
   - 새 릴리즈 에셋에 `model.orot`이 있으면 재시작 없이 핫스왑으로 즉시 교체할 수 있고, 앱 업데이트는 DMG 다운로드를 엽니다.
+- **모델 자동 업데이트**: `model-v16.*` 태그의 릴리즈만 받는다. 통합 모델(`w.*` 가중치)을 읽지 못하는 0.6.3 이하는 `model-v6.*`를 보므로, **새 모델을 `model-v6.*`로 내면 안 된다.**
 - **로컬 핫스왑 드롭존**:
   - macOS: `~/Library/Application Support/orot/model.orot`
-  - 로드 우선순위: 드롭존 `model.orot` → 번들 `model.orot` → 번들 `orot_v2.dat`(하위 호환).
+  - 드롭존과 번들의 `model.orot` 중 `[META] version`이 새것을 쓴다(macOS·Windows). 예전에 내려받은 모델이 새 앱의 모델을 가리지 않는다.
   - `DispatchSource`로 디렉터리 변경을 감시하고 0.3초 디바운스 후 `orot_engine_reload_model`을 호출합니다. 파싱 실패 시 기존 모델을 유지합니다.
 
 ---
@@ -115,6 +116,8 @@ OS 키 이벤트
 - 설정 창(`src/daemon/settings_window.rs`)은 데몬에 있다. 창이 잘못돼도 입력에는 영향이 없다. 설정은 `config.ini`에 저장하고 모든 응답에 실어 DLL로 보낸다.
 - 32비트 앱을 위해 32비트 DLL을 `{app}\x86`에 함께 설치한다.
 
+- 어절 판단은 `W`, 여러 어절을 함께 보는 판단은 `S`, 점·빗금 뒤 조사는 `I` 요청이다(`protocol.rs`). 데몬이 답하지 않으면 미뤄 둔 어절도 친 그대로 나간다.
+
 ### Linux
 - 오롯만 등록해야 한다. 입력기가 둘 이상이면 Fcitx5가 한/영 키를 가로챈다. 자세한 내용은 `linux/README.md`.
 
@@ -136,7 +139,7 @@ cp models/model.orot site/assets/model.orot
 ./macos/install.sh
 
 # DMG 패키징 (SHA-256 출력)
-./macos/package_dmg.sh 0.4.0
+./macos/package_dmg.sh 0.6.4
 ```
 
-새 릴리즈 발행 시 `macos/OrotIM/Resources/Info.plist`의 `CFBundleShortVersionString`, `Casks/orot.rb`의 `version`/`sha256`을 맞춘 뒤 `OrotIM-<ver>-macos.dmg`와 `models/model.orot`을 함께 GitHub Release에 첨부합니다.
+새 릴리즈 발행 시 `macos/OrotIM/Resources/Info.plist`의 `CFBundleShortVersionString`, `windows/orot.iss`, `linux/fcitx5/CMakeLists.txt`, `Casks/orot.rb`의 `version`/`sha256`을 맞춥니다. `v<ver>` 릴리즈에는 `OrotIM-<ver>-macos.dmg`와 Windows CI 산출물 `OrotIM-<ver>-windows-x64-setup.exe`를, 모델만 바뀌면 `model-v16.<n>` 릴리즈에 `model.orot`을 첨부합니다. 웹 데모는 `site/index.html`의 `?v=` 번호도 올립니다.

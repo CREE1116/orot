@@ -29,11 +29,11 @@ fn main() {
             continue;
         }
         c_tot += 1;
-        let res = dec.decode_window(parts[0], Some(Mode::English), true);
-        if res.text == parts[1] {
+        let res = dec.read(parts[0], Mode::English);
+        if res == parts[1] {
             c_ok += 1;
         } else {
-            println!("  [cases X] {} -> {} (기대: {})", parts[0], res.text, parts[1]);
+            println!("  [cases X] {} -> {} (기대: {})", parts[0], res, parts[1]);
         }
     }
     let c_us = t_c.elapsed().as_secs_f64() * 1e6 / c_tot.max(1) as f64;
@@ -57,8 +57,8 @@ fn main() {
             continue;
         }
         let mode = if p[2] == "EN" { Mode::English } else { Mode::Korean };
-        let res = dec.decode_window(p[1], Some(mode), true);
-        let ok = res.text == p[3];
+        let res = dec.read(p[1], mode);
+        let ok = res == p[3];
         m_tot += 1;
         if ok {
             m_ok += 1;
@@ -102,8 +102,8 @@ fn main() {
     let t_s = Instant::now();
     println!("\n[3] 실사용 난제 ({}건):", spot.len());
     for (m, k, want) in spot {
-        let res = dec.decode_window(k, Some(m), true);
-        let ok = res.text == want;
+        let res = dec.read(k, m);
+        let ok = res == want;
         if ok {
             s_ok += 1;
         }
@@ -111,7 +111,7 @@ fn main() {
             "  {} {:34} -> {:24} (기대: {})",
             if ok { "O" } else { "X" },
             k,
-            res.text,
+            res,
             want
         );
     }

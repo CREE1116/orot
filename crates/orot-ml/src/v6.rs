@@ -1,12 +1,6 @@
-//! 오롯(Orot) v6 — 2단 Stateless 창 디코더 (`pure3`, Zero SymSpell, Zero External Deps).
-//!
-//! 아키텍처 (docs/V6_SPEC.md):
-//!   - 1단 (문제 A + 깨진 스페이스 병합):
-//!       LangPack 독립 `<X>`(`#`) 공백 포함 키 5-gram (Witten-Bell, u32 30-bit 패킹)
-//!       + 두벌식 조합 위반(broken_jamo) + 빈도 비례 어휘 보너스 + 초성 슬랭 + 1글자 EN 분리 차단.
-//!   - 2단 (문제 B — 순수 두벌식 타이밍 오타 3종 `pure3`):
-//!       Shift 토글 + 순서 바뀜(도치) + 중복키 삭제(더블탭/첫키반복/끝음절반복)만 허용.
-//!       7피처 Softmax CRF + Bayes Risk 문턱으로 정상어 훼손(오탐)과 환각(삽입)을 원천 차단.
+//! 오롯(Orot) v6 — 모델 파일과 언어 모델 (키 5-gram, 음절, 어휘). 해석 탐색은 [`word`]에 있다.
+
+pub mod word;
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -14,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::channel::key_geom;
-use crate::hangul::{choseong_to_keys, keys_to_hangul, shift_pair, text_to_keys};
+use crate::hangul::{choseong_to_keys, keys_to_hangul, shift_pair};
 use crate::lang_pack::{logaddexp, FastMap, FastSet, SyllableLm, LN_2};
 use crate::mmap_store::{
     pack_pos_f32, unpack_pos_f32, MappedBuf, StaticCtx34Table, StaticU32F32Table, StaticVocabTable,
@@ -84,6 +78,7 @@ impl Ctx4 {
     }
 }
 
+const PAIR_ZERO: f32 = 16.0;
 const SYM_CARD: usize = 39; // sym_code: 1..=38
 
 #[inline]
@@ -121,6 +116,15 @@ impl CompactVocab {
             Self::Owned(map) => map.get(&h).copied(),
             Self::Mapped(tbl) => tbl.get(h),
         }
+    }
+
+    /// 앞말 짝('이렇게 됨')의 PMI. 표는 0 이하만 담으므로 `PAIR_ZERO`만큼 내려 적는다
+    fn insert_pair(&mut self, pair: &str, pmi: f32) {
+        self.insert(pair, pmi - PAIR_ZERO);
+    }
+
+    fn pair(&self, pair: &str) -> Option<f32> {
+        self.get(pair).map(|v| v + PAIR_ZERO)
     }
 
     #[inline]
@@ -319,26 +323,11 @@ impl Key5Lm {
         p.max(1e-12).ln()
     }
 
+    /// 낱말은 끝났지만 문장이 이어질지는 모른다: P(공백) + P(문장 끝).
+    /// 문장 끝만 보면 '두', '그'처럼 문장을 닫지 않는 말이 억울하게 진다.
     #[inline]
-    fn unigram_logp(&self, ch: u8) -> f32 {
-        let mut p = 1.0f32 / self.vocab_size;
-        if self.ctx0.0 > 0.0 {
-            let c = sym_code(ch) as usize;
-            let cnt = if c < SYM_CARD { self.uni[c] } else { 0.0 };
-            p = (cnt + self.ctx0.1 * p) / (self.ctx0.0 + self.ctx0.1);
-        }
-        p.max(1e-12).ln()
-    }
-
-    fn seq_logp(&self, keys: &[u8]) -> f32 {
-        let mut ctx = Ctx4::bos();
-        let mut tot = 0.0f32;
-        for &b in keys {
-            tot += self.logp(b, ctx);
-            ctx = ctx.push(b);
-        }
-        tot += self.logp(b'$', ctx);
-        tot
+    fn word_end_logp(&self, ctx: Ctx4) -> f32 {
+        logaddexp(self.logp(b' ', ctx), self.logp(b'$', ctx))
     }
 }
 
@@ -347,14 +336,6 @@ pub enum SegKind {
     Ko,
     En,
     Space,
-}
-
-#[derive(Debug, Clone)]
-pub struct V6Result {
-    pub text: String,
-    pub final_mode: Mode,
-    pub changed: bool,
-    pub segments: Vec<(SegKind, String)>,
 }
 
 #[inline]
@@ -367,11 +348,6 @@ fn is_slang_jamo(text: &str) -> bool {
         cnt += 1;
     }
     cnt >= 2
-}
-
-#[inline]
-fn is_trailing_emo_jamo(ch: char) -> bool {
-    matches!(ch, 'ㅠ' | 'ㅜ' | 'ㅋ' | 'ㅎ')
 }
 
 #[inline]
@@ -415,63 +391,26 @@ fn is_clean_en_case(s: &str) -> bool {
     all_lower || all_upper || title || is_camel_or_pascal(s)
 }
 
-#[inline]
-fn pack_sym(is_ko: bool, b: u8) -> u8 {
-    if b == b' ' {
-        b' '
-    } else if is_ko {
-        b
-    } else {
-        b.to_ascii_lowercase()
-    }
-}
-
-/// DP 상태 키 (스택 값 타입, 힙 할당 0).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct BeamState {
-    cur: u8,         // 0=None, 1=KO, 2=EN
-    ko_ctx: Ctx4,
-    en_ctx: Ctx4,
-    ko_pend: u8,
-    en_pend: u8,
-    prev_key: u8,
-    att_l: bool,
-}
-
-#[derive(Debug, Clone)]
-struct BeamHyp {
-    score: f32,
-    cur: u8,
-    ko_ctx: Ctx4,
-    ko_used: bool,
-    ko_pend: u8,
-    en_ctx: Ctx4,
-    en_used: bool,
-    en_pend: u8,
-    prev_key: u8,
-    tok: String,
-    att_l: bool,
-    labels: Vec<u8>, // 1=KO, 2=EN
-}
-
 pub struct V6Decoder {
     model_name: String,
     model_version: String,
     ko_lm: Key5Lm,
     en_lm: Key5Lm,
-    ko_foreign_uni_lp: f32,
-    en_foreign_uni_lp: f32,
     syll_lm: SyllableLm,
     ko_vocab: CompactVocab,
     en_vocab: CompactVocab,
     ko_suffixes: FastSet<String>,
     suf_logp: f32,
     slang_keys: FastMap<String, String>,
+    /// 아래 다섯은 여기서 쓰지 않는다. 0.6 이하 앱도 같은 모델 파일을 받아 쓰므로 그대로 옮겨 적는다.
     s2_weights: [f32; NUM_S2_FEATURES],
     tau_switch: f32,
     tau_typo: f32,
     beta: f32,
     mode_bias: f32,
+    pub word_weights: word::Feats,
+    /// 방금 읽은 어절들. 스페이스 한 번에 미룰지와 무엇인지를 이어서 묻는다
+    recent: std::sync::Mutex<Vec<(String, Vec<word::Hyp>)>>,
     /// 반복 오탐 방지 1단 증분 가드: `keys_lower -> (ko_guard_cnt, en_guard_cnt)`.
     /// 가중치를 건드리지 않으므로 모델 드리프트가 전혀 발생하지 않는다.
     user_guard: FastMap<String, (u16, u16)>,
@@ -612,6 +551,13 @@ impl V6Decoder {
 
         let ko_lm = read_key5_l1(&mut cur, SEC_KO_GRAMS35, SEC_KO_CTX34)?;
         let en_lm = read_key5_l1(&mut cur, SEC_EN_GRAMS35, SEC_EN_CTX34)?;
+        // v7 이전 파일에는 없으므로 기본값으로 둔다
+        let mut word_weights = word::DEFAULT_WEIGHTS;
+        if read_u32(&mut cur).is_ok_and(|n| n as usize == word::NF) {
+            for v in &mut word_weights {
+                *v = read_f32(&mut cur)?;
+            }
+        }
 
         // 2) Zero-copy 정적 어휘 테이블
         let ko_vocab = CompactVocab::Mapped(StaticVocabTable::from_mapped(
@@ -685,8 +631,6 @@ impl V6Decoder {
             }
         }
 
-        let ko_foreign_uni_lp = ko_lm.unigram_logp(b'#');
-        let en_foreign_uni_lp = en_lm.unigram_logp(b'#');
         let syll_lm = SyllableLm::build(syll_uni, syll_bi, syll_ctx, syll_tri, syll_tri_ctx);
         let suf_logp = -((ko_suffixes.len().max(1)) as f32).ln();
 
@@ -695,8 +639,6 @@ impl V6Decoder {
             model_version,
             ko_lm,
             en_lm,
-            ko_foreign_uni_lp,
-            en_foreign_uni_lp,
             syll_lm,
             ko_vocab,
             en_vocab,
@@ -708,6 +650,8 @@ impl V6Decoder {
             tau_typo,
             beta,
             mode_bias,
+            word_weights,
+            recent: Default::default(),
             user_guard: FastMap::default(),
         })
     }
@@ -757,6 +701,10 @@ impl V6Decoder {
         };
         write_l1(&mut meta, &self.ko_lm);
         write_l1(&mut meta, &self.en_lm);
+        meta.extend_from_slice(&(word::NF as u32).to_le_bytes());
+        for v in &self.word_weights {
+            meta.extend_from_slice(&v.to_le_bytes());
+        }
 
         let export_grams = |lm: &Key5Lm| -> Vec<u8> {
             let entries: Vec<(u32, f32)> = match &lm.grams35 {
@@ -875,6 +823,7 @@ impl V6Decoder {
         let mut tau_typo = 0.80f32;
         let mut beta = -2.50f32;
         let mut mode_bias = 0.25f32;
+        let mut word_weights = word::DEFAULT_WEIGHTS;
 
         let mut ko_lm = Key5Lm::with_capacity(340_000, 120_000);
         let mut en_lm = Key5Lm::with_capacity(165_000, 60_000);
@@ -939,7 +888,12 @@ impl V6Decoder {
                                     mode_bias = x;
                                 }
                             }
-                            _ => {}
+                            _ => {
+                                let w = k.strip_prefix("w.").and_then(|n| word::FEATURE_NAMES.iter().position(|p| *p == n));
+                                if let (Some(i), Ok(x)) = (w, v.parse::<f32>()) {
+                                    word_weights[i] = x;
+                                }
+                            }
                         }
                     }
                 }
@@ -1002,14 +956,14 @@ impl V6Decoder {
                 "[KO_WORD]" => {
                     if let Some((w, v)) = line.split_once('\t') {
                         if let Ok(val) = v.parse::<f32>() {
-                            ko_vocab.insert(w, val);
+                            if w.contains(' ') { ko_vocab.insert_pair(w, val) } else { ko_vocab.insert(w, val) }
                         }
                     }
                 }
                 "[EN_WORD]" => {
                     if let Some((w, v)) = line.split_once('\t') {
                         if let Ok(val) = v.parse::<f32>() {
-                            en_vocab.insert(w, val);
+                            if w.contains(' ') { en_vocab.insert_pair(w, val) } else { en_vocab.insert(w, val) }
                         }
                     }
                 }
@@ -1039,8 +993,6 @@ impl V6Decoder {
 
         ko_lm.finish(38.0);
         en_lm.finish(30.0);
-        let ko_foreign_uni_lp = ko_lm.unigram_logp(b'#');
-        let en_foreign_uni_lp = en_lm.unigram_logp(b'#');
         let syll_lm = SyllableLm::build(syll_uni, syll_bi, syll_ctx, syll_tri, syll_tri_ctx);
         let suf_logp = -((ko_suffixes.len().max(1)) as f32).ln();
 
@@ -1049,8 +1001,6 @@ impl V6Decoder {
             model_version,
             ko_lm,
             en_lm,
-            ko_foreign_uni_lp,
-            en_foreign_uni_lp,
             syll_lm,
             ko_vocab,
             en_vocab,
@@ -1062,6 +1012,8 @@ impl V6Decoder {
             tau_typo,
             beta,
             mode_bias,
+            word_weights,
+            recent: Default::default(),
             user_guard: FastMap::default(),
         })
     }
@@ -1204,429 +1156,6 @@ impl V6Decoder {
         f32::NEG_INFINITY
     }
 
-    fn ko_lm_logp(&self, word: &str, tok_keys: &str, viols: usize) -> f32 {
-        if viols > 0 {
-            return self.ko_lm.seq_logp(tok_keys.as_bytes()) - LN_2;
-        }
-        let vlp = self.morph_vocab_logp(word);
-        let slp = self.syll_lm.seq_logp(word);
-        logaddexp(vlp, slp) - LN_2
-    }
-
-    #[inline]
-    fn foreign_logp(&self, is_ko: bool, mut ctx: Ctx4, pend: u8) -> (f32, Ctx4) {
-        let (lm, uni_lp) = if is_ko {
-            (&self.ko_lm, self.ko_foreign_uni_lp)
-        } else {
-            (&self.en_lm, self.en_foreign_uni_lp)
-        };
-        let mut s = 0.0f32;
-        if pend == 2 {
-            s += lm.logp(b' ', ctx);
-            ctx = ctx.push(b' ');
-        }
-        s += lm.logp(b'#', ctx) - uni_lp + self.beta;
-        (s, ctx.push(b'#'))
-    }
-
-    fn token_boundary_score_a(&self, lab: u8, tok_keys: &str, attached: bool) -> f32 {
-        if tok_keys.is_empty() {
-            return 0.0;
-        }
-        if lab == 1 {
-            // KO
-            let low = tok_keys.to_ascii_lowercase();
-            if self.slang_keys.contains_key(&low) {
-                return 3.2;
-            }
-            let (text, viols) = keys_to_hangul(tok_keys);
-            if !viols.is_empty() {
-                return if is_slang_jamo(&text) {
-                    0.5
-                } else {
-                    -5.5 * viols.len() as f32
-                };
-            }
-            if let Some(vlp) = self.ko_vocab.get(&text) {
-                return (5.6 + 0.22 * vlp).clamp(2.0, 3.6);
-            }
-            if self.morph_vocab_logp(&text) > f32::NEG_INFINITY {
-                return 2.2;
-            }
-            if self.ko_suffixes.contains(&text) {
-                return 2.0;
-            }
-            // 미등재 한글 토큰이 음절 언어모델(SyllableLm) 기준으로 비정상적으로 희귀하면
-            // (예: '이거햣', '챠매', '댜야', '직둣미' 같은 영문 오해석) 완만한 페널티 부여
-            let n_ch = text.chars().count();
-            if n_ch >= 1 {
-                let avg_syl = self.syll_lm.seq_logp(&text) / (n_ch as f32 + 1.0);
-                if avg_syl < -7.5 {
-                    return ((avg_syl + 7.5) * 1.4).max(-6.5);
-                }
-            }
-            0.0
-        } else {
-            // EN
-            let b = tok_keys.as_bytes();
-            if b.len() == 1 {
-                let low_b = b[0].to_ascii_lowercase();
-                if attached || (low_b != b'a' && low_b != b'i') {
-                    return -14.0;
-                }
-                return 1.2;
-            }
-            let is_upper = b.len() >= 2 && b.iter().all(|c| c.is_ascii_uppercase());
-            if !is_clean_en_case(tok_keys) {
-                return -3.5;
-            }
-            let low = tok_keys.to_ascii_lowercase();
-            if let Some(elp) = self.en_vocab.get(&low) {
-                if b.len() == 2 && b[0].is_ascii_uppercase() && b[1].is_ascii_lowercase() {
-                    return 0.5;
-                }
-                let mut bonus = (5.6 + 0.25 * elp).clamp(2.0, 4.2);
-                if attached && b.len() >= 3 {
-                    bonus += 2.2;
-                } else if attached && b.len() == 2 {
-                    bonus -= 3.5;
-                }
-                return bonus;
-            }
-            if is_upper {
-                return if attached { 3.6 } else { 2.8 };
-            }
-            if b.len() <= 2 {
-                return -3.5;
-            }
-            0.0
-        }
-    }
-
-    /// Stage 1: 창 위 언어 분할 + 깨진 스페이스 병합.
-    pub fn segment_window(&self, raw_keys: &str, init_mode: Option<Mode>) -> Vec<(SegKind, String)> {
-        self.segment_window_scored(raw_keys, init_mode, 40, true).0
-    }
-
-    fn segment_window_scored(
-        &self,
-        raw_keys: &str,
-        init_mode: Option<Mode>,
-        beam: usize,
-        allow_space_merge: bool,
-    ) -> (Vec<(SegKind, String)>, f32) {
-        if raw_keys.is_empty() {
-            return (Vec::new(), 0.0);
-        }
-        if raw_keys.len() < 2 {
-            let k = match init_mode {
-                Some(Mode::Korean) => SegKind::Ko,
-                _ => SegKind::En,
-            };
-            return (vec![(k, raw_keys.to_string())], 0.0);
-        }
-
-        // 1-0) 깨진 스페이스 병합 ('하짐 ㅏㄴ' -> '하지만')
-        // 주의: on_word_end(이미 앞 단어가 확정된 실시간 입력)에서는 앞 단어를 중복 출력하지 않도록 비활성화.
-        let merged_storage: String;
-        let keys: &str = if allow_space_merge && raw_keys.contains(' ') {
-            let mut merged: Vec<String> = Vec::new();
-            for part in raw_keys.split(' ') {
-                if let Some(prev) = merged.last_mut() {
-                    if !prev.is_empty()
-                        && !part.is_empty()
-                        && prev.bytes().all(|b| b.is_ascii_alphabetic())
-                        && part.bytes().all(|b| b.is_ascii_alphabetic())
-                    {
-                        let (nt, v_nxt) = keys_to_hangul(part);
-                        if !v_nxt.is_empty() && !is_slang_jamo(&nt) {
-                            let mut comb = String::with_capacity(prev.len() + part.len());
-                            comb.push_str(prev);
-                            comb.push_str(part);
-                            let (ct, vc) = keys_to_hangul(&comb);
-                            if vc.is_empty() && self.morph_vocab_logp(&ct) > f32::NEG_INFINITY {
-                                *prev = comb;
-                                continue;
-                            }
-                        }
-                    }
-                }
-                merged.push(part.to_string());
-            }
-            merged_storage = merged.join(" ");
-            &merged_storage
-        } else {
-            raw_keys
-        };
-
-        let kb = keys.as_bytes();
-        let n = kb.len();
-        let init_lab: u8 = match init_mode {
-            Some(Mode::Korean) => 1,
-            Some(Mode::English) => 2,
-            None => 0,
-        };
-        let beam_cap = beam.max(8);
-
-        let mut cur_bucket: FastMap<BeamState, BeamHyp> =
-            FastMap::with_capacity_and_hasher(64, Default::default());
-        let start = BeamHyp {
-            score: 0.0,
-            cur: 0,
-            ko_ctx: Ctx4::bos(),
-            ko_used: false,
-            ko_pend: 0,
-            en_ctx: Ctx4::bos(),
-            en_used: false,
-            en_pend: 0,
-            prev_key: b' ',
-            tok: String::new(),
-            att_l: false,
-            labels: Vec::with_capacity(n),
-        };
-        cur_bucket.insert(
-            BeamState {
-                cur: 0,
-                ko_ctx: Ctx4::bos(),
-                en_ctx: Ctx4::bos(),
-                ko_pend: 0,
-                en_pend: 0,
-                prev_key: b' ',
-                att_l: false,
-            },
-            start,
-        );
-
-        let mut next_bucket: FastMap<BeamState, BeamHyp> =
-            FastMap::with_capacity_and_hasher(128, Default::default());
-
-        for &x in kb {
-            let mut hyps: Vec<BeamHyp> = cur_bucket.drain().map(|(_, h)| h).collect();
-            hyps.sort_by(|a, b| b.score.total_cmp(&a.score));
-            hyps.truncate(beam_cap);
-
-            next_bucket.clear();
-            for h in &hyps {
-                for lab in [1u8, 2u8] {
-                    let is_ko = lab == 1;
-                    let mut s = h.score;
-                    let mut new_tok = String::new();
-                    let new_att_l: bool;
-                    if x == b' ' {
-                        if h.cur != 0 && !h.tok.is_empty() {
-                            s += self.token_boundary_score_a(h.cur, &h.tok, h.att_l);
-                        }
-                        new_att_l = false;
-                    } else if h.cur != 0 && h.cur != lab {
-                        if !h.tok.is_empty() {
-                            s += self.token_boundary_score_a(h.cur, &h.tok, true);
-                        }
-                        new_tok.push(x as char);
-                        new_att_l = h.prev_key != b' ';
-                    } else {
-                        new_tok.reserve(h.tok.len() + 1);
-                        new_tok.push_str(&h.tok);
-                        new_tok.push(x as char);
-                        new_att_l = h.att_l;
-                    }
-
-                    let mut ko_ctx = h.ko_ctx;
-                    let mut ko_used = h.ko_used;
-                    let mut ko_pend = h.ko_pend;
-                    let mut en_ctx = h.en_ctx;
-                    let mut en_used = h.en_used;
-                    let mut en_pend = h.en_pend;
-
-                    if is_ko {
-                        if ko_pend != 0 {
-                            let (d, nc) = self.foreign_logp(true, ko_ctx, ko_pend);
-                            s += d;
-                            ko_ctx = nc;
-                        }
-                        let sym = pack_sym(true, x);
-                        s += self.ko_lm.logp(sym, ko_ctx);
-                        ko_ctx = ko_ctx.push(sym);
-                        ko_used = true;
-                        ko_pend = 0;
-                        if en_pend == 0 {
-                            en_pend = if h.cur == 2 && h.prev_key != b' ' && x != b' ' {
-                                2
-                            } else {
-                                1
-                            };
-                        }
-                    } else {
-                        if en_pend != 0 {
-                            let (d, nc) = self.foreign_logp(false, en_ctx, en_pend);
-                            s += d;
-                            en_ctx = nc;
-                        }
-                        let sym = pack_sym(false, x);
-                        s += self.en_lm.logp(sym, en_ctx);
-                        en_ctx = en_ctx.push(sym);
-                        en_used = true;
-                        en_pend = 0;
-                        if ko_pend == 0 {
-                            ko_pend = if h.cur == 1 && h.prev_key != b' ' && x != b' ' {
-                                2
-                            } else {
-                                1
-                            };
-                        }
-                    }
-
-                    if init_lab != 0 && x != b' ' && lab == init_lab {
-                        s += self.mode_bias;
-                    }
-
-                    let st = BeamState {
-                        cur: lab,
-                        ko_ctx,
-                        en_ctx,
-                        ko_pend,
-                        en_pend,
-                        prev_key: x,
-                        att_l: new_att_l,
-                    };
-                    let replace = match next_bucket.get(&st) {
-                        Some(prev) => s > prev.score,
-                        None => true,
-                    };
-                    if replace {
-                        let mut labels = Vec::with_capacity(h.labels.len() + 1);
-                        labels.extend_from_slice(&h.labels);
-                        labels.push(lab);
-                        next_bucket.insert(
-                            st,
-                            BeamHyp {
-                                score: s,
-                                cur: lab,
-                                ko_ctx,
-                                ko_used,
-                                ko_pend,
-                                en_ctx,
-                                en_used,
-                                en_pend,
-                                prev_key: x,
-                                tok: new_tok,
-                                att_l: new_att_l,
-                                labels,
-                            },
-                        );
-                    }
-                }
-            }
-            std::mem::swap(&mut cur_bucket, &mut next_bucket);
-        }
-
-        let mut best_s = f32::NEG_INFINITY;
-        let mut best_labs: Vec<u8> = Vec::new();
-        let mut keep_s = f32::NEG_INFINITY;
-
-        for (_, h) in cur_bucket {
-            let mut s = h.score;
-            if h.cur != 0 && !h.tok.is_empty() {
-                s += self.token_boundary_score_a(h.cur, &h.tok, h.att_l);
-            }
-            if h.ko_used {
-                let mut ctx = h.ko_ctx;
-                if h.ko_pend != 0 {
-                    let (d, nc) = self.foreign_logp(true, ctx, h.ko_pend);
-                    s += d;
-                    ctx = nc;
-                }
-                s += self.ko_lm.logp(b'$', ctx);
-            }
-            if h.en_used {
-                let mut ctx = h.en_ctx;
-                if h.en_pend != 0 {
-                    let (d, nc) = self.foreign_logp(false, ctx, h.en_pend);
-                    s += d;
-                    ctx = nc;
-                }
-                s += self.en_lm.logp(b'$', ctx);
-            }
-            if init_lab != 0
-                && h.labels
-                    .iter()
-                    .zip(kb.iter())
-                    .all(|(&l, &k)| k == b' ' || l == init_lab)
-                && s > keep_s
-            {
-                keep_s = s;
-            }
-            if s > best_s {
-                best_s = s;
-                best_labs = h.labels;
-            }
-        }
-
-        if init_lab != 0 && keep_s > f32::NEG_INFINITY {
-            let is_all_init = best_labs
-                .iter()
-                .zip(kb.iter())
-                .all(|(&l, &k)| k == b' ' || l == init_lab);
-            if !is_all_init {
-                let p_vs_keep = 1.0 / (1.0 + (keep_s - best_s).clamp(-40.0, 40.0).exp());
-                if p_vs_keep < self.tau_switch {
-                    best_labs.fill(init_lab);
-                    best_s = keep_s;
-                }
-            }
-        }
-
-        let mut segs: Vec<(SegKind, String)> = Vec::new();
-        let mut i = 0usize;
-        while i < n {
-            if kb[i] == b' ' {
-                segs.push((SegKind::Space, " ".to_string()));
-                i += 1;
-                continue;
-            }
-            // 공백 없는 단일 어절 전체가 en_vocab에 등재된 4자+ 정상 영단어(예: cargo, mango, logo)이면
-            // car+해 처럼 EN+KO로 쪼개지 않고 영단어 원형 유지
-            let mut tok_end = i;
-            while tok_end < n && kb[tok_end] != b' ' {
-                tok_end += 1;
-            }
-            let full_tok = &keys[i..tok_end];
-            let has_en = best_labs[i..tok_end].contains(&2);
-            let has_ko = best_labs[i..tok_end].contains(&1);
-            if has_en && has_ko {
-                if full_tok.len() >= 4
-                    && is_clean_en_case(full_tok)
-                    && self.en_vocab.contains_key(&full_tok.to_ascii_lowercase())
-                {
-                    segs.push((SegKind::En, full_tok.to_string()));
-                    i = tok_end;
-                    continue;
-                }
-                // 대칭 가드: 공백 없는 단일 어절 전체가 ko_vocab에 등재된 2음절+ 정상 한글 단어
-                // (예: 양손=didths, 양말=didakf)이면 did+손 처럼 EN+KO로 쪼개지 않고 한글 원형 유지
-                let (full_ko, full_viols) = keys_to_hangul(full_tok);
-                if full_viols.is_empty()
-                    && full_ko.chars().count() >= 2
-                    && self.ko_vocab.contains_key(&full_ko)
-                {
-                    segs.push((SegKind::Ko, full_tok.to_string()));
-                    i = tok_end;
-                    continue;
-                }
-            }
-            while i < tok_end {
-                let lab = best_labs[i];
-                let mut j = i + 1;
-                while j < tok_end && best_labs[j] == lab {
-                    j += 1;
-                }
-                let kind = if lab == 1 { SegKind::Ko } else { SegKind::En };
-                segs.push((kind, keys[i..j].to_string()));
-                i = j;
-            }
-        }
-        (segs, best_s)
-    }
-
     /// Stage 2: 순수 두벌식 타이밍 오타 3종 (`pure3`: Shift + 도치 + 중복삭제, SymSpell 0).
     fn one_step_pure3(k: &[u8]) -> Vec<(Vec<u8>, [f32; 4])> {
         let n = k.len();
@@ -1671,328 +1200,7 @@ impl V6Decoder {
         out
     }
 
-    #[inline]
-    fn score_s2(&self, feats: &[f32; NUM_S2_FEATURES]) -> f32 {
-        let mut s = 0.0f32;
-        for i in 0..NUM_S2_FEATURES {
-            s += self.s2_weights[i] * feats[i];
-        }
-        s
-    }
-
-    pub fn correct_ko_token(&self, tok_keys: &str) -> String {
-        let low = tok_keys.to_ascii_lowercase();
-        if let Some(sl) = self.slang_keys.get(&low) {
-            return sl.clone();
-        }
-        let (raw_text, raw_viols) = keys_to_hangul(tok_keys);
-        if raw_viols.is_empty() && (self.ko_vocab.contains_key(&raw_text) || is_slang_jamo(&raw_text))
-        {
-            return raw_text;
-        }
-        if !(2..=22).contains(&tok_keys.len()) {
-            return raw_text;
-        }
-        if let Some(last_ch) = raw_text.chars().last() {
-            if is_trailing_emo_jamo(last_ch) && raw_text.chars().count() >= 2 {
-                let prefix = &raw_text[..raw_text.len() - last_ch.len_utf8()];
-                if self.ko_vocab.contains_key(prefix)
-                    || self.morph_vocab_logp(prefix) > f32::NEG_INFINITY
-                {
-                    return raw_text;
-                }
-            }
-        }
-
-        let mut by_text: FastMap<String, (f32, f32)> =
-            FastMap::with_capacity_and_hasher(32, Default::default()); // text -> (score, ed_sum)
-
-        let mut add = |cand_text: String, cand_keys: &str, viols: usize, ed: [f32; 4], is_keep: bool| -> f32 {
-            if viols > 0 && !is_keep {
-                return f32::NEG_INFINITY;
-            }
-            let feats = [
-                self.ko_lm_logp(&cand_text, cand_keys, viols),
-                viols as f32,
-                ed[0],
-                ed[1],
-                ed[2],
-                ed[3],
-                if is_keep { 1.0 } else { 0.0 },
-            ];
-            let sc = self.score_s2(&feats);
-            let ed_sum = ed[0] + ed[1] + ed[2] + ed[3];
-            match by_text.get(&cand_text) {
-                Some(&(prev_s, prev_ed)) if prev_ed < ed_sum || (prev_ed == ed_sum && prev_s >= sc) => {}
-                _ => {
-                    by_text.insert(cand_text, (sc, ed_sum));
-                }
-            }
-            sc
-        };
-
-        let keep_s = add(raw_text.clone(), tok_keys, raw_viols.len(), [0.0; 4], true);
-
-        let mut seen_k: FastSet<Vec<u8>> = FastSet::with_capacity_and_hasher(64, Default::default());
-        seen_k.insert(tok_keys.as_bytes().to_vec());
-
-        let mut step1_seeds: Vec<(Vec<u8>, [f32; 4])> = Vec::new();
-        for (nk_b, ed) in Self::one_step_pure3(tok_keys.as_bytes()) {
-            if !seen_k.insert(nk_b.clone()) {
-                continue;
-            }
-            if let Ok(nk) = std::str::from_utf8(&nk_b) {
-                let (t, v) = keys_to_hangul(nk);
-                if v.is_empty() {
-                    add(t, nk, 0, ed, false);
-                }
-                if ed[0] > 0.0 || ed[3] > 0.0 || v.len() < raw_viols.len() {
-                    step1_seeds.push((nk_b, ed));
-                }
-            }
-        }
-
-        // 2-edit pure3 (최대 12개 시드, 사전/형태소 등재어만)
-        for (k1, ed1) in step1_seeds.iter().take(12) {
-            for (nk2_b, ed2) in Self::one_step_pure3(k1) {
-                if !seen_k.insert(nk2_b.clone()) {
-                    continue;
-                }
-                if let Ok(nk2) = std::str::from_utf8(&nk2_b) {
-                    let (t2, v2) = keys_to_hangul(nk2);
-                    if v2.is_empty() && self.morph_vocab_logp(&t2) > f32::NEG_INFINITY {
-                        add(
-                            t2,
-                            nk2,
-                            0,
-                            [
-                                ed1[0] + ed2[0],
-                                ed1[1] + ed2[1],
-                                ed1[2] + ed2[2],
-                                ed1[3] + ed2[3],
-                            ],
-                            false,
-                        );
-                    }
-                }
-            }
-        }
-
-        if by_text.len() < 2 {
-            return raw_text;
-        }
-        let mut ranked: Vec<(String, f32)> = by_text.into_iter().map(|(t, (s, _))| (t, s)).collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let (ref top_text, top_s) = ranked[0];
-        if top_text == &raw_text {
-            return raw_text;
-        }
-        let z: f32 = ranked
-            .iter()
-            .take(16)
-            .map(|(_, s)| (s - top_s).max(-40.0).exp())
-            .sum();
-        let top_prob = 1.0 / z;
-        let p_vs_keep = 1.0 / (1.0 + (keep_s - top_s).clamp(-40.0, 40.0).exp());
-        if top_prob < 0.50 || p_vs_keep < self.tau_typo {
-            return raw_text;
-        }
-        top_text.clone()
-    }
-
-    /// 완전 Stateless 창 디코딩 (Stage 1 + Joint pure3 재채점 + Stage 2).
-    pub fn decode_window(
-        &self,
-        keys: &str,
-        init_mode: Option<Mode>,
-        enable_typo: bool,
-    ) -> V6Result {
-        self.decode_window_opts(keys, init_mode, enable_typo, true)
-    }
-
-    fn decode_window_opts(
-        &self,
-        keys: &str,
-        init_mode: Option<Mode>,
-        enable_typo: bool,
-        allow_space_merge: bool,
-    ) -> V6Result {
-        let (mut segs, score0) =
-            self.segment_window_scored(keys, init_mode, 40, allow_space_merge);
-        let mut used_joint_edit = false;
-
-        // Joint 재채점: 마지막 어절에 미등재 EN(3자+) 또는 깨진 자모 KO가 있으면
-        // pure3 1-edit 후보를 Stage 1 점수로 동시 경쟁(한영 분할 + 오타 통합 판정).
-        if enable_typo {
-            let (prefix, last_tok) = match keys.rfind(' ') {
-                Some(idx) => (&keys[..=idx], &keys[idx + 1..]),
-                None => ("", keys),
-            };
-            if (3..=22).contains(&last_tok.len())
-                && last_tok.bytes().all(|b| b.is_ascii_alphabetic())
-            {
-                let last_start = segs
-                    .iter()
-                    .rposition(|(k, _)| *k == SegKind::Space)
-                    .map(|i| i + 1)
-                    .unwrap_or(0);
-                let mut needs_joint = false;
-                for (kind, sk) in &segs[last_start..] {
-                    match kind {
-                        SegKind::En => {
-                            let b = sk.as_bytes();
-                            let is_upper =
-                                b.len() >= 2 && b.iter().all(|c| c.is_ascii_uppercase());
-                            if !is_upper
-                                && !is_camel_or_pascal(sk)
-                                && b.len() >= 3
-                                && !self.en_vocab.contains_key(&sk.to_ascii_lowercase())
-                            {
-                                needs_joint = true;
-                                break;
-                            }
-                        }
-                        SegKind::Ko => {
-                            let (t, v) = keys_to_hangul(sk);
-                            if !v.is_empty() && !is_slang_jamo(&t) {
-                                needs_joint = true;
-                                break;
-                            }
-                        }
-                        SegKind::Space => {}
-                    }
-                }
-
-                if needs_joint {
-                    const JOINT_EDIT_PENS: [f32; 4] = [-2.5, -4.5, -5.5, -4.5];
-                    const JOINT_MARGIN: f32 = 4.5;
-                    let mut best_joint_s = score0 + JOINT_MARGIN;
-                    let mut seen: FastSet<Vec<u8>> =
-                        FastSet::with_capacity_and_hasher(48, Default::default());
-                    seen.insert(last_tok.as_bytes().to_vec());
-
-                    for (nk_b, ed) in Self::one_step_pure3(last_tok.as_bytes()) {
-                        if !seen.insert(nk_b.clone()) {
-                            continue;
-                        }
-                        let Ok(nk) = std::str::from_utf8(&nk_b) else {
-                            continue;
-                        };
-                        let cand_win = if prefix.is_empty() {
-                            nk.to_string()
-                        } else {
-                            let mut s = String::with_capacity(prefix.len() + nk.len());
-                            s.push_str(prefix);
-                            s.push_str(nk);
-                            s
-                        };
-                        let (c_segs, c_s1) = self.segment_window_scored(
-                            &cand_win,
-                            init_mode,
-                            20,
-                            allow_space_merge,
-                        );
-                        let c_last_start = c_segs
-                            .iter()
-                            .rposition(|(k, _)| *k == SegKind::Space)
-                            .map(|i| i + 1)
-                            .unwrap_or(0);
-                        let mut has_broken = false;
-                        let mut has_known = false;
-                        for (kind, sk) in &c_segs[c_last_start..] {
-                            match kind {
-                                SegKind::Ko => {
-                                    let (t, v) = keys_to_hangul(sk);
-                                    if !v.is_empty() {
-                                        has_broken = true;
-                                        break;
-                                    }
-                                    if self.ko_vocab.contains_key(&t)
-                                        || self.morph_vocab_logp(&t) > f32::NEG_INFINITY
-                                        || self.ko_suffixes.contains(&t)
-                                    {
-                                        has_known = true;
-                                    }
-                                }
-                                SegKind::En => {
-                                    if !is_clean_en_case(sk) {
-                                        has_broken = true;
-                                        break;
-                                    }
-                                    if self.en_vocab.contains_key(&sk.to_ascii_lowercase()) {
-                                        has_known = true;
-                                    }
-                                }
-                                SegKind::Space => {}
-                            }
-                        }
-                        if has_broken || !has_known {
-                            continue;
-                        }
-                        let pen = JOINT_EDIT_PENS[0] * ed[0]
-                            + JOINT_EDIT_PENS[1] * ed[1]
-                            + JOINT_EDIT_PENS[2] * ed[2]
-                            + JOINT_EDIT_PENS[3] * ed[3];
-                        let js = c_s1 + pen;
-                        if js > best_joint_s {
-                            best_joint_s = js;
-                            segs = c_segs;
-                            used_joint_edit = true;
-                        }
-                    }
-                }
-            }
-        }
-
-        let last_word_start = segs
-            .iter()
-            .rposition(|(k, _)| *k == SegKind::Space)
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        let mut out = String::with_capacity(keys.len() * 2);
-        let mut last_mode = init_mode.unwrap_or(Mode::Korean);
-        for (idx, (kind, sk)) in segs.iter().enumerate() {
-            match kind {
-                SegKind::Space => out.push(' '),
-                SegKind::En => {
-                    out.push_str(sk);
-                    last_mode = Mode::English;
-                }
-                SegKind::Ko => {
-                    let skip_s2 = used_joint_edit && idx >= last_word_start;
-                    if enable_typo && !skip_s2 {
-                        out.push_str(&self.correct_ko_token(sk));
-                    } else {
-                        let low = sk.to_ascii_lowercase();
-                        if let Some(sl) = self.slang_keys.get(&low) {
-                            out.push_str(sl);
-                        } else {
-                            out.push_str(&keys_to_hangul(sk).0);
-                        }
-                    }
-                    last_mode = Mode::Korean;
-                }
-            }
-        }
-        let keep_text = match init_mode {
-            Some(Mode::Korean) => keys
-                .split(' ')
-                .map(|w| if w.is_empty() { String::new() } else { keys_to_hangul(w).0 })
-                .collect::<Vec<_>>()
-                .join(" "),
-            Some(Mode::English) => keys.to_string(),
-            None => String::new(),
-        };
-        let changed = init_mode.is_some() && out != keep_text;
-        V6Result {
-            text: out,
-            final_mode: last_mode,
-            changed,
-            segments: segs,
-        }
-    }
-
-    fn keys_string(keys: &[KeyStroke]) -> String {
+    pub fn keys_string(keys: &[KeyStroke]) -> String {
         let mut s = String::with_capacity(keys.len());
         for k in keys {
             if k.shift {
@@ -2011,47 +1219,11 @@ impl Advisor for V6Decoder {
     }
 
     fn on_word_end(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
-        if ctx.keys.len() < 2 || ctx.keys.len() > 40 {
+        if ctx.keys.is_empty() || ctx.keys.len() > 40 {
             return None;
         }
         let cur_keys = Self::keys_string(ctx.keys);
-        // snake_case / kebab-case 식별자 처리 (예: user_id, orot_daemon, auto-switch)
-        if cur_keys.contains('_') || cur_keys.contains('-') {
-            if cur_keys
-                .bytes()
-                .all(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'-')
-            {
-                let has_underscore = cur_keys.contains('_');
-                let mut part_cnt = 0usize;
-                let mut en_cnt = 0usize;
-                for part in cur_keys.split(|c| c == '_' || c == '-') {
-                    if part.len() < 2 {
-                        continue;
-                    }
-                    part_cnt += 1;
-                    let r = self.decode_window(part, Some(ctx.mode), false);
-                    if r.final_mode == Mode::English {
-                        en_cnt += 1;
-                    }
-                }
-                let is_en_ident = (part_cnt > 0 && en_cnt == part_cnt)
-                    || (has_underscore && en_cnt >= 1);
-                if is_en_ident && ctx.mode == Mode::Korean && !self.is_guarded(&cur_keys, ctx.mode) {
-                    return Some(Suggestion {
-                        text: cur_keys,
-                        mode: Mode::English,
-                        reason: SuggestionReason::AutoLangSwitch,
-                        score: 1.0,
-                        breakdown: ScoreBreakdown {
-                            detail: "OrotV6(ident)".to_string(),
-                            ..Default::default()
-                        },
-                    });
-                }
-            }
-            return None;
-        }
-        if !cur_keys.bytes().all(|b| b.is_ascii_alphabetic() || b == b' ') {
+        if !cur_keys.bytes().all(|b| b.is_ascii_alphabetic() || matches!(b, b'-' | b'_')) {
             return None;
         }
         // 사용자가 이전에 되돌린 (keys, mode) 조합은 반복 오탐 방지를 위해 즉시 원문 유지
@@ -2059,80 +1231,7 @@ impl Advisor for V6Decoder {
             return None;
         }
 
-        // 최근 확정 어절(최대 2개)을 왼쪽 창 문맥으로 합쳐 디코딩한 뒤 마지막 어절 결과만 추출
-        let mut window = String::with_capacity(48);
-        let mut prefix_tokens = 0usize;
-        let start_pw = ctx.prev_words.len().saturating_sub(2);
-        for pw in &ctx.prev_words[start_pw..] {
-            let pk = match pw.mode {
-                Mode::Korean => text_to_keys(&pw.text),
-                Mode::English => pw.text.clone(),
-            };
-            if !pk.is_empty()
-                && pk.bytes().all(|b| b.is_ascii_alphabetic())
-                && window.len() + pk.len() + 1 + cur_keys.len() <= 44
-            {
-                if !window.is_empty() {
-                    window.push(' ');
-                }
-                window.push_str(&pk);
-                prefix_tokens += 1;
-            }
-        }
-        if !window.is_empty() {
-            window.push(' ');
-        }
-        window.push_str(&cur_keys);
-
-        // 이미 확정된 앞 어절(prev_words)과 현재 어절을 병합하면 앞 어절이 중복 출력되므로
-        // on_word_end에서는 깨진 스페이스 병합을 끄고(allow_space_merge = false) 어절 경계를 보존한다.
-        let res = self.decode_window_opts(&window, Some(ctx.mode), true, false);
-        if prefix_tokens > 0 && res.text.matches(' ').count() != prefix_tokens {
-            return None;
-        }
-        let final_tok = if prefix_tokens > 0 {
-            res.text.rsplit(' ').next().unwrap_or(&res.text).to_string()
-        } else {
-            res.text.clone()
-        };
-
-        let keep_tok = match ctx.mode {
-            Mode::Korean => keys_to_hangul(&cur_keys).0,
-            Mode::English => cur_keys.clone(),
-        };
-        if final_tok == keep_tok {
-            return None;
-        }
-        // 마지막 어절의 구간 수 확인
-        let mut last_word_segs = 0usize;
-        for (k, _) in res.segments.iter().rev() {
-            if *k == SegKind::Space {
-                break;
-            }
-            last_word_segs += 1;
-        }
-        // 사용자가 직접 한영키를 누른 직후에는 단순 언어 뒤집기(1구간)만 금지
-        // (섞어쓰기 'git에서'/'pr을' 및 오타 수정은 허용)
-        if ctx.manual_switch && last_word_segs <= 1 && res.final_mode != ctx.mode {
-            return None;
-        }
-        let reason = if last_word_segs > 1 {
-            SuggestionReason::MixedLang
-        } else if res.final_mode != ctx.mode {
-            SuggestionReason::AutoLangSwitch
-        } else {
-            SuggestionReason::TypoCorrection
-        };
-        Some(Suggestion {
-            text: final_tok,
-            mode: res.final_mode,
-            reason,
-            score: 1.0,
-            breakdown: ScoreBreakdown {
-                detail: format!("OrotV6({} segs)", last_word_segs),
-                ..Default::default()
-            },
-        })
+        self.decide(&[&cur_keys], ctx).pop()?
     }
 
     fn feedback(&mut self, signal: Feedback) {
@@ -2153,6 +1252,26 @@ impl Advisor for V6Decoder {
 mod tests {
     use super::*;
     use crate::types::AppProfile;
+
+    #[test]
+    fn lone_shift_i_is_english() {
+        let mut d = mini_v6();
+        let mut run = |key, shift, mode, manual_switch| {
+            d.on_word_end(&AdvisorContext {
+                keys: &[KeyStroke::new(key, shift)],
+                mode,
+                manual_switch,
+                prev_words: &[],
+                app_profile: AppProfile::Normal,
+            })
+            .map(|s| s.text)
+        };
+        assert_eq!(run('i', true, Mode::Korean, false).as_deref(), Some("I"));
+        assert_eq!(run('i', false, Mode::Korean, false), None); // ㅑ
+        assert_eq!(run('a', false, Mode::Korean, false), None); // ㅁ
+        assert_eq!(run('i', true, Mode::Korean, true), None);
+        assert_eq!(run('i', true, Mode::English, false), None);
+    }
 
     fn mini_v6() -> V6Decoder {
         let model = "\
@@ -2249,5 +1368,17 @@ hello\t-5.0
         assert!(dec2.on_word_end(&ctx).is_none());
         assert!(dec2.remove_personal_word("dkssud"));
         assert!(dec2.on_word_end(&ctx).is_some());
+    }
+
+    #[test]
+    fn packed_vocab_keeps_positive_pair_scores() {
+        let mut v = CompactVocab::with_capacity(2);
+        v.insert_pair("이렇게 됨", 3.7);
+        v.insert_pair("~고 것", -5.8);
+        let bytes = StaticVocabTable::build_bytes(&v.export_entries());
+        let n = bytes.len();
+        let packed = CompactVocab::Mapped(StaticVocabTable::from_mapped(Arc::new(MappedBuf::from_vec(bytes)), 0, n).unwrap());
+        assert!((packed.pair("이렇게 됨").unwrap() - 3.7).abs() < 0.01);
+        assert!((packed.pair("~고 것").unwrap() + 5.8).abs() < 0.01);
     }
 }

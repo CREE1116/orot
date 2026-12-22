@@ -64,20 +64,22 @@ def run_noop(cases: list[tuple[str, str, str, str]]) -> tuple[list[str], float]:
     return preds, time.perf_counter() - t0
 
 
-def run_orot_v6(cases: list[tuple[str, str, str, str]]) -> tuple[list[str], float]:
+def run_orot_v6(
+    cases: list[tuple[str, str, str, str]], model: Path = ROOT / "models/model_v6.orot",
+    daemon: Path = ROOT / "target/release/orot-daemon",
+) -> tuple[list[str], float]:
     """Orot v6.2 (OrotEngine + V6Decoder, orot-daemon 단일 프로세스 배치)."""
-    daemon = ROOT / "target/release/orot-daemon"
-    model = ROOT / "models/model_v6.orot"
     lines: list[str] = []
     # 각 케이스마다 독립 session id 사용
     meta: list[tuple[int, str, bool]] = []
     for idx, (m, seq, _, _) in enumerate(cases, 1):
         has_m = (m == "EN")
         if has_m:
-            # 영문 모드 정상 상태(manual_switch=false)로 시작: 'a ' 1단어 커밋 후 버림
+            # 영문 모드로 새 입력란에 들어온 상태. 'a '로 직접 전환 표시를 지우고, C로 그 'a' 문맥도 지운다
             lines.append(f"M\t{idx}\t1")
             lines.append(f"K\t{idx}\t0\t97\t0")
             lines.append(f"K\t{idx}\t1\t32\t0")
+            lines.append(f"C\t{idx}")
         for ch in seq:
             if ch == " ":
                 lines.append(f"K\t{idx}\t1\t32\t0")
@@ -85,6 +87,7 @@ def run_orot_v6(cases: list[tuple[str, str, str, str]]) -> tuple[list[str], floa
                 lines.append(f"K\t{idx}\t0\t{ord(ch.lower())}\t{1 if ch.isupper() else 0}")
             else:
                 lines.append(f"K\t{idx}\t7\t{ord(ch)}\t0")
+        lines.append(f"K\t{idx}\t2\t0\t0")  # 끝에서 Enter: 다음 어절까지 미뤄 둔 글자를 확정시킨다
         meta.append((idx, seq, has_m))
 
     t0 = time.perf_counter()
@@ -102,7 +105,7 @@ def run_orot_v6(cases: list[tuple[str, str, str, str]]) -> tuple[list[str], floa
     pos = 0
     for _, seq, has_m in meta:
         if has_m:
-            pos += 3
+            pos += 4
         out = []
         for ch in seq:
             parts = r_lines[pos].split("\t")
@@ -113,6 +116,8 @@ def run_orot_v6(cases: list[tuple[str, str, str, str]]) -> tuple[list[str], floa
                 out.append(commit)
             if not consume:
                 out.append(ch)
+        out.append(r_lines[pos].split("\t")[2])
+        pos += 1
         preds.append("".join(out))
     return preds, elapsed
 

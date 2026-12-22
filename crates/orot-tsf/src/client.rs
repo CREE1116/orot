@@ -2,7 +2,7 @@
 
 use crate::protocol::{decode_response, encode_request, Opts, Request, Response, ToggleKey, MAX_MSG};
 use orot_core::{
-    Advisor, AdvisorContext, EngineOutput, Feedback, KeyEvent, Mode, OrotEngine, Suggestion,
+    Advisor, AdvisorContext, EngineOutput, Feedback, KeyEvent, KeyStroke, Mode, OrotEngine, Suggestion,
 };
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,7 @@ impl RemoteAdvisor {
         self.down_since.is_none_or(|t| t.elapsed() >= RETRY_AFTER)
     }
 
-    fn ask(&mut self, req: &Request) -> Option<Suggestion> {
+    fn ask(&mut self, req: &Request) -> Option<Response> {
         if !self.reachable() {
             return None;
         }
@@ -32,20 +32,34 @@ impl RemoteAdvisor {
             return None;
         }
         match (self.call)(&line).and_then(|l| decode_response(&l)) {
-            Some(Response { opts, suggestion }) => {
+            Some(r) => {
                 self.down_since = None;
                 let excluded = match req {
-                    Request::Hello { .. } => opts.excluded,
+                    Request::Hello { .. } => r.opts.excluded,
                     _ => self.opts.excluded,
                 };
-                self.opts = Opts { excluded, ..opts };
-                suggestion
+                self.opts = Opts { excluded, ..r.opts };
+                Some(r)
             }
             None => {
                 self.down_since = Some(Instant::now());
                 None
             }
         }
+    }
+
+    fn ask_words(&mut self, settle: bool, words: &[Vec<KeyStroke>], ctx: &AdvisorContext) -> Option<Response> {
+        if !self.opts.auto() || (self.opts.excluded && ctx.mode == Mode::English) {
+            return None;
+        }
+        self.ask(&Request::Words {
+            settle,
+            words: words.to_vec(),
+            mode: ctx.mode,
+            manual_switch: ctx.manual_switch,
+            profile: ctx.app_profile,
+            prev: ctx.prev_words.to_vec(),
+        })
     }
 
     fn active(&self) -> bool {
@@ -72,7 +86,27 @@ impl Advisor for RemoteAdvisor {
             manual_switch: ctx.manual_switch,
             profile: ctx.app_profile,
             prev: ctx.prev_words.to_vec(),
-        })
+        })?
+        .suggestion
+    }
+
+    fn is_ambiguous(&mut self, words: &[Vec<KeyStroke>], ctx: &AdvisorContext) -> bool {
+        self.ask_words(false, words, ctx).is_some_and(|r| r.ambiguous)
+    }
+
+    /// 데몬이 답하지 않거나 어절 수가 다르면 모두 친 그대로 둔다.
+    fn on_words_end(&mut self, words: &[Vec<KeyStroke>], ctx: &AdvisorContext) -> Vec<Option<Suggestion>> {
+        self.ask_words(true, words, ctx)
+            .map(|r| r.words)
+            .filter(|w| w.len() == words.len())
+            .unwrap_or_else(|| vec![None; words.len()])
+    }
+
+    fn identifier_tail(&mut self, keys: &str) -> Option<String> {
+        if !self.opts.auto() || self.opts.excluded {
+            return None;
+        }
+        Some(self.ask(&Request::Tail { keys: keys.into() })?.suggestion?.text)
     }
 
     fn feedback(&mut self, signal: Feedback) {
@@ -190,7 +224,7 @@ impl Client {
 mod tests {
     use super::*;
     use crate::protocol::{decode_request, encode_response};
-    use orot_core::{KeyStroke, SuggestionReason};
+    use orot_core::SuggestionReason;
     use std::cell::Cell;
 
     fn letters(c: &mut Client, s: &str) {
@@ -212,6 +246,7 @@ mod tests {
         Some(encode_response(&Response {
             opts: Opts::default(),
             suggestion,
+            ..Response::default()
         }))
     }
 
@@ -222,13 +257,44 @@ mod tests {
         assert_eq!(c.handle_key(KeyEvent::Space).commit.as_deref(), Some("pr을 "));
     }
 
+    /// 애매한 어절은 밑줄로 남았다가 다음 어절과 함께 정해진다. 그 사이 데몬이 죽어도 친 글자는 남는다.
+    #[test]
+    fn ambiguous_word_waits_and_survives_a_dead_daemon() {
+        thread_local!(static DEAD: Cell<bool> = const { Cell::new(false) });
+        fn call(line: &str) -> Option<String> {
+            let en = |t: &str| Some(Suggestion {
+                text: t.into(),
+                mode: Mode::English,
+                reason: SuggestionReason::AutoLangSwitch,
+                score: 1.0,
+            });
+            let r = match decode_request(line)? {
+                Request::Words { settle: false, words, .. } => Response { ambiguous: words.len() == 1, ..Response::default() },
+                Request::Words { .. } => Response { words: vec![en("to"), en("go")], ..Response::default() },
+                _ => Response::default(),
+            };
+            (!DEAD.with(Cell::get)).then(|| encode_response(&r))
+        }
+        for (dead, want) in [(false, "to go "), (true, "새 해 ")] {
+            DEAD.with(|d| d.set(false));
+            let mut c = Client::new(call);
+            letters(&mut c, "to");
+            let out = c.handle_key(KeyEvent::Space);
+            assert_eq!((out.commit, out.preedit.as_str()), (None, "새 "));
+            DEAD.with(|d| d.set(dead));
+            letters(&mut c, "go");
+            let out = c.handle_key(KeyEvent::Space);
+            assert_eq!(out.commit.as_deref(), Some(want));
+        }
+    }
+
     #[test]
     fn excluded_app_keeps_english_untouched() {
         fn excluding(line: &str) -> Option<String> {
             let excluded = matches!(decode_request(line)?, Request::Hello { .. });
             Some(encode_response(&Response {
                 opts: Opts { excluded, ..Opts::default() },
-                suggestion: None,
+                ..Response::default()
             }))
         }
         let mut c = Client::new(excluding);
@@ -251,7 +317,7 @@ mod tests {
             let toggle_key = if CTRL { ToggleKey::Ctrl } else { ToggleKey::DoubleTap };
             Some(encode_response(&Response {
                 opts: Opts { toggle_key, ..Opts::default() },
-                suggestion: None,
+                ..Response::default()
             }))
         }
         for (call, want) in [(count::<false> as Call, 1), (count::<true> as Call, 0)] {

@@ -40,9 +40,7 @@ final class EngineBridge {
         self.hotSwapModelURL = mURL
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let modelPath: String?
-        if FileManager.default.fileExists(atPath: mURL.path) {
-            modelPath = mURL.path
-        } else if let bundledOrot = Bundle.main.url(forResource: "model", withExtension: "orot")?.path {
+        if let bundledOrot = Bundle.main.url(forResource: "model", withExtension: "orot")?.path {
             modelPath = bundledOrot
         } else {
             modelPath = Bundle.main.url(forResource: "orot_v2", withExtension: "dat")?.path
@@ -57,8 +55,14 @@ final class EngineBridge {
             fatalError("Failed to initialize Rust OrotEngine")
         }
         self.handle = h
-        if modelPath == mURL.path {
-            lastModelStamp = fileStamp(for: mURL)
+        // 앱에 든 모델과 지원 폴더의 모델 중 새것을 쓴다. 앱을 올렸는데 예전에 받아 둔 모델이 가리면 안 된다
+        lastModelStamp = fileStamp(for: mURL)
+        if lastModelStamp != nil {
+            let bundledVersion = Self.modelVersion(h)
+            let loaded = mURL.path.withCString { orot_engine_reload_model(h, $0) } == 0
+            if loaded, let modelPath, UpdateChecker.compareVersions(Self.modelVersion(h), bundledVersion) < 0 {
+                modelPath.withCString { _ = orot_engine_reload_model(h, $0) }
+            }
         }
         refreshModelStatus()
         if settings.modelLoaded, FileManager.default.fileExists(atPath: personalURL.path) {
@@ -102,6 +106,12 @@ final class EngineBridge {
               let mtime = attrs[.modificationDate] as? Date,
               let size = attrs[.size] as? UInt64 else { return nil }
         return (mtime, size)
+    }
+
+    private static func modelVersion(_ handle: OpaquePointer) -> String {
+        guard let raw = orot_engine_model_version(handle) else { return "" }
+        defer { orot_string_free(raw) }
+        return String(cString: raw)
     }
 
     private func refreshModelStatus() {

@@ -9,7 +9,7 @@
 <br />
 
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
-[![Release](https://img.shields.io/badge/Release-v0.6.1-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.6.4-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
 [![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(예정)-242422?style=for-the-badge)](#지원-플랫폼)
 [![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot/font.html)
 
@@ -54,6 +54,18 @@
 | `ㅋㅋ`, `ㅇㅇ`, `ㄹㅇ` | 그대로 유지 | 초성 채팅체 보존 |
 | 자동 변환 직후 `⌫` 또는 한/영 키 | 원래대로 복구 + 예외 학습 | 되돌린 단어는 다음부터 건드리지 않음 |
 
+### 정확도
+
+| 부문 (%) | Orot 0.6.4 | Orot 0.6.3 | Araso (오타 켬) | Amu |
+| :--- | :---: | :---: | :---: | :---: |
+| 한/영 전환 | 99.1 | 97.9 | **99.7** | 96.8 |
+| 한영 혼합어 | **97.1** | 88.9 | 69.0 | 68.5 |
+| 오타 교정 | **67.0** | 47.6 | 20.3 | 0.0 |
+| 코드·식별자 | **99.3** | 59.3 | 77.5 | 78.3 |
+| 정상 입력 보존 | **99.9** | 99.2 | 99.5 | 92.8 |
+
+학습에 쓰지 않은 글 30,644건 기준입니다. 단순 한/영 전환은 Araso가 조금 더 정확합니다. 조건과 전체 표는 [벤치마크 문서](docs/BENCHMARK.md)에 있습니다.
+
 ---
 
 ## 실제 화면 & 사용감
@@ -85,7 +97,7 @@ brew install --cask orot
 ```
 
 #### DMG / 소스 빌드
-- **DMG**: [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 `OrotIM-0.6.1-macos.dmg`를 받아 `install.command`를 실행하거나 `OrotIM.app`을 `~/Library/Input Methods/`로 복사합니다.
+- **DMG**: [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 `OrotIM-0.6.4-macos.dmg`를 받아 `install.command`를 실행하거나 `OrotIM.app`을 `~/Library/Input Methods/`로 복사합니다.
 - **소스 빌드**:
   ```sh
   git clone https://github.com/CREE1116/orot.git && cd orot
@@ -114,7 +126,7 @@ brew install --cask orot
 ### Windows
 
 #### 설치 파일 (권장)
-1. [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 **`OrotIM-0.6.1-windows-x64-setup.exe`**를 내려받아 실행합니다.  
+1. [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 **`OrotIM-0.6.4-windows-x64-setup.exe`**를 내려받아 실행합니다.  
    *(TSF 입력기 등록과 `orot-daemon` 백그라운드 자동 시작이 함께 설정됩니다.)*
 2. 작업 표시줄 언어 표시기 또는 **`Win + Space`**로 **`오롯 (Orot)`**을 선택합니다.
 3. 설정은 시작 메뉴의 **오롯 설정**이나 트레이의 오롯 아이콘을 클릭하면 열립니다. 배운 단어와 예외 앱도 여기서 관리합니다. 트레이 아이콘이 안 보이면 `^`(숨겨진 아이콘)를 눌러 보세요.
@@ -133,7 +145,7 @@ Fcitx5 애드온을 소스에서 빌드해 설치합니다. 방법은 [linux/REA
 ## 모델 · 개인화 · 프라이버시
 
 - **`.orot` 모델 핫스왑**: 앱을 다시 설치하지 않아도 새 `model.orot` 파일만 교체하면 어휘와 가중치가 반영됩니다.
-  - macOS: `~/Library/Application Support/orot/model.orot` (또는 메뉴바 → 설정 → `교체…`)
+  - macOS: `~/Library/Application Support/orot/model.orot` (또는 메뉴바 → 설정 → `교체…`). 다시 켤 때는 앱에 든 모델과 비교해 새 버전을 씁니다
   - Windows: `%ProgramFiles%\Orot\model.orot`
 - **로컬 개인화 학습**: 자동 변환을 `⌫`나 한/영 키로 되돌리면 원본 키 시퀀스를 로컬(`personal.tsv`)에 기록해 같은 오탐을 반복하지 않습니다.
 - **프라이버시 (0 byte)**: 입력 내용, 학습 단어, 진단 로그는 어떤 경우에도 외부로 전송되지 않습니다. (macOS 자동 업데이트 확인은 GitHub Releases API만 조회하며 설정에서 끌 수 있습니다.)

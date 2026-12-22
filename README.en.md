@@ -9,7 +9,7 @@
 <br />
 
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
-[![Release](https://img.shields.io/badge/Release-v0.6.1-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.6.4-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
 [![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(Planned)-242422?style=for-the-badge)](#platforms)
 [![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot/font.html)
 
@@ -54,6 +54,18 @@ Orot edits quietly only when confident, and leaves ambiguous text untouched.
 | `ㅋㅋ`, `ㅇㅇ`, `ㄹㅇ` | Kept intact | Preserves Hangul chat slang |
 | `⌫` or language key after auto-edit | Reverted + learned | Immediately remembered so it won't repeat |
 
+### Accuracy
+
+| Category (%) | Orot 0.6.4 | Orot 0.6.3 | Araso (typo fix on) | Amu |
+| :--- | :---: | :---: | :---: | :---: |
+| Language switching | 99.1 | 97.9 | **99.7** | 96.8 |
+| Mixed Korean-English words | **97.1** | 88.9 | 69.0 | 68.5 |
+| Typo correction | **67.0** | 47.6 | 20.3 | 0.0 |
+| Code and identifiers | **99.3** | 59.3 | 77.5 | 78.3 |
+| Correct input left alone | **99.9** | 99.2 | 99.5 | 92.8 |
+
+Measured on 30,644 cases from text never used in training. Araso is slightly better at plain switching. Conditions and the full table are in the [benchmark document](docs/BENCHMARK.md) (Korean).
+
 ---
 
 ## Interface & Feel
@@ -85,7 +97,7 @@ brew install --cask orot
 ```
 
 #### DMG / Build from source
-- **DMG**: Download `OrotIM-0.6.1-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest) and run `install.command`, or copy `OrotIM.app` into `~/Library/Input Methods/`.
+- **DMG**: Download `OrotIM-0.6.4-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest) and run `install.command`, or copy `OrotIM.app` into `~/Library/Input Methods/`.
 - **From source**:
   ```sh
   git clone https://github.com/CREE1116/orot.git && cd orot
@@ -114,7 +126,7 @@ brew install --cask orot
 ### Windows
 
 #### Installer (recommended)
-1. Download and run **`OrotIM-0.6.1-windows-x64-setup.exe`** from the [latest release](https://github.com/CREE1116/orot/releases/latest).  
+1. Download and run **`OrotIM-0.6.4-windows-x64-setup.exe`** from the [latest release](https://github.com/CREE1116/orot/releases/latest).  
    *(Registers the TSF input method and sets `orot-daemon` to start automatically on login.)*
 2. Select **`오롯 (Orot)`** from the taskbar language indicator or press **`Win + Space`**.
 

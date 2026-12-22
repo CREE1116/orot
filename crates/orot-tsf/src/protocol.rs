@@ -100,6 +100,18 @@ pub enum Request {
         profile: AppProfile,
         prev: Vec<PrevWord>,
     },
+    /// 이어진 어절들을 함께 본다. `settle`이면 어절마다 판단을, 아니면 마지막 어절이 애매한지를 묻는다.
+    /// 모드와 앞말은 첫 어절의 것이다.
+    Words {
+        settle: bool,
+        words: Vec<Vec<KeyStroke>>,
+        mode: Mode,
+        manual_switch: bool,
+        profile: AppProfile,
+        prev: Vec<PrevWord>,
+    },
+    /// `main.o에`처럼 점·빗금 뒤 영문 조각에 조사가 붙었는지
+    Tail { keys: String },
     /// 자동 변환을 사용자가 되돌림
     Reverted {
         keys: Vec<KeyStroke>,
@@ -109,10 +121,14 @@ pub enum Request {
     },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Response {
     pub opts: Opts,
     pub suggestion: Option<Suggestion>,
+    /// `Words { settle: false }`의 답
+    pub ambiguous: bool,
+    /// `Words { settle: true }`의 답
+    pub words: Vec<Option<Suggestion>>,
 }
 
 fn escape(s: &str) -> String {
@@ -158,6 +174,25 @@ fn decode_keys(s: &str) -> Option<Vec<KeyStroke>> {
     Some(raw.chunks(2).map(|c| KeyStroke::new(c[1], c[0] == '1')).collect())
 }
 
+fn encode_prev(prev: &[PrevWord]) -> String {
+    prev.iter().map(|p| format!("\t{}\t{}", p.mode as u8, escape(&p.text))).collect()
+}
+
+fn decode_prev(parts: &[&str]) -> Option<Vec<PrevWord>> {
+    if parts.len() % 2 != 0 {
+        return None;
+    }
+    parts.chunks(2).map(|c| Some(PrevWord { mode: mode(c[0])?, text: unescape(c[1]) })).collect()
+}
+
+fn profile(s: &str) -> AppProfile {
+    match s {
+        "1" => AppProfile::Electron,
+        "2" => AppProfile::Terminal,
+        _ => AppProfile::Normal,
+    }
+}
+
 fn mode(s: &str) -> Option<Mode> {
     match s {
         "0" => Some(Mode::Korean),
@@ -188,19 +223,26 @@ pub fn encode_request(req: &Request) -> String {
             profile,
             prev,
         } => {
-            let mut s = format!(
-                "W\t{}\t{}\t{}\t{}",
+            format!(
+                "W\t{}\t{}\t{}\t{}{}\n",
                 encode_keys(keys),
                 *mode as u8,
                 *manual_switch as u8,
-                *profile as u8
-            );
-            for p in prev {
-                s.push_str(&format!("\t{}\t{}", p.mode as u8, escape(&p.text)));
-            }
-            s.push('\n');
-            s
+                *profile as u8,
+                encode_prev(prev)
+            )
         }
+        Request::Words { settle, words, mode, manual_switch, profile, prev } => format!(
+            "S\t{}\t{}\t{}\t{}\t{}{}{}\n",
+            *settle as u8,
+            *mode as u8,
+            *manual_switch as u8,
+            *profile as u8,
+            words.len(),
+            words.iter().map(|w| format!("\t{}", encode_keys(w))).collect::<String>(),
+            encode_prev(prev)
+        ),
+        Request::Tail { keys } => format!("I\t{}\n", escape(keys)),
         Request::Reverted {
             keys,
             intended,
@@ -222,27 +264,25 @@ pub fn decode_request(line: &str) -> Option<Request> {
         ["H", app] => Some(Request::Hello { app: unescape(app) }),
         ["T"] => Some(Request::ToggleManual),
         ["O"] => Some(Request::OpenMenu),
-        ["W", keys, m, manual, profile, prev @ ..] if prev.len() % 2 == 0 => {
-            Some(Request::WordEnd {
-                keys: decode_keys(keys)?,
+        ["W", keys, m, manual, p, prev @ ..] => Some(Request::WordEnd {
+            keys: decode_keys(keys)?,
+            mode: mode(m)?,
+            manual_switch: *manual == "1",
+            profile: profile(p),
+            prev: decode_prev(prev)?,
+        }),
+        ["S", settle, m, manual, p, n, rest @ ..] => {
+            let (words, prev) = rest.split_at_checked(n.parse().ok()?)?;
+            Some(Request::Words {
+                settle: *settle == "1",
+                words: words.iter().map(|w| decode_keys(w)).collect::<Option<_>>()?,
                 mode: mode(m)?,
                 manual_switch: *manual == "1",
-                profile: match *profile {
-                    "1" => AppProfile::Electron,
-                    "2" => AppProfile::Terminal,
-                    _ => AppProfile::Normal,
-                },
-                prev: prev
-                    .chunks(2)
-                    .map(|c| {
-                        Some(PrevWord {
-                            mode: mode(c[0])?,
-                            text: unescape(c[1]),
-                        })
-                    })
-                    .collect::<Option<_>>()?,
+                profile: profile(p),
+                prev: decode_prev(prev)?,
             })
         }
+        ["I", keys] => Some(Request::Tail { keys: unescape(keys) }),
         ["F", keys, m, by_lang_key, r] => Some(Request::Reverted {
             keys: decode_keys(keys)?,
             intended: mode(m)?,
@@ -253,38 +293,45 @@ pub fn decode_request(line: &str) -> Option<Request> {
     }
 }
 
+fn encode_suggestion(s: &Suggestion) -> String {
+    format!("\t{}\t{}\t{}", s.mode as u8, s.reason as u8, escape(&s.text))
+}
+
+fn decode_suggestion(m: &str, r: &str, text: &str) -> Option<Suggestion> {
+    Some(Suggestion { text: unescape(text), mode: mode(m)?, reason: reason(r)?, score: 1.0 })
+}
+
+/// `R`은 이전 버전 DLL도 읽는 형식이므로 바꾸지 않는다. 여러 어절의 답은 `S`로 보낸다.
 pub fn encode_response(r: &Response) -> String {
-    match &r.suggestion {
-        None => format!("R\t{}\n", r.opts.to_bits()),
-        Some(s) => format!(
-            "R\t{}\t{}\t{}\t{}\n",
-            r.opts.to_bits(),
-            s.mode as u8,
-            s.reason as u8,
-            escape(&s.text)
-        ),
+    let opts = r.opts.to_bits();
+    if r.ambiguous || !r.words.is_empty() {
+        let words: String =
+            r.words.iter().map(|w| w.as_ref().map_or("\t\t\t".into(), encode_suggestion)).collect();
+        return format!("S\t{opts}\t{}{words}\n", r.ambiguous as u8);
     }
+    format!("R\t{opts}{}\n", r.suggestion.as_ref().map_or(String::new(), encode_suggestion))
 }
 
 pub fn decode_response(line: &str) -> Option<Response> {
     let parts: Vec<&str> = line.strip_suffix('\n')?.split('\t').collect();
-    let (bits, suggestion) = match parts.as_slice() {
-        ["R", o] => (o, None),
-        ["R", o, m, r, text] => (
-            o,
-            Some(Suggestion {
-                text: unescape(text),
-                mode: mode(m)?,
-                reason: reason(r)?,
-                score: 1.0,
-            }),
-        ),
+    let mut out = Response::default();
+    let bits = match parts.as_slice() {
+        ["R", o] => o,
+        ["R", o, m, r, text] => {
+            out.suggestion = Some(decode_suggestion(m, r, text)?);
+            o
+        }
+        ["S", o, ambiguous, words @ ..] if words.len() % 3 == 0 => {
+            out.ambiguous = *ambiguous == "1";
+            for w in words.chunks(3) {
+                out.words.push(if w[0].is_empty() { None } else { Some(decode_suggestion(w[0], w[1], w[2])?) });
+            }
+            o
+        }
         _ => return None,
     };
-    Some(Response {
-        opts: Opts::from_bits(bits.parse().ok()?),
-        suggestion,
-    })
+    out.opts = Opts::from_bits(bits.parse().ok()?);
+    Some(out)
 }
 
 #[cfg(test)]
@@ -314,6 +361,15 @@ mod tests {
                     mode: Mode::Korean,
                 }],
             },
+            Request::Words {
+                settle: true,
+                words: vec![keys.clone(), vec![KeyStroke::new('a', false)]],
+                mode: Mode::Korean,
+                manual_switch: false,
+                profile: AppProfile::Normal,
+                prev: vec![PrevWord { text: "앞말".into(), mode: Mode::Korean }],
+            },
+            Request::Tail { keys: "odp".into() },
             Request::Reverted {
                 keys,
                 intended: Mode::Korean,
@@ -341,10 +397,19 @@ mod tests {
                     excluded: true,
                     ..Opts::default()
                 },
-                suggestion,
+                suggestion: suggestion.clone(),
+                ..Response::default()
             };
             assert_eq!(decode_response(&encode_response(&r)), Some(r));
+            for r in [
+                Response { ambiguous: true, ..Response::default() },
+                Response { words: vec![None, suggestion.clone(), None], ..Response::default() },
+            ] {
+                assert_eq!(decode_response(&encode_response(&r)), Some(r));
+            }
         }
+        // 어절 수가 맞지 않으면 버린다
+        assert_eq!(decode_request("S\t1\t0\t0\t0\t3\t0a\n"), None);
         // 잘린 메시지는 버린다
         assert_eq!(decode_response("R\t2\t0\t1\t안"), None);
     }

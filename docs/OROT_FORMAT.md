@@ -34,6 +34,7 @@ syll_lm	1.5345
 | 섹션 | 형식 | 설명 |
 | :--- | :--- | :--- |
 | `[META]` | `key\tvalue` | 포맷 버전(`format=orot/1`), 모델 이름(`name`), 모델 버전(`version`), 스무딩 하이퍼파라미터(`beta_key`, `beta_syll`, `beta_syll_tri`). |
+| `[META]` `w.<특징>` | `w.name\tweight` | 통합 낱말 모델(`crates/orot-ml/src/v6/word.rs`)의 학습된 가중치. 0.6.4부터 읽는다. |
 | `[WEIGHTS]` | `feature\tweight` | 리랭커 선형 가중치 벡터 (순서대로 `weights[0..NUM_FEATURES]`에 로드). |
 | `[KO_GRAM]` | `gram\tcount` | 한글 두벌식 키 시퀀스 n-gram 빈도. |
 | `[EN_GRAM]` | `gram\tcount` | 영문 키 시퀀스 n-gram 빈도. |

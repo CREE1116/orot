@@ -1,7 +1,7 @@
 import Cocoa
 import UserNotifications
 
-/// GitHub Releases API를 조회해 본체(`v*`)와 호환 모델(`model-v6.*`) 업데이트를 독립적으로 처리한다.
+/// GitHub Releases API를 조회해 본체(`v*`)와 호환 모델(`model-v16.*`) 업데이트를 독립적으로 처리한다.
 /// - 본체 업데이트: 알림/메뉴에 표시 후 다운로드 페이지 연결
 /// - 모델 업데이트: `autoModelUpdate`가 켜져 있으면 백그라운드에서 자동 다운로드 후 무중단 핫스왑
 final class UpdateChecker {
@@ -9,7 +9,7 @@ final class UpdateChecker {
 
     private let repo = "CREE1116/orot"
     /// 현재 본체(orot/2 디코더)와 호환되는 모델 릴리즈 태그 접두사
-    private let compatibleModelPrefix = "model-v6."
+    private let compatibleModelPrefix = "model-v16."
     private let checkInterval: TimeInterval = 6 * 60 * 60 // 6시간
     private var timer: Timer?
     private var isChecking = false
@@ -19,7 +19,7 @@ final class UpdateChecker {
     private init() {}
 
     var currentAppVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.3"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.4"
     }
 
     func start() {
@@ -94,7 +94,7 @@ final class UpdateChecker {
                     }
                 }
 
-                // 1) 모델 전용 릴리즈: `model-v6.*` (호환 포맷만 수신)
+                // 1) 모델 전용 릴리즈: `model-v16.*` (호환 포맷만 수신)
                 if tagName.hasPrefix(self.compatibleModelPrefix), let mURL = modelURL {
                     let ver = String(tagName.dropFirst("model-".count))
                     let cand = ReleaseCandidate(tag: tagName, version: ver, htmlURL: htmlURL, dmgURL: nil, modelURL: mURL)
@@ -125,6 +125,7 @@ final class UpdateChecker {
         // 1) 모델 업데이트 판정 (본체 버전과 독립)
         var hasNewModel = false
         if let m = bestModel, let mURL = m.modelURL {
+            _ = EngineBridge.shared  // 엔진은 첫 입력 때 만들어진다. 그 전엔 버전이 비어 있어 옛 모델로 덮인다
             let curModelVer = store.modelVersion
             let isModelNewer = curModelVer.isEmpty || Self.compareVersions(m.version, curModelVer) > 0
             if isModelNewer {

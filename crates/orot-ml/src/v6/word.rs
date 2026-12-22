@@ -1,0 +1,574 @@
+//! 통합 단어 모델 (docs/PROBLEM_DEFINITION.md 5장): 언어 구간과 오타를 한 번에 푼다.
+//!
+//! 점수 = Σ 가중치·특징. 특징은 언어별 LM 로그확률, 편집 횟수, 구간 전환, 모드·앞말 관측뿐이고
+//! 가중치는 `train_word` 예제가 softmax 회귀 하나로 함께 배운다. 경우마다 따로 두는 문턱값은 없다.
+
+use super::*;
+use crate::types::{AppProfile, PrevWord};
+
+macro_rules! features {
+    ($($name:ident),* $(,)?) => {
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+        #[derive(Clone, Copy)]
+        pub enum F { $($name),* }
+        pub const FEATURE_NAMES: &[&str] = &[$(stringify!($name)),*];
+    };
+}
+features! {
+    KO_LM,      // 한글 낱말 로그확률 (사전·어간+조사 ⊕ 음절 LM)
+    KO_KEY,     // 한글 키 LM (외래 토큰 옆이면 <X> 문맥에서)
+    KO_OOV,     // 사전에도 어간+조사로도 없는 한글
+    KO_BROKEN,  // 조합이 깨진 자모 수
+    KO_SLANG,   // ㅋㅋ, ㅇㅈ 같은 초성·자모 낱말
+    KO_CAPS,    // 쌍자음이 없는 자리의 대문자 수
+    EN_LM,      // 영어 낱말 로그확률 (사전 ⊕ 키 LM)
+    EN_KEY,     // 영어 키 LM
+    EN_OOV,
+    EN_ONE,     // a, I가 아닌 한 글자 영어
+    EN_ACRONYM, // 두 글자 이상 모두 대문자
+    EN_CASE,    // wOrk처럼 영어답지 않은 대소문자
+    EN_KO_JOSA, // 영어 → 조사
+    EN_KO_WORD, // 영어 → 조사가 아닌 한글
+    EN_KO_SEEN, // 그 한글이 외래어 뒤에 붙는 정도 (PC방, PR을)
+    KO_EN,      // 한글 → 영어
+    ED_LOST,    // 밀린 Shift
+    ED_GAIN,    // 남은 Shift
+    ED_CROSS,   // 도치: 양손
+    ED_SAME,    // 도치: 같은 손
+    ED_DUP,     // 겹쳐 눌림
+    ED_AGAIN,   // 한 어절에서 두 번째부터의 실수
+    ED_OOV,     // 고친 끝이 처음 보는 한글
+    MODE_KO,    // 한글 모드인데 통째로 영어
+    MODE_EN,    // 영어 모드인데 통째로 한글
+    EN_IDENT,   // user_id, front-end처럼 이음표가 든 영어
+    KO_PAIR,    // 앞 어간과의 결합도 (서울 + 땅)
+    KO_PAIR_NO, // 짝을 세어 둔 어간인데 본 적 없는 짝
+    KO_TAIL,    // 앞말 끝 음절과의 결합도 (~될 + 때)
+    KO_TAIL_NO,
+    EN_PAIR,
+    EN_PAIR_NO,
+}
+pub const NF: usize = FEATURE_NAMES.len();
+pub type Feats = [f32; NF];
+
+#[derive(Debug, Clone)]
+pub struct Hyp {
+    pub text: String,
+    pub segs: Vec<(SegKind, String)>,
+    pub feats: Feats,
+    pub score: f32,
+    /// 친 키 그대로 한 언어로만 읽은 것
+    pub literal: Option<Mode>,
+}
+
+fn lang(seg: &(SegKind, String)) -> Mode {
+    if seg.0 == SegKind::Ko { Mode::Korean } else { Mode::English }
+}
+
+impl Hyp {
+    fn start(&self) -> Mode {
+        lang(&self.segs[0])
+    }
+    pub fn end(&self) -> Mode {
+        lang(&self.segs[self.segs.len() - 1])
+    }
+}
+
+/// 이어진 어절들의 해석 하나.
+#[derive(Clone)]
+pub struct Path {
+    /// 어절마다 고른 후보 번호
+    pub picks: Vec<usize>,
+    pub feats: Feats,
+    pub score: f32,
+}
+
+struct Seg {
+    text: String,
+    feats: Feats,
+}
+
+/// 이보다 긴 어절은 URL·키 이름처럼 말이 아니다
+const MAX_KEYS: usize = 32;
+const CONNECTORS: [char; 2] = ['-', '_'];
+
+/// 1등과 2등의 로그 확률비가 이보다 작으면 다음 어절을 기다린다.
+const HOLD_MARGIN: f32 = 2.0;
+
+/// 멀쩡한 말을 바꾸는 실수가 못 고친 실수보다 나쁜 만큼. 보이는 글자를 바꾸면 한 번, 친 키까지 고치면 한 번 더 문다.
+/// 가중치는 실제 비율 그대로 배우고(`train_word --keep=1`), 손으로 정하는 값은 이것 하나다.
+const CHANGE_COST: f32 = 1.0;
+
+/// `train_word`가 배운 값. 모델 파일 `[META]`의 `w.이름`이 있으면 그것을 쓴다.
+pub const DEFAULT_WEIGHTS: Feats = [
+    0.3723, // KO_LM
+    0.1493, // KO_KEY
+    -0.6419, // KO_OOV
+    -4.9093, // KO_BROKEN
+    -0.6497, // KO_SLANG
+    -4.7104, // KO_CAPS
+    0.2148, // EN_LM
+    0.1622, // EN_KEY
+    -0.6906, // EN_OOV
+    -0.0817, // EN_ONE
+    2.2105, // EN_ACRONYM
+    -1.4599, // EN_CASE
+    -3.5505, // EN_KO_JOSA
+    -5.7154, // EN_KO_WORD
+    0.2467, // EN_KO_SEEN
+    -4.9684, // KO_EN
+    -1.5969, // ED_LOST
+    -4.9538, // ED_GAIN
+    -4.5621, // ED_CROSS
+    -4.4868, // ED_SAME
+    -4.5629, // ED_DUP
+    -0.167, // ED_AGAIN
+    -0.3548, // ED_OOV
+    -3.5344, // MODE_KO
+    -2.2946, // MODE_EN
+    0.1691, // EN_IDENT
+    0.3161, // KO_PAIR
+    -0.657, // KO_PAIR_NO
+    0.732, // KO_TAIL
+    -0.659, // KO_TAIL_NO
+    0.3831, // EN_PAIR
+    -3.0951, // EN_PAIR_NO
+];
+
+fn add(a: &mut Feats, b: &Feats) {
+    for (x, y) in a.iter_mut().zip(b) {
+        *x += y;
+    }
+}
+
+fn from_ctx(lm: &Key5Lm, keys: &[u8], foreign_left: bool, foreign_right: bool) -> f32 {
+    let mut ctx = Ctx4::bos();
+    if foreign_left {
+        ctx = ctx.push(b'#');
+    }
+    let mut s = 0.0;
+    for &b in keys {
+        s += lm.logp(b, ctx);
+        ctx = ctx.push(b);
+    }
+    s + if foreign_right { lm.logp(b'#', ctx) } else { lm.word_end_logp(ctx) }
+}
+
+/// `fixed`에서 `raw`와 달라진 구간. 지우기만 했으면 그 앞 글자.
+fn changed_span(raw: &[u8], fixed: &[u8]) -> (usize, usize) {
+    let pre = raw.iter().zip(fixed).take_while(|(a, b)| a == b).count();
+    let left = raw.len().min(fixed.len()) - pre;
+    let suf = raw.iter().rev().zip(fixed.iter().rev()).take(left).take_while(|(a, b)| a == b).count();
+    let end = fixed.len() - suf;
+    if pre >= end { (pre.saturating_sub(1), pre.max(1)) } else { (pre, end) }
+}
+
+impl V6Decoder {
+    /// 이음표(`-`, `_`)로 나뉜 조각은 따로 읽어 더한다.
+    fn seg(&self, ko: bool, keys: &str, left: bool, right: bool) -> Seg {
+        let n = keys.matches(CONNECTORS).count();
+        if n == 0 {
+            return if ko { self.ko_seg(keys, left, right) } else { self.en_seg(keys) };
+        }
+        let mut sum = Seg { text: String::new(), feats: [0.0; NF] };
+        for (i, part) in keys.split_inclusive(CONNECTORS).chain(keys.ends_with(CONNECTORS).then_some("")).enumerate() {
+            let word = part.trim_end_matches(CONNECTORS);
+            if !word.is_empty() {
+                let s = self.seg(ko, word, left && i == 0, right && i == n);
+                add(&mut sum.feats, &s.feats);
+                sum.text.push_str(&s.text);
+            }
+            sum.text.push_str(&part[word.len()..]);
+        }
+        sum.feats[F::EN_IDENT as usize] = !ko as u8 as f32;
+        sum
+    }
+
+    fn ko_seg(&self, keys: &str, left: bool, right: bool) -> Seg {
+        let mut f = [0.0; NF];
+        let caps = keys.bytes().filter(|b| b.is_ascii_uppercase() && !b"QWERTOP".contains(b)).count();
+        let norm: String = keys
+            .chars()
+            .map(|c| if c.is_ascii_uppercase() && !"QWERTOP".contains(c) { c.to_ascii_lowercase() } else { c })
+            .collect();
+        let (mut text, viols) = keys_to_hangul(&norm);
+        f[F::KO_CAPS as usize] = caps as f32;
+        f[F::KO_KEY as usize] = from_ctx(&self.ko_lm, norm.as_bytes(), left, right);
+        if let Some(sl) = self.slang_keys.get(&norm.to_ascii_lowercase()) {
+            text = sl.clone();
+            f[F::KO_SLANG as usize] = 1.0;
+        } else if !viols.is_empty() {
+            if is_slang_jamo(&text) {
+                f[F::KO_SLANG as usize] = 1.0;
+            } else {
+                f[F::KO_BROKEN as usize] = viols.len() as f32;
+            }
+        }
+        if viols.is_empty() {
+            let known = self.morph_vocab_logp(&text);
+            let tail = if left && self.ko_suffixes.contains(&text) { self.suf_logp } else { f32::NEG_INFINITY };
+            f[F::KO_OOV as usize] = (known == f32::NEG_INFINITY && tail == f32::NEG_INFINITY) as u8 as f32;
+            f[F::KO_LM as usize] = logaddexp(known, self.syll_lm.seq_logp(&text)) - LN_2;
+        } else {
+            f[F::KO_LM as usize] = f[F::KO_KEY as usize];
+        }
+        if left {
+            f[F::EN_KO_SEEN as usize] = self.ko_vocab.pair(&format!("# {}", self.pair_stem(&text))).unwrap_or(0.0);
+        }
+        Seg { text, feats: f }
+    }
+
+    fn en_seg(&self, keys: &str) -> Seg {
+        let mut f = [0.0; NF];
+        // prevState, OptionSet은 낱말 둘이다
+        if let Some(i) = (2..keys.len().saturating_sub(1)).find(|&i| {
+            let b = &keys.as_bytes()[i - 1..];
+            b[0].is_ascii_lowercase() && b[1].is_ascii_uppercase() && b[2].is_ascii_lowercase()
+        }) {
+            let mut head = self.en_seg(&keys[..i]).feats;
+            add(&mut head, &self.en_seg(&keys[i..]).feats);
+            head[F::EN_IDENT as usize] = 1.0;
+            return Seg { text: keys.to_string(), feats: head };
+        }
+        let low = keys.to_ascii_lowercase();
+        let lp = from_ctx(&self.en_lm, low.as_bytes(), false, false);
+        let known = self.en_vocab.get(&low).unwrap_or(f32::NEG_INFINITY);
+        f[F::EN_KEY as usize] = lp;
+        f[F::EN_LM as usize] = logaddexp(known, lp) - LN_2;
+        f[F::EN_OOV as usize] = (known == f32::NEG_INFINITY) as u8 as f32;
+        f[F::EN_ONE as usize] = (keys.len() == 1 && !matches!(low.as_str(), "a" | "i")) as u8 as f32;
+        f[F::EN_ACRONYM as usize] = (keys.len() >= 2 && keys.bytes().all(|b| b.is_ascii_uppercase())) as u8 as f32;
+        f[F::EN_CASE as usize] = !is_clean_en_case(keys) as u8 as f32;
+        Seg { text: keys.to_string(), feats: f }
+    }
+
+    /// 조사를 뗀 앞 두 음절. 학습(`train_v7.py ko_stem`)과 같아야 한다.
+    fn pair_stem(&self, w: &str) -> String {
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+        let ch: Vec<char> = w.chars().collect();
+        let cut = (1..=4.min(ch.len().saturating_sub(1)))
+            .rev()
+            .find(|&n| self.ko_suffixes.contains(&ch[ch.len() - n..].iter().collect::<String>()))
+            .unwrap_or(0);
+        ch[..ch.len() - cut].iter().take(2).collect()
+    }
+
+    /// 어절 하나의 모든 해석 (문맥 없이). 같은 글자가 되는 해석은 점수가 높은 것만 남긴다.
+    pub fn word_hyps(&self, keys: &str, w: &Feats) -> Vec<Hyp> {
+        let mut out: FastMap<String, Hyp> = FastMap::default();
+        if keys.is_empty() || keys.len() > MAX_KEYS || !keys.is_ascii() {
+            return Vec::new();
+        }
+        let mut cache: FastMap<(bool, bool, bool, String), Seg> = FastMap::default();
+        let mut push = |k: &str, cuts: &[usize], first_ko: bool, ed: &Feats, literal: bool, touched: Option<(usize, usize)>| {
+            let mut feats = *ed;
+            let mut text = String::new();
+            let mut segs = Vec::with_capacity(cuts.len() + 1);
+            let mut ko = first_ko;
+            let mut a = 0;
+            let mut touches_ko = touched.is_none();
+            for (n, &b) in cuts.iter().chain([&k.len()]).enumerate() {
+                let (left, right) = (n > 0, b < k.len());
+                let key = (ko, left, right, k[a..b].to_string());
+                let seg = cache.entry(key).or_insert_with(|| {
+                    self.seg(ko, &k[a..b], left, right)
+                });
+                add(&mut feats, &seg.feats);
+                text.push_str(&seg.text);
+                if left {
+                    let f = match (ko, self.ko_suffixes.contains(&seg.text)) {
+                        (true, true) => F::EN_KO_JOSA,
+                        (true, false) => F::EN_KO_WORD,
+                        _ => F::KO_EN,
+                    };
+                    feats[f as usize] += 1.0;
+                }
+                if let Some((s, e)) = touched {
+                    touches_ko |= ko && a < e && s < b;
+                }
+                segs.push((if ko { SegKind::Ko } else { SegKind::En }, k[a..b].to_string()));
+                a = b;
+                ko = !ko;
+            }
+            // 오타 채널은 두벌식 타이밍 실수만 다룬다. 영어 구간만 고치면 처음 보는 영단어를 바꿔 버린다
+            if !touches_ko {
+                return f32::NEG_INFINITY;
+            }
+            if touched.is_some() {
+                feats[F::ED_OOV as usize] = feats[F::KO_OOV as usize];
+            }
+            let start = if first_ko { Mode::Korean } else { Mode::English };
+            let score = feats.iter().zip(w).map(|(a, b)| a * b).sum::<f32>() - if touched.is_some() { CHANGE_COST } else { 0.0 };
+            let literal = (literal && cuts.is_empty()).then_some(start);
+            match out.get_mut(&text) {
+                Some(h) if h.score >= score => h.literal = h.literal.or(literal),
+                Some(h) => {
+                    let literal = literal.or(h.literal);
+                    *h = Hyp { text, segs, feats, score, literal };
+                }
+                None => {
+                    out.insert(text.clone(), Hyp { text, segs, feats, score, literal });
+                }
+            }
+            score
+        };
+
+        let zero = [0.0; NF];
+        let n = keys.len();
+        for first_ko in [true, false] {
+            push(keys, &[], first_ko, &zero, true, None);
+            for i in 1..n {
+                push(keys, &[i], first_ko, &zero, false, None);
+                for j in i + 1..n {
+                    push(keys, &[i, j], first_ko, &zero, false, None);
+                }
+            }
+        }
+        // 한 번 고친 것 가운데 나은 것만 다시 고쳐 본다
+        const TWICE: usize = 12;
+        const ROUNDS: usize = 3;
+        let mut seen: FastSet<Vec<u8>> = FastSet::default();
+        seen.insert(keys.as_bytes().to_vec());
+        let mut from: Vec<(Vec<u8>, Feats)> = vec![(keys.as_bytes().to_vec(), zero)];
+        for round in 0..ROUNDS {
+            let mut fixed: Vec<(f32, Vec<u8>, Feats)> = Vec::new();
+            for (k, ed) in &from {
+                for (nk, f) in Self::one_edit(k) {
+                    if !seen.insert(nk.clone()) {
+                        continue;
+                    }
+                    let mut ed = *ed;
+                    add(&mut ed, &f);
+                    ed[F::ED_AGAIN as usize] = round as f32;
+                    let Ok(k) = std::str::from_utf8(&nk) else { continue };
+                    let span = changed_span(keys.as_bytes(), &nk);
+                    let score = push(k, &[], true, &ed, false, Some(span));
+                    // shortcut: 두 번 틀린 어절은 통째 한글로만 본다. 영어가 섞인 이중 실수가 늘면 푼다
+                    for i in 1..if round > 0 { 1 } else { k.len() } {
+                        push(k, &[i], true, &ed, false, Some(span));
+                        push(k, &[i], false, &ed, false, Some(span));
+                    }
+                    fixed.push((score, nk, ed));
+                }
+            }
+            fixed.sort_by(|a, b| b.0.total_cmp(&a.0));
+            fixed.truncate(TWICE);
+            from = fixed.into_iter().map(|(_, k, ed)| (k, ed)).collect();
+        }
+        let mut v: Vec<Hyp> = out.into_values().collect();
+        v.sort_by(|a, b| b.score.total_cmp(&a.score));
+        v
+    }
+
+    /// 오타 채널이 되돌릴 수 있는 키 편집 하나씩.
+    fn one_edit(k: &[u8]) -> impl Iterator<Item = (Vec<u8>, Feats)> + '_ {
+        Self::one_step_pure3(k).into_iter().map(move |(nk, ed)| {
+            let mut f = [0.0; NF];
+            if ed[0] > 0.0 {
+                let lost = nk.iter().zip(k).any(|(n, o)| n.is_ascii_uppercase() && o.is_ascii_lowercase());
+                f[if lost { F::ED_LOST } else { F::ED_GAIN } as usize] = 1.0;
+            }
+            f[F::ED_CROSS as usize] = ed[1];
+            f[F::ED_SAME as usize] = ed[2];
+            f[F::ED_DUP as usize] = ed[3];
+            (nk, f)
+        })
+    }
+
+    /// 앞말과 모드를 보고서야 정해지는 특징.
+    fn context(&self, h: &Hyp, mode: Mode, prev: Option<(&str, Mode)>) -> Vec<(F, f32)> {
+        let mut out = Vec::with_capacity(3);
+        let start = h.start();
+        // 섞인 말(pr을)은 어느 모드에서 쳐도 반은 어긋난다. 지금 모드의 글자가 하나도 없을 때만 모드 착각이다
+        if mode != start && h.segs.len() == 1 {
+            out.push((if mode == Mode::Korean { F::MODE_KO } else { F::MODE_EN }, 1.0));
+        }
+        let Some((text, lang)) = prev else { return out };
+        if lang == start && h.segs.len() == 1 {
+            if lang == Mode::English {
+                let pmi = self.en_vocab.pair(&format!("{text} {}", h.text).to_ascii_lowercase());
+                if pmi.is_some() || self.en_vocab.contains_key(&format!("{text} ").to_ascii_lowercase()) {
+                    out.push(pmi.map_or((F::EN_PAIR_NO, 1.0), |v| (F::EN_PAIR, v)));
+                }
+            } else {
+                let stem = self.pair_stem(&h.text);
+                if self.ko_vocab.contains_key(&format!("{stem} ")) {
+                    let left = self.pair_stem(text);
+                    let tail = text.chars().rev().find(|c| c.is_alphanumeric()).map_or(String::new(), |c| format!("~{c}"));
+                    for (l, seen, unseen) in [(left, F::KO_PAIR, F::KO_PAIR_NO), (tail, F::KO_TAIL, F::KO_TAIL_NO)] {
+                        out.push(self.ko_vocab.pair(&format!("{l} {stem}")).map_or((unseen, 1.0), |v| (seen, v)));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// 이어진 어절들을 한 번에 푸는 빔 탐색. 앞 어절이 끝난 언어가 다음 어절의 모드다. 점수 순.
+    pub fn paths(&self, words: &[Vec<Hyp>], mode: Mode, prev: Option<&PrevWord>, w: &Feats, beam: usize) -> Vec<Path> {
+        let mut cur = vec![Path { picks: Vec::new(), feats: [0.0; NF], score: 0.0 }];
+        for (n, hyps) in words.iter().enumerate() {
+            let mut next = Vec::with_capacity(cur.len() * hyps.len());
+            for p in &cur {
+                let last = p.picks.last().map(|&i| &words[n - 1][i]);
+                let mode = last.map_or(mode, |h| h.end());
+                let prev = last.map(|h| (h.text.as_str(), h.end())).or(prev.map(|p| (p.text.as_str(), p.mode)));
+                for (i, h) in hyps.iter().enumerate() {
+                    let ctx = self.context(h, mode, prev);
+                    next.push((p, i, p.score + h.score - if h.literal == Some(mode) { 0.0 } else { CHANGE_COST } + ctx.iter().map(|&(f, v)| v * w[f as usize]).sum::<f32>(), ctx));
+                }
+            }
+            next.sort_by(|a, b| b.2.total_cmp(&a.2));
+            next.truncate(beam);
+            cur = next
+                .into_iter()
+                .map(|(p, i, score, ctx)| {
+                    let mut feats = p.feats;
+                    add(&mut feats, &hyps[i].feats);
+                    ctx.iter().for_each(|&(f, v)| feats[f as usize] += v);
+                    Path { picks: p.picks.iter().copied().chain([i]).collect(), feats, score }
+                })
+                .collect();
+        }
+        cur
+    }
+
+    fn recent_hyps(&self, keys: &str) -> Vec<Hyp> {
+        const PER_WORD: usize = 24;
+        let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, v)) = recent.iter().find(|(k, _)| k == keys) {
+            return v.clone();
+        }
+        let mut v = self.word_hyps(keys, &self.word_weights);
+        v.truncate(PER_WORD);
+        if recent.len() == 4 {
+            recent.remove(0);
+        }
+        recent.push((keys.to_string(), v.clone()));
+        v
+    }
+
+    fn solve(&self, words: &[&str], ctx: &AdvisorContext) -> (Vec<Vec<Hyp>>, Vec<Path>) {
+        const BEAM: usize = 16;
+        let hyps: Vec<Vec<Hyp>> = words.iter().map(|k| self.recent_hyps(k)).collect();
+        let paths = self.paths(&hyps, ctx.mode, ctx.prev_words.last(), &self.word_weights, BEAM);
+        (hyps, paths)
+    }
+
+    /// 이어진 어절들의 최종 판단. 친 그대로가 최선인 어절은 `None`. `ctx`는 첫 어절의 문맥이다.
+    pub fn decide(&self, words: &[&str], ctx: &AdvisorContext) -> Vec<Option<Suggestion>> {
+        // 한 글자만으로는 관사 a인지 글머리 ㅁ인지 알 수 없다. 두벌식에 없는 Shift 키(I)는 영어다
+        if words.len() == 1 && words[0].len() == 1 && words[0] != "I" {
+            return vec![None];
+        }
+        let (hyps, paths) = self.solve(words, ctx);
+        let Some(best) = paths.first() else { return vec![None; words.len()] };
+        best.picks
+            .iter()
+            .zip(&hyps)
+            .zip(words)
+            .enumerate()
+            .map(|(n, ((&i, hyps), keys))| {
+                let h = &hyps[i];
+                // 한영 키를 막 누른 사용자의 뜻이 모델보다 앞선다. 후보에서 미리 빼면 hello가 '되lo'가 된다
+                let against_user = ctx.manual_switch && n == 0 && h.segs.len() == 1 && h.start() != ctx.mode;
+                if against_user || h.literal == Some(ctx.mode) || self.is_guarded(keys, ctx.mode) {
+                    return None;
+                }
+                let reason = if h.segs.len() > 1 {
+                    SuggestionReason::MixedLang
+                } else if h.end() != ctx.mode {
+                    SuggestionReason::AutoLangSwitch
+                } else {
+                    SuggestionReason::TypoCorrection
+                };
+                Some(Suggestion {
+                    text: h.text.clone(),
+                    mode: h.end(),
+                    reason,
+                    score: 1.0,
+                    breakdown: ScoreBreakdown { detail: "OrotV6(word)".to_string(), ..Default::default() },
+                })
+            })
+            .collect()
+    }
+
+    /// 마지막 어절을 달리 읽은 해석과의 로그 확률비가 `HOLD_MARGIN`보다 작으면 다음 어절을 보고 정할 만하다.
+    pub fn is_ambiguous(&self, words: &[&str], ctx: &AdvisorContext) -> bool {
+        let Some(last) = words.last() else { return false };
+        if self.is_guarded(last, ctx.mode) {
+            return false;
+        }
+        let (hyps, paths) = self.solve(words, ctx);
+        let Some(best) = paths.first() else { return false };
+        if last.len() == 1 && hyps[words.len() - 1][best.picks[words.len() - 1]].literal != Some(ctx.mode) {
+            return true;
+        }
+        paths
+            .iter()
+            .find(|p| p.picks.last() != best.picks.last())
+            .is_some_and(|p| best.score - p.score < HOLD_MARGIN)
+    }
+
+    /// 점·빗금 뒤 영문 조각에 붙은 조사: `odp` → `o에`. 앞이 영어로 이어지고 있으므로 영어 + 한글인 해석만 받는다.
+    pub fn identifier_tail(&self, keys: &str) -> Option<String> {
+        if !keys.bytes().all(|b| b.is_ascii_alphabetic()) || self.is_guarded(keys, Mode::English) {
+            return None;
+        }
+        let words = [self.word_hyps(keys, &self.word_weights)];
+        let best = self.paths(&words, Mode::English, None, &self.word_weights, 1).pop()?;
+        let h = &words[0][best.picks[0]];
+        matches!(h.segs.as_slice(), [(SegKind::En, _), (SegKind::Ko, _)]).then(|| h.text.clone())
+    }
+
+    /// 띄어 쓴 키열을 통째로 읽는다 (평가·시험용).
+    pub fn read(&self, keys: &str, mode: Mode) -> String {
+        let words: Vec<&str> = keys.split(' ').collect();
+        let ctx = AdvisorContext { keys: &[], mode, manual_switch: false, prev_words: &[], app_profile: AppProfile::Normal };
+        let literal = |k: &str| if mode == Mode::Korean { keys_to_hangul(k).0 } else { k.to_string() };
+        let read = self.decide(&words, &ctx);
+        words.iter().zip(read).map(|(k, s)| s.map_or_else(|| literal(k), |s| s.text)).collect::<Vec<_>>().join(" ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_span_covers_what_changed() {
+        assert_eq!(changed_span(b"gkTek", b"gkTEk"), (3, 4));
+        assert_eq!(changed_span(b"dlqjss", b"dlqjs"), (4, 5)); // 지우기만 했으면 그 앞 글자
+        assert_eq!(changed_span(b"gkgldms", b"gkrgldms"), (2, 3));
+    }
+
+    #[test]
+    fn manual_switch_keeps_what_was_typed() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/model.orot");
+        let d = V6Decoder::load_from_path(path).expect("배포 모델");
+        let ctx = |mode| AdvisorContext { keys: &[], mode, manual_switch: true, prev_words: &[], app_profile: AppProfile::Normal };
+        for keys in ["hello", "github", "please"] {
+            assert!(d.decide(&[keys], &ctx(Mode::Korean))[0].is_none(), "{keys}");
+        }
+        assert!(d.decide(&["dkssudgktpdy"], &ctx(Mode::English))[0].is_none());
+    }
+
+    #[test]
+    fn shipped_model_reads_both_problems_at_once() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/model.orot");
+        let d = V6Decoder::load_from_path(path).expect("배포 모델");
+        let (ko, en) = (Mode::Korean, Mode::English);
+        for (mode, keys, want) in [
+            (en, "dkssudgktpdy", "안녕하세요"),
+            (ko, "hello", "hello"),
+            (ko, "prdmf", "pr을"),
+            (ko, "dltdjTdj", "있었어"),
+            (ko, "dlTdjTdj", "있었어"),
+            (en, "github", "github"),
+            (en, "front-enddptj", "front-end에서"),
+            (ko, "a new", "a new"),
+        ] {
+            assert_eq!(d.read(keys, mode), want, "{keys}");
+        }
+    }
+}

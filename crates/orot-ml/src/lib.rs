@@ -13,7 +13,7 @@ pub use types::{
     Advisor, AdvisorContext, AppProfile, Feedback, KeyStroke, Mode, PrevWord, ScoreBreakdown,
     Suggestion, SuggestionReason,
 };
-pub use v6::{SegKind, V6Decoder, V6Result};
+pub use v6::{SegKind, V6Decoder};
 
 #[cfg(test)]
 mod tests {

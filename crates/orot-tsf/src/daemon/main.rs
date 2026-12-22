@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use orot_advisor::{Model, ModelAdvisor};
-use orot_core::{Advisor, AdvisorContext, Feedback};
+use orot_core::{Advisor, AdvisorContext, Feedback, Mode, Suggestion, SuggestionReason};
 use orot_tsf::protocol::{decode_request, encode_response, Opts, Request, Response, ToggleKey};
 
 /// 사용자 설정 (`%APPDATA%\Orot\config.ini`). 설정 창, 트레이, 단축키가 함께 바꾼다.
@@ -161,19 +161,17 @@ impl Daemon {
 
     fn respond(&self, line: &str) -> Option<String> {
         let mut excluded = false;
-        let suggestion = match decode_request(line)? {
+        let mut reply = Response::default();
+        match decode_request(line)? {
             Request::Hello { app } => {
                 excluded = self.config().excluded.contains(&app);
-                None
             }
             Request::OpenMenu => {
                 #[cfg(windows)]
                 open_settings_menu();
-                None
             }
             Request::ToggleManual => {
                 self.update(|c| c.opts.manual_mode ^= true);
-                None
             }
             Request::WordEnd {
                 keys,
@@ -182,17 +180,30 @@ impl Daemon {
                 profile,
                 prev,
             } => {
-                let opts = self.config().opts;
-                let mut adv = self.advisor();
-                adv.auto_switch = opts.auto();
-                adv.typo_fix = opts.typo();
-                adv.on_word_end(&AdvisorContext {
+                reply.suggestion = self.ready_advisor().on_word_end(&AdvisorContext {
                     keys: &keys,
                     mode,
                     manual_switch,
                     prev_words: &prev,
                     app_profile: profile,
-                })
+                });
+            }
+            Request::Words { settle, words, mode, manual_switch, profile, prev } => {
+                let ctx = AdvisorContext { keys: &[], mode, manual_switch, prev_words: &prev, app_profile: profile };
+                let mut adv = self.ready_advisor();
+                if settle {
+                    reply.words = adv.on_words_end(&words, &ctx);
+                } else {
+                    reply.ambiguous = adv.is_ambiguous(&words, &ctx);
+                }
+            }
+            Request::Tail { keys } => {
+                reply.suggestion = self.ready_advisor().identifier_tail(&keys).map(|text| Suggestion {
+                    text,
+                    mode: Mode::Korean,
+                    reason: SuggestionReason::MixedLang,
+                    score: 1.0,
+                });
             }
             Request::Reverted {
                 keys,
@@ -215,13 +226,19 @@ impl Daemon {
                     }
                 });
                 self.save_personal(&adv);
-                None
             }
-        };
-        Some(encode_response(&Response {
-            opts: Opts { excluded, ..self.config().opts },
-            suggestion,
-        }))
+        }
+        reply.opts = Opts { excluded, ..self.config().opts };
+        Some(encode_response(&reply))
+    }
+
+    /// 지금 설정을 반영한 조언자
+    fn ready_advisor(&self) -> MutexGuard<'_, ModelAdvisor> {
+        let opts = self.config().opts;
+        let mut adv = self.advisor();
+        adv.auto_switch = opts.auto();
+        adv.typo_fix = opts.typo();
+        adv
     }
 }
 
@@ -275,7 +292,7 @@ fn is_newer_version(cand: &str, cur: &str) -> bool {
     false
 }
 
-/// Windows 10/11 내장 `curl.exe`로 `model-v6.*` 릴리즈를 확인해 무중단 핫스왑한다.
+/// Windows 10/11 내장 `curl.exe`로 `model-v16.*` 릴리즈를 확인해 무중단 핫스왑한다.
 #[cfg(windows)]
 fn check_and_hotswap_model(daemon: Arc<Daemon>) {
     use std::os::windows::process::CommandExt;
@@ -309,10 +326,10 @@ fn check_and_hotswap_model(daemon: Arc<Daemon>) {
         .map(|m| m.version().to_string())
         .unwrap_or_default();
 
-    // JSON에서 `"tag_name":"model-v6.X"` 이후 나오는 `"browser_download_url":"...model.orot"` 추출
+    // JSON에서 `"tag_name":"model-v16.X"` 이후 나오는 `"browser_download_url":"...model.orot"` 추출
     let mut best: Option<(String, String)> = None;
     for chunk in body.split("\"tag_name\"") {
-        let Some(q1) = chunk.find("\"model-v6.") else {
+        let Some(q1) = chunk.find("\"model-v16.") else {
             continue;
         };
         let rest = &chunk[q1 + 1..];
@@ -757,7 +774,7 @@ fn main() {
     #[cfg(windows)]
     {
         spawn_tray_thread(Arc::clone(&daemon), open_settings);
-        // 시작 15초 후 백그라운드에서 최신 호환 모델(`model-v6.*`) 1회 확인 & 자동 핫스왑
+        // 시작 15초 후 백그라운드에서 최신 호환 모델(`model-v16.*`) 1회 확인 & 자동 핫스왑
         let bg = Arc::clone(&daemon);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(15));
@@ -779,6 +796,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use orot_core::{KeyEvent, KeyStroke};
 
     const SHIPPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/model.orot");
 
@@ -814,6 +832,23 @@ mod tests {
         assert_eq!(opts(&d, "W\t0d0k\t0\t0\t0\n"), Opts::default());
         assert!(opts(&d, "T\n").manual_mode);
         assert_eq!(d.respond("garbage"), None);
+    }
+
+    /// DLL과 데몬을 실제 모델로 이어 본다. 여러 어절을 함께 보고 정한다.
+    #[test]
+    fn client_and_daemon_settle_words_together() {
+        static D: std::sync::OnceLock<Daemon> = std::sync::OnceLock::new();
+        D.get_or_init(|| daemon(Some(Model::load_from_path(SHIPPED).unwrap()), Config::default()));
+        for (keys, want) in [("a book ", "a book "), ("dkssud gktpdy ", "안녕 하세요 ")] {
+            let mut c = orot_tsf::client::Client::new(|l| D.get()?.respond(l));
+            let mut got = String::new();
+            for ch in keys.chars() {
+                let ev = if ch == ' ' { KeyEvent::Space } else { KeyEvent::Letter(KeyStroke::new(ch, false)) };
+                got += &c.handle_key(ev).commit.unwrap_or_default();
+            }
+            got += &c.handle_key(KeyEvent::Enter).commit.unwrap_or_default();
+            assert_eq!(got, want);
+        }
     }
 
     #[test]
