@@ -19,10 +19,12 @@
   // 스타일 수치도 빌더의 FACES와 같다
   const styleOf = (bold, italic) => ({ grow: 0, strike: bold ? 18 : 0, turn: italic ? 6 : 0 });
 
+  // 데이터에도 이 파일의 ?v=를 붙인다: 브라우저에 남은 옛 데이터가 새 코드와 섞이면 멈춘다
+  const VER = new URL(document.currentScript.src).search;
   const cache = {};
   const load = (sets, face) => {
     const name = `Orot${sets}-${face}`;
-    return cache[name] ??= fetch(`assets/fonts/${name}.json`).then((r) => {
+    return cache[name] ??= fetch(`assets/fonts/${name}.json${VER}`).then((r) => {
       if (!r.ok) throw new Error(name);
       return r.json();
     }).catch((e) => { delete cache[name]; throw e; });
@@ -320,7 +322,7 @@
     set(next) {                              // {sets, name, bold, italic}
       const first = !face;
       face = { ...next };
-      const fail = () => { $('st-say').textContent = t('활자 데이터를 받지 못했습니다. 새로 고쳐 주세요.', 'Could not load the slug data. Please reload.'); };
+      const fail = (e) => { console.error(e); $('st-say').textContent = t('활자 데이터를 받지 못했습니다. 새로 고쳐 주세요.', 'Could not load the slug data. Please reload.'); };
       const ready = setupStrike(!first).catch(fail);
       drawDuel().catch(fail);
       drawMix().catch(fail);
