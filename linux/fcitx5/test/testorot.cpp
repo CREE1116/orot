@@ -102,11 +102,12 @@ static void run(Instance *instance, bool model) {
         expect("갤럭시S ");
         type("roffjrtlS");
         FCITX_ASSERT(send(space));
-        FCITX_ASSERT(send(lang)); // 영어로 끝난 낱말 뒤는 영문이므로 되돌린다
     }
 
-    // 한/영 전환은 모델이 없어도 된다
-    FCITX_ASSERT(send(lang));
+    // 한/영 전환은 모델이 없어도 된다. 모델이 있으면 갤럭시S 뒤라 이미 영문이다
+    if (!model) {
+        FCITX_ASSERT(send(lang));
+    }
     if (model) {
         expect("hello ");
         type("hello");
