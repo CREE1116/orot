@@ -713,6 +713,18 @@ pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
     else {
         return E_FAIL;
     };
+    // 입력기 목록(Win+Space)에 보일 아이콘. DLL에는 아이콘 리소스가 없다.
+    let dll = PathBuf::from(String::from_utf16_lossy(&path_buf[..len]));
+    let icon: Vec<u16> = dll
+        .ancestors()
+        .skip(1)
+        .take(2)
+        .map(|d| d.join("Orot.ico"))
+        .find(|p| p.exists())
+        .unwrap_or(dll.clone())
+        .to_string_lossy()
+        .encode_utf16()
+        .collect();
     let desc: Vec<u16> = "오롯 (Orot)".encode_utf16().collect();
     if profiles
         .RegisterProfile(
@@ -720,7 +732,7 @@ pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
             LANGID_KO_KR,
             &GUID_OROT_PROFILE_KO,
             &desc,
-            &path_buf[..len],
+            &icon,
             0,
             None,
             0,

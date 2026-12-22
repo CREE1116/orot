@@ -18,6 +18,7 @@ if errorlevel 1 (
 )
 
 taskkill /F /IM orot-daemon.exe >nul 2>&1
+if exist "%~dp0Orot.ico" copy /Y "%~dp0Orot.ico" "%DST%\Orot.ico" >nul
 
 if exist "%~dp0model.orot" (
     copy /Y "%~dp0model.orot" "%DST%\model.orot" >nul

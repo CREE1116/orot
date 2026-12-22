@@ -60,6 +60,8 @@ pub enum Request {
     Hello,
     /// 자동/수동 모드 전환 (한/영 2연타)
     ToggleManual,
+    /// 설정 메뉴를 커서 위치에 띄운다
+    OpenMenu,
     WordEnd {
         keys: Vec<KeyStroke>,
         mode: Mode,
@@ -147,6 +149,7 @@ pub fn encode_request(req: &Request) -> String {
     match req {
         Request::Hello => "H\n".into(),
         Request::ToggleManual => "T\n".into(),
+        Request::OpenMenu => "O\n".into(),
         Request::WordEnd {
             keys,
             mode,
@@ -187,6 +190,7 @@ pub fn decode_request(line: &str) -> Option<Request> {
     match parts.as_slice() {
         ["H"] => Some(Request::Hello),
         ["T"] => Some(Request::ToggleManual),
+        ["O"] => Some(Request::OpenMenu),
         ["W", keys, m, manual, profile, prev @ ..] if prev.len() % 2 == 0 => {
             Some(Request::WordEnd {
                 keys: decode_keys(keys)?,
@@ -266,6 +270,7 @@ mod tests {
         for req in [
             Request::Hello,
             Request::ToggleManual,
+            Request::OpenMenu,
             Request::WordEnd {
                 keys: keys.clone(),
                 mode: Mode::English,

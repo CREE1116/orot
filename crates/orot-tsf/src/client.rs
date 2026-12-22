@@ -125,6 +125,10 @@ impl Client {
         self.apply_opts();
     }
 
+    pub fn open_menu(&mut self) {
+        self.engine.advisor_mut().ask(&Request::OpenMenu);
+    }
+
     fn apply_opts(&mut self) {
         let esc = self.engine.advisor().opts.esc_to_english;
         self.engine.set_esc_to_english(esc);

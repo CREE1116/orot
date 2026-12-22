@@ -98,6 +98,11 @@ impl Daemon {
     fn respond(&self, line: &str) -> Option<String> {
         let suggestion = match decode_request(line)? {
             Request::Hello => None,
+            Request::OpenMenu => {
+                #[cfg(windows)]
+                open_settings_menu();
+                None
+            }
             Request::ToggleManual => {
                 self.opts.manual_mode.fetch_xor(true, Ordering::Relaxed);
                 self.opts.save();
@@ -304,6 +309,72 @@ fn check_and_hotswap_model(daemon: Arc<Daemon>) {
 
 #[cfg(windows)]
 static TRAY: std::sync::OnceLock<Arc<Daemon>> = std::sync::OnceLock::new();
+/// 트레이 창 핸들. 0이면 아직 없다.
+#[cfg(windows)]
+static TRAY_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+#[cfg(windows)]
+const WM_TRAY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+
+/// 작업 표시줄의 가/A를 우클릭했을 때 트레이와 같은 설정 메뉴를 커서 위치에 띄운다.
+#[cfg(windows)]
+fn open_settings_menu() {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_RBUTTONUP};
+    let hwnd = TRAY_HWND.load(Ordering::Relaxed);
+    if hwnd != 0 {
+        let _ = unsafe {
+            PostMessageW(HWND(hwnd as *mut _), WM_TRAY, WPARAM(0), LPARAM(WM_RBUTTONUP as isize))
+        };
+    }
+}
+
+/// `orot-daemon.exe` 옆의 `Orot.ico`. 없으면 기본 아이콘.
+#[cfg(windows)]
+unsafe fn tray_icon() -> windows::Win32::UI::WindowsAndMessaging::HICON {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, LoadIconW, LoadImageW, HICON, IDI_APPLICATION, IMAGE_ICON,
+        LR_LOADFROMFILE, SM_CXSMICON, SM_CYSMICON,
+    };
+    use std::os::windows::ffi::OsStrExt;
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| {
+            let path: Vec<u16> =
+                exe.with_file_name("Orot.ico").as_os_str().encode_wide().chain([0]).collect();
+            LoadImageW(
+                None,
+                PCWSTR(path.as_ptr()),
+                IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+                LR_LOADFROMFILE,
+            )
+            .ok()
+        })
+        .map(|h| HICON(h.0))
+        .unwrap_or_else(|| LoadIconW(None, IDI_APPLICATION).unwrap_or_default())
+}
+
+#[cfg(windows)]
+unsafe fn add_tray_icon(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::Shell::{
+        Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NOTIFYICONDATAW,
+    };
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+        uCallbackMessage: WM_TRAY,
+        hIcon: tray_icon(),
+        ..Default::default()
+    };
+    for (d, s) in nid.szTip.iter_mut().zip("오롯 · 클릭하면 설정".encode_utf16()) {
+        *d = s;
+    }
+    let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+}
 
 #[cfg(windows)]
 fn spawn_tray_thread(daemon: Arc<Daemon>) {
@@ -314,19 +385,20 @@ fn spawn_tray_thread(daemon: Arc<Daemon>) {
         use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows::Win32::UI::Shell::{
-            Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
-            NOTIFYICONDATAW,
+            Shell_NotifyIconW, NIM_DELETE, NOTIFYICONDATAW,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-            DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, PostQuitMessage,
+            DispatchMessageW, GetCursorPos, GetMessageW, PostQuitMessage,
             RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
-            IDI_APPLICATION, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
-            TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY, WM_RBUTTONUP,
+            RegisterWindowMessageW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
+            TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP,
             WNDCLASSW, WINDOW_EX_STYLE, WINDOW_STYLE,
         };
 
-        const WM_TRAY: u32 = WM_APP + 1;
+        /// 탐색기가 다시 시작되면 오는 메시지. 그때 아이콘을 다시 넣지 않으면 사라진 채로 남는다.
+        static TASKBAR_CREATED: std::sync::atomic::AtomicU32 =
+            std::sync::atomic::AtomicU32::new(0);
         const ID_AUTO_MODE: usize = 1001;
         const ID_AUTO_SWITCH: usize = 1002;
         const ID_TYPO_FIX: usize = 1003;
@@ -341,7 +413,11 @@ fn spawn_tray_thread(daemon: Arc<Daemon>) {
             lparam: LPARAM,
         ) -> LRESULT {
             match msg {
-                WM_TRAY if lparam.0 as u32 == WM_RBUTTONUP => {
+                m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+                    add_tray_icon(hwnd);
+                    LRESULT(0)
+                }
+                WM_TRAY if matches!(lparam.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP) => {
                     if let (Ok(hmenu), Some(opts)) = (CreatePopupMenu(), TRAY.get().map(|d| &d.opts)) {
                         let auto_mode = !opts.manual_mode.load(Ordering::Relaxed);
                         let f_auto = if auto_mode { MF_CHECKED } else { MF_UNCHECKED };
@@ -460,6 +536,7 @@ fn spawn_tray_thread(daemon: Arc<Daemon>) {
                 ..Default::default()
             };
             RegisterClassW(&wc);
+            TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
             let Ok(hwnd) = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class_name,
@@ -477,29 +554,14 @@ fn spawn_tray_thread(daemon: Arc<Daemon>) {
                 return;
             };
 
-            let mut tip = [0u16; 128];
-            let tip_src: Vec<u16> = "오롯 (Orot) · 우클릭으로 설정".encode_utf16().collect();
-            let n = tip_src.len().min(tip.len() - 1);
-            tip[..n].copy_from_slice(&tip_src[..n]);
-
-            let mut nid = NOTIFYICONDATAW {
-                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                hWnd: hwnd,
-                uID: 1,
-                uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
-                uCallbackMessage: WM_TRAY,
-                hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
-                szTip: tip,
-                ..Default::default()
-            };
-            let _ = Shell_NotifyIconW(NIM_ADD, &mut nid);
+            TRAY_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+            add_tray_icon(hwnd);
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).into() {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            let _ = Shell_NotifyIconW(NIM_DELETE, &mut nid);
         }
     });
 }

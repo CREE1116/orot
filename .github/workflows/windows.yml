@@ -98,6 +98,7 @@ jobs:
         with:
           name: orot-windows-x64
           path: |
+            windows/Orot.ico
             target/installer/OrotIM-*-windows-x64-setup.exe
             target/release/orot_tsf.dll
             target/i686-pc-windows-msvc/release/orot_tsf.dll

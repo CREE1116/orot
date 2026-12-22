@@ -20,11 +20,11 @@ use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_R
 use windows::Win32::UI::TextServices::{
     ITfLangBarItem, ITfLangBarItemButton, ITfLangBarItemButton_Impl, ITfLangBarItemSink,
     ITfLangBarItem_Impl, ITfMenu, ITfSource, ITfSource_Impl, TfLBIClick, GUID_LBI_INPUTMODE,
-    TF_LANGBARITEMINFO, TF_LBI_CLK_LEFT, TF_LBI_ICON, TF_LBI_STYLE_BTN_BUTTON,
+    TF_LANGBARITEMINFO, TF_LBI_CLK_LEFT, TF_LBI_CLK_RIGHT, TF_LBI_ICON, TF_LBI_STYLE_BTN_BUTTON,
     TF_LBI_STYLE_SHOWNINTRAY, TF_LBI_TEXT, TF_LBI_TOOLTIP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, GetSystemMetrics, HICON, ICONINFO, SM_CXSMICON,
+    AllowSetForegroundWindow, CreateIconIndirect, GetSystemMetrics, ASFW_ANY, HICON, ICONINFO, SM_CXSMICON,
 };
 
 /// 표시 상태. 입력 서비스와 버튼이 함께 쓴다.
@@ -91,9 +91,9 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
 
     fn GetTooltipString(&self) -> windows::core::Result<BSTR> {
         Ok(BSTR::from(if self.indicator.english.get() {
-            "오롯: 영문"
+            "오롯: 영문 (우클릭: 설정)"
         } else {
-            "오롯: 한글"
+            "오롯: 한글 (우클릭: 설정)"
         }))
     }
 }
@@ -113,6 +113,14 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
                 });
                 if let Some(mode) = mode {
                     self.indicator.show(mode);
+                }
+            });
+        } else if click == TF_LBI_CLK_RIGHT {
+            guarded((), || {
+                // 데몬이 띄운 메뉴가 앞으로 나올 수 있게 전경 권한을 넘긴다
+                let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+                if let Ok(mut c) = self.client.try_borrow_mut() {
+                    c.open_menu();
                 }
             });
         }
