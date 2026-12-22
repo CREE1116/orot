@@ -16,7 +16,7 @@
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     })();
   </script>
-  <link rel="stylesheet" href="assets/fonts/fonts.css?v=151" />
+  <link rel="stylesheet" href="assets/fonts/fonts.css?v=152" />
   <link rel="stylesheet" href="styles.css?v=20" />
   <style>
     .sec { scroll-margin-top: 90px; }
@@ -114,11 +114,18 @@
     #mx-ink { color: var(--ink); }
     #mx-bone { color: var(--ribbon); }
     #mx-bone .slug { stroke: none; }
-    .mx-body { fill: none; stroke: var(--ribbon); stroke-width: 2; opacity: 0.55; }
-    .mx-from { stroke-dasharray: 8 8; }
-    .mx-hammer { fill: var(--ribbon-soft); }
-    .mx-arc { stroke-width: 7; }
-    .mx-dot { fill: var(--ribbon); }
+    .mx-from, .mx-cross { fill: none; stroke: var(--ribbon); stroke-width: 2.5; opacity: 0.55; }
+    .mx-from { stroke-dasharray: 9 9; }
+    .mx-arc { fill: none; stroke: var(--ribbon); stroke-width: 9; }
+    #mx-head .mx-from, .mx-cross { stroke-width: 7; stroke-dasharray: none; }
+    #mx-head .mx-arc { stroke-width: 26; }
+    .mx-arm { fill: var(--rule-strong); }
+    .mx-block { fill: var(--paper); stroke: var(--ink-3); stroke-width: 8; }
+    .mx-up { color: var(--ribbon); }
+    .mx-stage { display: grid; grid-template-columns: 3.4fr 1fr; align-items: center; }
+    .mx-stage figure { margin: 0; padding: 14px 16px 12px 0; }
+    .mx-stage figcaption { font-size: 13.5px; color: var(--ink-2); text-align: center; }
+    .mx-stage figure svg { max-height: 350px; }
     .mx-line { fill: none; stroke: var(--ink-3); stroke-width: 2.5; }
     .mx-num { fill: var(--ink-2); font: 26px var(--font); font-variant-numeric: tabular-nums; }
     .knobs { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--rule); }
@@ -445,29 +452,35 @@
         <div class="sec-head">
           <div class="sec-num" data-i18n="k3">볼드와 기울임</div>
           <div>
-            <h2 data-i18n="mx_t">두 번 치면 볼드, 해머가 기울면 기울임.</h2>
-            <p data-i18n="mx_p">가는 뼈대에 고르게 살을 붙인 것이 기본 굵기입니다. 볼드는 같은 활자를 살짝 비껴 한 번 더 친 것뿐입니다. 그래서 세로획만 굵어집니다. 기울임은 해머를 기울여 칩니다. 옆으로 밀어 눕힌 글자가 아니라서 가로획도 함께 기웁니다.</p>
+            <h2 data-i18n="mx_t">두 번 치면 볼드, 헤드가 기울면 기울임.</h2>
+            <p data-i18n="mx_p">가는 뼈대에 고르게 살을 붙인 것이 기본 굵기입니다. 볼드는 같은 활자를 살짝 비껴 한 번 더 친 것뿐입니다. 그래서 세로획만 굵어집니다. 기울임은 활자가 새겨진 헤드를 기울여 칩니다. 옆으로 밀어 눕힌 글자가 아니라서 가로획도 함께 기웁니다.</p>
           </div>
         </div>
         <div class="lab">
+          <div class="mx-stage">
           <svg id="mx-svg" viewBox="-90 -10 1100 910" style="max-height:440px" role="img" aria-label="뼈대에 살을 붙이고 겹쳐 치고 돌린 활자" data-i18n-label="mx_label">
             <g id="mx-ink" transform="matrix(1 0 0 -1 0 860)"></g>
             <g id="mx-bone" transform="matrix(1 0 0 -1 0 860)"></g>
             <g id="mx-rule"></g>
           </svg>
+            <figure>
+              <svg viewBox="-560 -1110 1120 2560" role="img" aria-label="글자가 위아래로 둘 새겨진 헤드가 기우는 모습" data-i18n-label="mx_hl"><g id="mx-head" transform="matrix(1 0 0 -1 0 0)"></g></svg>
+              <figcaption data-i18n="mx_hc">활자대의 헤드. 붉은 글자가 시프트</figcaption>
+            </figure>
+          </div>
           <div class="lab-bar">
             <div class="seg" id="mx-preset" role="group" aria-label="스타일" data-i18n-label="pick_style">
               <button type="button" data-v="regular" data-i18n="regular">기본</button><button type="button" data-v="bold" data-i18n="bold">볼드</button><button type="button" data-v="italic" data-i18n="italic">기울임</button><button type="button" data-v="bolditalic" data-i18n="bolditalic">볼드 기울임</button>
             </div>
             <div class="seg" id="mx-word" role="group" aria-label="낱말" data-i18n-label="mx_words">
-              <button type="button" data-v="활자" aria-pressed="true">활자</button><button type="button" data-v="뿌리" aria-pressed="false">뿌리</button><button type="button" data-v="오롯이" aria-pressed="false">오롯이</button>
+              <button type="button" data-v="글밭" aria-pressed="true">글밭</button><button type="button" data-v="뿌리" aria-pressed="false">뿌리</button><button type="button" data-v="오롯이" aria-pressed="false">오롯이</button>
             </div>
-            <button type="button" class="toggle-pill active" id="mx-bones" aria-pressed="true" data-i18n="mx_bones">뼈대와 해머 보기</button>
+            <button type="button" class="toggle-pill active" id="mx-bones" aria-pressed="true" data-i18n="mx_bones">뼈대와 원래 자리 보기</button>
           </div>
           <div class="knobs">
             <label><strong><span data-i18n="mx_k1">살 붙이기</span><span id="mx-grow-v"></span></strong><input id="mx-grow" type="range" min="-11" max="12" step="0.1" /><span data-i18n="mx_d1">활자를 깎을 때 정하는 굵기입니다. 0이 기본이고, 왼쪽 끝은 뼈대만 남은 상태입니다. 볼드에서도 바뀌지 않습니다.</span></label>
             <label><strong><span data-i18n="mx_k2">겹쳐치기</span><span id="mx-strike-v"></span></strong><input id="mx-strike" type="range" min="0" max="40" step="0.5" /><span data-i18n="mx_d2">종이를 이만큼 옮겨 같은 활자를 또 칩니다. 글자 폭은 그대로입니다.</span></label>
-            <label><strong><span data-i18n="mx_k3">해머 기울이기</span><span id="mx-turn-v"></span></strong><input id="mx-turn" type="range" min="0" max="20" step="0.1" /><span data-i18n="mx_d3">활자는 해머 끝이나 아래에 붙어 있어 제자리에서 돌지 않습니다. 해머 중심을 축으로 호를 그려, 초성은 오른쪽으로 받침은 왼쪽으로 옮겨 찍힙니다.</span></label>
+            <label><strong><span data-i18n="mx_k3">헤드 기울이기</span><span id="mx-turn-v"></span></strong><input id="mx-turn" type="range" min="0" max="20" step="0.1" /><span data-i18n="mx_d3">활자대 끝의 헤드에는 글자가 위아래로 둘 새겨져 있고, 위 글자는 시프트로 칩니다. 헤드가 기울면 위 글자는 오른쪽, 아래 글자는 왼쪽으로 밀려서 받침마다 어긋나는 정도가 다릅니다.</span></label>
           </div>
         </div>
       </div>
@@ -612,8 +625,8 @@ Google에서 찾은 값 · 「한글 타자기」 `Orot`</textarea>
   </footer>
 
   <script src="typewriter.js?v=2"></script>
-  <script src="assets/fonts/fonts.js?v=151"></script>
-  <script src="font-lab.js?v=2"></script>
-  <script src="font-page.js?v=2"></script>
+  <script src="assets/fonts/fonts.js?v=152"></script>
+  <script src="font-lab.js?v=3"></script>
+  <script src="font-page.js?v=3"></script>
 </body>
 </html>
