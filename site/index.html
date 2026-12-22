@@ -16,8 +16,7 @@
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     })();
   </script>
-  <link rel="stylesheet" href="assets/fonts/fonts.css?v=153" />
-  <link rel="stylesheet" href="styles.css?v=21" />
+  <link rel="stylesheet" href="styles.css?v=22" />
 </head>
 <body>
 
@@ -29,7 +28,7 @@
       </a>
       <div class="nav-right">
         <a class="nav-link current" href="index.html" data-i18n="nav_ime">입력기</a>
-        <a class="nav-link" href="font.html" data-i18n="nav_font">서체</a>
+        <a class="nav-link" href="https://cree1116.github.io/orot-fonts/" data-i18n="nav_font">서체</a>
         <a class="nav-link hide-sm" href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer">GitHub</a>
         <button type="button" class="theme-btn" id="theme-btn" onclick="toggleTheme()" aria-label="Toggle dark mode" title="라이트/다크"></button>
         <div class="lang-toggle" role="group" aria-label="Language">
@@ -61,7 +60,7 @@
           <div class="hero-cta">
             <button type="button" class="btn btn-ribbon" onclick="focusPlayground()" data-i18n="cta_try">지금 직접 쳐보기</button>
             <a class="btn btn-outline" href="#install" data-i18n="cta_install">설치하기</a>
-            <a class="btn btn-outline" href="font.html" data-i18n="cta_font">오롯 서체 보기 →</a>
+            <a class="btn btn-outline" href="https://cree1116.github.io/orot-fonts/" data-i18n="cta_font">오롯 서체 보기 →</a>
           </div>
         </div>
 
@@ -268,14 +267,10 @@
         <div class="font-spotlight">
           <div>
             <div class="sp-kicker">오롯세벌 · 오롯네벌 · SIL OFL 1.1</div>
-            <h2 class="sp-title" data-i18n="sp_title">글자에도 호흡이<br>있습니다.</h2>
-            <p class="sp-desc" data-i18n="sp_desc">
-              활자가 늘 같은 자리에 찍히는 타자기의 규칙으로 명조, 슬래브, 송명, 고딕을 다시 만들었습니다. 3벌식과 4벌식, 볼드와 기울임까지 무료로 나눕니다.
-            </p>
+            <h2 class="sp-title" data-i18n="sp_title">타자기,<br>오롯이.</h2>
+            <p class="sp-desc" data-i18n="sp_desc">한글 타자기 서체. 무료입니다.</p>
             <div class="hero-cta">
-              <a class="btn btn-light" href="font.html" data-i18n="sp_cta">오롯 서체 구경하기 →</a>
-              <a class="btn btn-outline" style="color:inherit;border-color:rgba(255,255,255,0.28);" href="assets/fonts/OrotSebeol-Serif.zip" download data-i18n="sp_dl">3벌식 명조 ZIP</a>
-              <a class="btn btn-outline" style="color:inherit;border-color:rgba(255,255,255,0.28);" href="assets/fonts/OrotNebeol-Serif.zip" download data-i18n="sp_dl4">4벌식 명조 ZIP</a>
+              <a class="btn btn-light" href="https://cree1116.github.io/orot-fonts/" data-i18n="sp_cta">오롯 서체 구경하기 →</a>
             </div>
           </div>
           <div class="sp-preview">
@@ -348,7 +343,7 @@ brew install --cask orot</pre>
             </div>
             <div class="dev-links">
               <a href="https://github.com/CREE1116/orot/releases/latest" target="_blank" rel="noreferrer">최신 릴리즈 (macOS · Windows)</a>
-              <a href="font.html">Orot 서체 페이지</a>
+              <a href="https://cree1116.github.io/orot-fonts/">오롯 서체 사이트</a>
               <a href="https://github.com/CREE1116/orot/blob/master/docs/ARCHITECTURE.md" target="_blank" rel="noreferrer">ARCHITECTURE.md</a>
               <a href="https://github.com/CREE1116/orot/blob/master/docs/OROT_FORMAT.md" target="_blank" rel="noreferrer">OROT_FORMAT.md</a>
               <a href="https://github.com/CREE1116/orot/blob/master/docs/DESIGN.md" target="_blank" rel="noreferrer">DESIGN.md</a>
@@ -363,7 +358,7 @@ brew install --cask orot</pre>
   <footer class="footer">
     <div class="wrap footer-inner">
       <div>© 2026 Orot (오롯)</div>
-      <div><a href="font.html">Orot 서체 (오롯세벌 · 오롯네벌 · 직결)</a> · 100% Local · Zero Telemetry · Open Source</div>
+      <div><a href="https://cree1116.github.io/orot-fonts/">Orot 서체 (오롯세벌 · 오롯네벌 · 직결)</a> · 100% Local · Zero Telemetry · Open Source</div>
     </div>
   </footer>
 
@@ -456,11 +451,9 @@ brew install --cask orot</pre>
         f3_d: '한글 모드 백틱(`), ESC 영문 복귀, 짧은 탭 한/영 전환 등 치는 손의 습관을 헤아립니다. (일부 키 옵션은 macOS 우선 지원)',
         f4_t: 'macOS 일렉트론 끝 글자 깨짐 완화',
         f4_d: '디스코드·슬랙·노션에서 스페이스와 엔터 직전 조합을 동기 확정해 끝 글자 중복(“들어갈게요요”)과 자음 분리를 줄입니다.',
-        sp_title: '글자에도 호흡이<br>있습니다.',
-        sp_desc: '활자가 늘 같은 자리에 찍히는 타자기의 규칙으로 명조, 슬래브, 송명, 고딕을 다시 만들었습니다. 3벌식과 4벌식, 볼드와 기울임까지 무료로 나눕니다.',
+        sp_title: '타자기,<br>오롯이.',
+        sp_desc: '한글 타자기 서체. 무료입니다.',
         sp_cta: '오롯 서체 구경하기 →',
-        sp_dl: '3벌식 명조 ZIP',
-        sp_dl4: '4벌식 명조 ZIP',
         inst_title: '지금 책상 위에 놓기',
         inst_sub: 'macOS와 Windows를 바로 지원합니다. Linux는 같은 Rust 코어 위에서 준비 중입니다.',
         tab_linux: 'Linux (예정)',
@@ -523,11 +516,9 @@ brew install --cask orot</pre>
         f3_d: 'Backtick (`) in Korean mode, ESC to English, and instant tap switching (select key options launch on macOS first).',
         f4_t: 'macOS Electron-safe final commit',
         f4_d: 'Synchronously commits composition before Space/Enter in Discord, Slack, and Notion to prevent duplicated final syllables.',
-        sp_title: 'Letters that<br>breathe.',
-        sp_desc: 'Serif, Slab, Song and Sans, rebuilt under the typewriter rule that every slug always strikes the same spot. 3-set and 4-set, with bold and italic, free under SIL OFL 1.1.',
+        sp_title: '타자기,<br>오롯이.',
+        sp_desc: 'Hangul typefaces that look typed on a real typewriter. Free.',
         sp_cta: 'Explore Orot Typefaces →',
-        sp_dl: '3-set Serif ZIP',
-        sp_dl4: '4-set Serif ZIP',
         inst_title: 'Put Orot on your desk',
         inst_sub: 'Available now for macOS and Windows; Linux is on the way on the same Rust core.',
         tab_linux: 'Linux (Planned)',

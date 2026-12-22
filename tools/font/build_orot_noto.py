@@ -546,15 +546,15 @@ def build_orot_font(src: TTFont, style: str, out_ttf: str, out_woff2: str):
         "copyright": "Copyright 2026 Orot Project. Derived from Noto Serif KR (Copyright 2017-2024 Adobe / Google), licensed under SIL OFL 1.1.",
         "familyName": family,
         "styleName": "Regular",
-        "uniqueFontIdentifier": f"{ps_name}-1.500",
+        "uniqueFontIdentifier": f"{ps_name}-1.600",
         "fullName": f"{family} Regular",
-        "version": "Version 1.500",
+        "version": "Version 1.600",
         "psName": ps_name,
         "description": desc_ko,
         "licenseDescription": "SIL Open Font License, Version 1.1",
         "licenseInfoURL": "https://openfontlicense.org",
     })
-    fb.font["head"].fontRevision = 1.500
+    fb.font["head"].fontRevision = 1.600
     fb.setupOS2(
         version=4,
         sTypoAscender=ASCENT,

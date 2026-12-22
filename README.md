@@ -11,7 +11,7 @@
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
 [![Release](https://img.shields.io/badge/Release-v0.6.5-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
 [![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(시험판)-242422?style=for-the-badge)](#지원-플랫폼)
-[![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot/font.html)
+[![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot-fonts/)
 
 <b>한국어</b> · <a href="README.en.md">English</a> &nbsp;|&nbsp;
 <a href="#한눈에-보기">시연</a> ·
@@ -155,9 +155,9 @@ Fcitx5 애드온을 소스에서 빌드해 설치합니다. 방법은 [linux/REA
 
 ## 오롯 서체
 
-타자기처럼 활자가 늘 같은 자리에 찍히는 규칙으로 만든 한글 서체 **오롯세벌**(3벌식)과 **오롯네벌**(4벌식)을 **SIL OFL 1.1**로 함께 공개합니다. 명조(Serif), 슬래브(Slab), 송명(Song), 고딕(Sans)마다 기본, 볼드, 기울임, 볼드 기울임이 있고, 직접 그린 직결 고딕 **Orot Direct**도 있습니다. 한글 11,172자를 모두 담은 웹폰트 하나가 24~42 KB입니다.
+타자기처럼 활자가 늘 같은 자리에 찍히는 규칙으로 만든 한글 서체 **오롯세벌**(3벌식)과 **오롯네벌**(4벌식)을 **SIL OFL 1.1**로 함께 공개합니다. 명조(Serif), 슬래브(Slab), 송명(Song), 고딕(Sans)마다 기본, 볼드, 기울임, 볼드 기울임이 있고, 칠 때마다 잉크가 번졌다 말라 가고 활자가 흔들리기도 하는 **잉크 서체**와 직접 그린 직결 고딕 **Orot Direct**도 있습니다. 한글 11,172자를 모두 담은 웹폰트 하나가 24~42 KB입니다.
 
-👉 [오롯 서체 시편 & 다운로드 (`cree1116.github.io/orot/font.html`)](https://cree1116.github.io/orot/font.html)
+👉 [오롯 서체 시편 & 다운로드 (`cree1116.github.io/orot-fonts`)](https://cree1116.github.io/orot-fonts/)
 
 ---
 

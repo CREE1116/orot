@@ -246,7 +246,7 @@ def build(job):
     font = TTFont(out)
     for rec in font["name"].names:
         new = {0: f"Copyright 2026 Orot Project. Derived from {credit}, licensed under SIL OFL 1.1.",
-               1: family, 2: sub, 3: f"{ps}-1.500", 4: f"{family} {sub}", 6: ps,
+               1: family, 2: sub, 3: f"{ps}-1.600", 4: f"{family} {sub}", 6: ps,
                10: f"{family} (typewriter face derived from {credit})"}.get(rec.nameID)
         rec.string = new or rec.toUnicode()
     for i, text in ((1, family_ko), (2, sub), (4, f"{family_ko} {sub}")):

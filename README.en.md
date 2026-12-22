@@ -11,7 +11,7 @@
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
 [![Release](https://img.shields.io/badge/Release-v0.6.5-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
 [![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(Experimental)-242422?style=for-the-badge)](#platforms)
-[![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot/font.html)
+[![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot-fonts/)
 
 <a href="README.md">한국어</a> · <b>English</b> &nbsp;|&nbsp;
 <a href="#at-a-glance">Demo</a> ·
@@ -155,9 +155,9 @@ Build and install the Fcitx5 addon from source; see [linux/README.md](linux/READ
 
 ## Orot Typeface
 
-We also release **Orot Sebeol** (3-set) and **Orot Nebeol** (4-set), Hangul typefaces built under the typewriter rule that every slug always strikes the same spot, free under **SIL OFL 1.1**. Each comes in Serif, Slab, Song and Sans with Regular, Bold, Italic and Bold Italic, alongside our own gothic **Orot Direct**. One WOFF2 with all 11,172 syllables is 24–42 KB.
+We also release **Orot Sebeol** (3-set) and **Orot Nebeol** (4-set), Hangul typefaces built under the typewriter rule that every slug always strikes the same spot, free under **SIL OFL 1.1**. Each comes in Serif, Slab, Song and Sans with Regular, Bold, Italic and Bold Italic, plus **Ink** fonts whose ink pools and runs dry as you type, alongside our own gothic **Orot Direct**. One WOFF2 with all 11,172 syllables is 24–42 KB.
 
-👉 [Explore Specimens & Download (`cree1116.github.io/orot/font.html`)](https://cree1116.github.io/orot/font.html)
+👉 [Explore Specimens & Download (`cree1116.github.io/orot-fonts`)](https://cree1116.github.io/orot-fonts/)
 
 ---
 

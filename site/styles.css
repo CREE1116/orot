@@ -1,4 +1,9 @@
 @font-face {
+  font-family: "Orot Sebeol Serif";
+  src: url("assets/OrotSebeol-Serif.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
   font-family: "Orot Direct";
   src: url("assets/OrotDirect.woff2?v=1015") format("woff2");
   font-weight: 400;
@@ -8,7 +13,6 @@
 
 :root {
   --font: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-  /* 오롯세벌·오롯네벌의 @font-face는 assets/fonts/fonts.css에 있다 */
   --direct: "Orot Sebeol Serif", "Noto Serif KR", Georgia, serif;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
 
@@ -766,62 +770,6 @@ button.keycap:hover {
   opacity: 0.92;
 }
 
-/* Clean Paper Comparison (Discord) */
-.compare-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border: 1px solid var(--rule);
-  border-radius: 12px;
-  background: var(--sheet);
-  overflow: hidden;
-  margin-bottom: 24px;
-}
-
-.compare-col {
-  padding: 24px 26px;
-}
-
-.compare-col + .compare-col {
-  border-left: 1px solid var(--rule);
-}
-
-.compare-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--ink-3);
-  margin-bottom: 16px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.compare-col.after .compare-label {
-  color: var(--ink);
-}
-
-.sample-line {
-  font-family: var(--direct);
-  font-size: 20px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--rule);
-}
-
-.sample-line:last-of-type { border-bottom: 0; }
-
-.err-glyph {
-  color: var(--ribbon);
-  text-decoration: underline wavy var(--ribbon);
-  text-underline-offset: 4px;
-}
-
-.compare-caption {
-  margin: 12px 0 0;
-  font-size: 13px;
-  color: var(--ink-2);
-}
-
 /* Hairline Spec Rows */
 .spec-list {
   border-top: 1px solid var(--rule-strong);
@@ -959,10 +907,6 @@ button.keycap:hover {
     grid-template-columns: 1fr;
     gap: 14px;
   }
-  .compare-col + .compare-col {
-    border-left: 0;
-    border-top: 1px solid var(--rule);
-  }
   .sheet-body { padding: 24px 20px; }
   .font-spotlight { padding: 28px 24px; }
   .hide-sm { display: none; }
@@ -1005,8 +949,4 @@ button.keycap:hover {
 @keyframes ink-stamp {
   0% { opacity: 0.38; transform: translateY(-0.5px) scale(1.03); }
   100% { opacity: 1; transform: translateY(0) scale(1); }
-}
-.sheet.is-typing .caret {
-  animation: none;
-  opacity: 1;
 }
