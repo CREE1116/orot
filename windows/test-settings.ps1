@@ -2,8 +2,9 @@
 param([string]$Daemon, [string]$Model, [string]$Shot)
 $ErrorActionPreference = "Stop"
 
-Add-Type -ReferencedAssemblies System.Drawing, System.Drawing.Common, System.Drawing.Primitives, System.Runtime @"
-using System; using System.Drawing; using System.Runtime.InteropServices;
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
 public static class W {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, IntPtr t);
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
@@ -13,17 +14,17 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
-  public static void Shoot(IntPtr h, string path) {
-    R r; GetWindowRect(h, out r);
-    using (var b = new Bitmap(r.Rt - r.L, r.B - r.T)) {
-      using (var g = Graphics.FromImage(b)) { var dc = g.GetHdc(); PrintWindow(h, dc, 2); g.ReleaseHdc(dc); }
-      b.Save(path);
-    }
-  }
 }
 "@
 function Check($ok, $what) { if (-not $ok) { throw "FAIL: $what" }; Write-Host "ok: $what" }
 function Msg($id, $m, $w = 0) { [int][W]::SendMessageW([W]::GetDlgItem($win, $id), $m, [IntPtr]$w, [IntPtr]::Zero) }
+function Shoot($path) {
+  $r = New-Object W+R; [void][W]::GetWindowRect($win, [ref]$r)
+  $b = New-Object System.Drawing.Bitmap ($r.Rt - $r.L), ($r.B - $r.T)
+  $g = [System.Drawing.Graphics]::FromImage($b)
+  $dc = $g.GetHdc(); [void][W]::PrintWindow($win, $dc, 2); $g.ReleaseHdc($dc)
+  $b.Save($path); $g.Dispose(); $b.Dispose()
+}
 function Click($id) { [void](Msg $id 0xF5) }
 function Ini { Get-Content "$env:APPDATA\Orot\config.ini" -Raw -Encoding utf8 }
 function Bits($app) {
@@ -60,7 +61,7 @@ try {
   Check ((Ini) -match "excluded=code\.exe") "예외 앱이 추가된다"
   Check (((Bits "code.exe") -band 32) -ne 0) "예외 앱에는 예외로 답한다"
   Check (((Bits "x.exe") -band 32) -eq 0) "다른 앱은 그대로다"
-  [W]::Shoot($win, $Shot)
+  Shoot $Shot
 
   Click 111
   Check ((Ini) -match "excluded=\r?\n") "예외 앱이 지워진다"
