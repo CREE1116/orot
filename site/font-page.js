@@ -20,9 +20,11 @@ const FACES = {
 };
 const pick = { sets: 3, face: 'Serif', bold: false, italic: false };
 const isDirect = () => pick.face === 'Direct';
-const familyOf = (face, sets) => (face === 'Direct' ? 'Orot Direct' : `Orot${sets} ${face}`);
+const SETS = { 3: 'Sebeol', 4: 'Nebeol' };
+const familyOf = (face, sets) => (face === 'Direct' ? 'Orot Direct' : `Orot ${SETS[sets]} ${face}`);
+const nameOf = (face, sets) => tr(face === 'Direct' ? '오롯 직결' : `${sets === 3 ? '오롯세벌' : '오롯네벌'} ${FACES[face][0]}`, familyOf(face, sets));
 const fileOf = () => isDirect() ? 'OrotDirect'
-  : `Orot${pick.sets}-${pick.face}${pick.bold || pick.italic ? '-' : ''}${pick.bold ? 'Bold' : ''}${pick.italic ? 'Italic' : ''}`;
+  : `Orot${SETS[pick.sets]}-${pick.face}${pick.bold || pick.italic ? '-' : ''}${pick.bold ? 'Bold' : ''}${pick.italic ? 'Italic' : ''}`;
 const pathOf = () => (isDirect() ? 'assets/' : 'assets/fonts/') + fileOf() + '.woff2';
 const styleName = () => pick.bold && pick.italic ? tr('볼드 기울임', 'Bold Italic') : pick.bold ? tr('볼드', 'Bold') : pick.italic ? tr('기울임', 'Italic') : tr('기본', 'Regular');
 const cssText = () => `@font-face {
@@ -42,7 +44,7 @@ function render(part) {
   for (const b of $id('pk-sets').children) { b.setAttribute('aria-pressed', +b.dataset.v === pick.sets); b.disabled = direct; }
   for (const b of $id('pk-face').children) b.setAttribute('aria-pressed', b.dataset.v === pick.face);
   for (const b of document.querySelectorAll('.pk-style button')) { b.setAttribute('aria-pressed', pick[b.dataset.v]); b.disabled = direct; }
-  $id('pick-name').textContent = direct ? 'Orot Direct · 19 KB' : `${family} ${styleName()} · ${KB[fileOf()]} KB`;
+  $id('pick-name').textContent = direct ? `${nameOf('Direct')} · 19 KB` : `${nameOf(pick.face, pick.sets)} ${styleName()} · ${KB[fileOf()]} KB`;
 
   $id('face-grid').replaceChildren(...Object.entries(FACES).map(([k, [ko, en, dko, den]]) => {
     const b = document.createElement('button');
@@ -56,9 +58,9 @@ function render(part) {
     return b;
   }));
 
-  $id('dl-name').textContent = `${family}`;
+  $id('dl-name').textContent = nameOf(pick.face, pick.sets);
   $id('dl-desc').textContent = FACES[pick.face][lang === 'en' ? 3 : 2];
-  const zip = `Orot${pick.sets}-${pick.face}.zip`, a = $id('dl-main'), w = $id('dl-woff');
+  const zip = `Orot${SETS[pick.sets]}-${pick.face}.zip`, a = $id('dl-main'), w = $id('dl-woff');
   a.href = direct ? 'assets/OrotDirect.ttf' : 'assets/fonts/' + zip;
   a.textContent = direct ? tr('TTF 받기 (418 KB)', 'Download TTF (418 KB)') : tr(`네 스타일 모두 받기 (ZIP ${KB[zip]} KB)`, `Download all four styles (ZIP, ${KB[zip]} KB)`);
   w.href = pathOf();
@@ -72,7 +74,7 @@ function render(part) {
       l.href = href; l.download = ''; l.textContent = text; td.colSpan = span; td.append(l); row.append(td);
     };
     if (k === 'Direct') cell('assets/OrotDirect.ttf', 'TTF 418 KB', 2);
-    else for (const s of [3, 4]) cell(`assets/fonts/Orot${s}-${k}.zip`, `ZIP ${KB[`Orot${s}-${k}.zip`]} KB`, 1);
+    else for (const s of [3, 4]) cell(`assets/fonts/Orot${SETS[s]}-${k}.zip`, `ZIP ${KB[`Orot${SETS[s]}-${k}.zip`]} KB`, 1);
     return row;
   }));
   if (!direct) lastLab = pick.face;        // 직결은 활자 데이터가 없어 체험은 마지막 서체로 남는다
@@ -162,7 +164,7 @@ function showGlyphs(key) {
 // ── 두 언어: 한국어는 문서에 적힌 그대로, 영어만 여기 둔다 ──
 const EN = {
   nav_ime: 'IME', nav_font: 'Typeface', nav_download: 'Download',
-  hero_sub: 'A typewriter strikes every slug on the same spot and moves the paper to assemble a syllable. Orot is a Hangul typeface that keeps that constraint. You can edit the line above.',
+  hero_sub: 'A typewriter strikes every slug on the same spot and moves the paper to assemble a syllable. Orot Sebeol (3-set) and Orot Nebeol (4-set) are Hangul typefaces that keep that constraint. You can edit the line above.',
   cta_try: 'Try the slugs', cta_get: 'Get the fonts',
   pick_label: 'Choose a typeface', pick_sets: 'Slug sets', pick_face: 'Typeface', pick_style: 'Style', s3: '3-set', s4: '4-set',
   n_Serif: 'Serif', n_Slab: 'Slab', n_Song: 'Song', n_Sans: 'Sans', n_Direct: 'Direct',
