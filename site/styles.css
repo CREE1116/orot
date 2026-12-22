@@ -8,8 +8,8 @@
 
 :root {
   --font: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-  /* Orot3·Orot4 서체의 @font-face는 assets/fonts/fonts.css에 있다 */
-  --direct: "Orot3 Serif", "Noto Serif KR", Georgia, serif;
+  /* 오롯세벌·오롯네벌의 @font-face는 assets/fonts/fonts.css에 있다 */
+  --direct: "Orot Sebeol Serif", "Noto Serif KR", Georgia, serif;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
 
   /* Strictly 3 inks on paper: Bond Paper, Carbon Ink, Red Typewriter Ribbon */

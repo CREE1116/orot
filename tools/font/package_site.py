@@ -22,14 +22,14 @@ src, ink = sys.argv[1:]
 os.makedirs(OUT, exist_ok=True)
 css, sizes = [], {}
 kb = lambda p: round(os.path.getsize(p) / 1024)
-for sets in "34":
+for sets in ("Sebeol", "Nebeol"):
     for face, ofl in FACES.items():
         name = f"Orot{sets}-{face}"
         with zipfile.ZipFile(os.path.join(OUT, name + ".zip"), "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             for style, (weight, slope) in STYLES.items():
                 shutil.copy(os.path.join(src, name + style + ".woff2"), OUT)
                 z.write(os.path.join(src, name + style + ".ttf"), name + style + ".ttf")
-                css.append(f'@font-face{{font-family:"Orot{sets} {face}";src:url("{name}{style}.woff2") format("woff2");'
+                css.append(f'@font-face{{font-family:"Orot {sets} {face}";src:url("{name}{style}.woff2") format("woff2");'
                            f"font-weight:{weight};font-style:{slope};font-display:swap}}")
                 sizes[name + style] = kb(os.path.join(OUT, name + style + ".woff2"))
             text = open(ofl, encoding="utf-8").read()
@@ -40,7 +40,7 @@ for sets in "34":
         shutil.copy(os.path.join(src, name + ".json"), OUT)
     name = f"Orot{sets}-SerifInk"
     shutil.copy(os.path.join(ink, name + ".woff2"), OUT)
-    css.append(f'@font-face{{font-family:"Orot{sets} Serif Ink";src:url("{name}.woff2") format("woff2");font-display:swap}}')
+    css.append(f'@font-face{{font-family:"Orot {sets} Serif Ink";src:url("{name}.woff2") format("woff2");font-display:swap}}')
     sizes[name] = kb(os.path.join(OUT, name + ".woff2"))
 open(os.path.join(OUT, "fonts.css"), "w").write("\n".join(css) + "\n")
 open(os.path.join(OUT, "fonts.js"), "w").write("window.OROT_KB=" + json.dumps(sizes) + ";\n")

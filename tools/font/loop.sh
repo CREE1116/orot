@@ -4,8 +4,8 @@ set -e
 cd "${0:h}"
 mkdir -p candidate
 .venv/bin/python build_orot_noto.py candidate
-.venv/bin/python check_rules.py candidate/Orot3-Serif.ttf candidate/Orot4-Serif.ttf || true
-for n in Orot3:OrotGong Orot4:OrotClover; do   # 배포본 v1.4는 아직 옛 이름이다
+.venv/bin/python check_rules.py candidate/OrotSebeol-Serif.ttf candidate/OrotNebeol-Serif.ttf || true
+for n in OrotSebeol:OrotGong OrotNebeol:OrotClover; do   # 비교 기준인 v1.4는 옛 이름이다
   swift render_specimen.swift candidate/${n%:*}.png orot_noto_release/${n#*:}.ttf candidate/${n%:*}-Serif.ttf &
 done
 wait

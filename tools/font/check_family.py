@@ -5,7 +5,7 @@ import os
 import sys
 from fontTools.ttLib import TTFont
 
-for sets in "34":
+for sets in ("Sebeol", "Nebeol"):
     ref = TTFont(os.path.join(sys.argv[1], f"Orot{sets}-Serif.ttf"))
     cmap = ref.getBestCmap()
     seen = set()
@@ -17,6 +17,8 @@ for sets in "34":
         assert all(f["glyf"][c[u]].numberOfContours for u in c if u not in (0x20, 0xA0)), name
         for g in f.getGlyphOrder():
             assert not hasattr(f["glyf"][g], "xMin") or f["glyf"][g].xMin == f["hmtx"][g][1], (name, g)
+        ko = f["name"].getName(1, 3, 1, 0x412).toUnicode()
+        assert ko.startswith({"Sebeol": "오롯세벌 ", "Nebeol": "오롯네벌 "}[sets]) and f["gasp"].gaspRange == {0xFFFF: 15}, (name, ko)
         n = {i: f["name"].getDebugName(i) for i in (1, 2, 4, 6)}
         bold, italic = "Bold" in n[2], "Italic" in n[2]
         assert f["head"].macStyle == bold | italic << 1 and f["OS/2"].usWeightClass == (700 if bold else 400)

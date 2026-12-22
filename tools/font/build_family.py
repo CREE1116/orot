@@ -3,7 +3,7 @@
 
 사용: build_family.py <출력 폴더> [이름...]     이름: Serif Serif-Bold Serif-Italic Serif-BoldItalic Song Slab Sans(각각 -Bold -Italic -BoldItalic) Batang
 
-파일은 Orot{3,4}-<이름>.ttf. 3·4는 벌 수, 이름은 타자기화한 서체의 갈래다(남의 제품·예약 이름은 쓰지 않는다).
+파일은 Orot{Sebeol,Nebeol}-<이름>.ttf. 세벌·네벌 뒤의 이름은 타자기화한 서체의 갈래다(남의 제품·예약 이름은 쓰지 않는다).
 """
 import json
 import math
@@ -34,6 +34,8 @@ BODY = (290, 450)    # 글자 한 칸의 중심. 글씨의 중심과 다르다
 # 시프트로 치는 받침. 3벌식은 세벌식 자판의 윗글쇠 ㄷㅈㅊㅋㅌㅍ, 4벌식은 초성과 받침이 한 헤드에 있는 배열이라 전부.
 # 세벌식 자판은 ㅒ도 윗글쇠지만, 밀리면 다음 글자를 덮어 읽을 수 없으므로 아래에 둔다
 UPPER = {"set3": (7, 22, 23, 24, 25, 26), "set4": range(1, 28)}
+SETS = {"set3": ("Sebeol", "세벌"), "set4": ("Nebeol", "네벌")}
+FACE_KO = {"Serif": "명조", "Slab": "슬래브", "Song": "송명", "Sans": "고딕", "Batang": "바탕"}
 STRIKE = 18          # 볼드: 기본 활자 그대로 종이만 이만큼 비껴 한 번 더 친다. 살은 붙이지 않으므로 세로획만 굵어진다
 # rise: 위아래로 겹쳐 가로획만 살찌우기, narrow: 쌍자음·겹받침 활자를 더 좁게, latin: 영문 살 더하기
 # grow: 획 살 더하기, strike: 겹쳐치기 간격(같은 활자를 이만큼 비껴 한 번 더), stem: 목표 획 굵기(다른 원본용)
@@ -230,8 +232,10 @@ def build(job):
         return g
 
     base.apply_weight_delta = ink
-    family = f"Orot{style[-1]} {face.split('-')[0]}"
-    out = os.path.join(out_dir, f"Orot{style[-1]}-{face}.ttf")
+    sets, sets_ko = SETS[style]
+    family = f"Orot {sets} {face.split('-')[0]}"
+    family_ko = f"오롯{sets_ko} {FACE_KO[face.split('-')[0]]}"
+    out = os.path.join(out_dir, f"Orot{sets}-{face}.ttf")
     os.makedirs(out_dir, exist_ok=True)
     base.build_orot_font(src, style, out, out[:-4] + ".woff2")
 
@@ -245,6 +249,8 @@ def build(job):
                1: family, 2: sub, 3: f"{ps}-1.500", 4: f"{family} {sub}", 6: ps,
                10: f"{family} (typewriter face derived from {credit})"}.get(rec.nameID)
         rec.string = new or rec.toUnicode()
+    for i, text in ((1, family_ko), (2, sub), (4, f"{family_ko} {sub}")):
+        font["name"].setName(text, i, 3, 1, 0x412)      # 한글 윈도우·macOS의 글꼴 목록에 뜨는 이름
     font["OS/2"].usWeightClass = 700 if bold else 400
     font["OS/2"].fsSelection = (bold << 5 | italic) or 0x40
     font["head"].macStyle = bold | italic << 1

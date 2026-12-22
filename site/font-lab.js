@@ -21,9 +21,10 @@
 
   // 데이터에도 이 파일의 ?v=를 붙인다: 브라우저에 남은 옛 데이터가 새 코드와 섞이면 멈춘다
   const VER = new URL(document.currentScript.src).search;
+  const SETS = { 3: 'Sebeol', 4: 'Nebeol' };
   const cache = {};
   const load = (sets, face) => {
-    const name = `Orot${sets}-${face}`;
+    const name = `Orot${SETS[sets]}-${face}`;
     return cache[name] ??= fetch(`assets/fonts/${name}.json${VER}`).then((r) => {
       if (!r.ok) throw new Error(name);
       return r.json();
@@ -288,8 +289,8 @@
   // ── 4. 잉크: 폰트가 커서(약 0.7MB) 처음 고를 때 받는다 ─────────
   let inkMode = '';
   async function setInk() {
-    const el = $('ink-text'), fam = `Orot${face.sets} Serif Ink`;
-    if (!inkMode) { el.style.fontFamily = `"Orot${face.sets} Serif"`; el.style.fontFeatureSettings = 'normal'; $('ink-note').textContent = ''; return; }
+    const el = $('ink-text'), fam = `Orot ${SETS[face.sets]} Serif Ink`;
+    if (!inkMode) { el.style.fontFamily = `"Orot ${SETS[face.sets]} Serif"`; el.style.fontFeatureSettings = 'normal'; $('ink-note').textContent = ''; return; }
     const mode = inkMode;
     if (!document.fonts.check(`20px "${fam}"`)) $('ink-note').textContent = t('잉크를 묻히는 중…', 'Inking…');
     try {

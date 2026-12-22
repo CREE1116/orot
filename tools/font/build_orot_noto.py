@@ -4,8 +4,8 @@ Orot Official Noto Serif KR Typeface Builder (v1.5)
 Derived from SIL OFL 1.1 Noto Serif KR (thin wght=200 skeleton + even outline growth via Skia).
 Both styles follow the fixed strike points in STYLES (checked by check_rules.py).
 Release packaging:
-  - Orot3-Serif (3벌식 타자기 명조)
-  - Orot4-Serif (4벌식 타자기 명조)
+  - OrotSebeol-Serif (3벌식 타자기 명조)
+  - OrotNebeol-Serif (4벌식 타자기 명조)
   - 11,172 Hangul syllables + 51 Compatibility Jamo + NFD Jamo (0x1100..0x11C2)
   - Full ASCII (incl. backtick `) + Korean editorial punctuation & symbols (scaled to the Hangul body)
   - Proper SIL OFL 1.1 license & Noto Serif KR attribution in the `name` table.
@@ -23,7 +23,8 @@ from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.ttLib import TTFont
+from fontTools.ttLib import TTFont, newTable
+from fontTools.ttLib.tables.ttProgram import Program
 from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphComponent
 from fontTools.varLib.instancer import instantiateVariableFont
 
@@ -354,13 +355,13 @@ def build_orot_font(src: TTFont, style: str, out_ttf: str, out_woff2: str):
     target_scale = 365.0 / ref_cons[3]
 
     if style == "set3":
-        family = "Orot3 Serif"
-        ps_name = "Orot3Serif-Regular"
-        desc_ko = "Orot3 Serif (3-set Typewriter Serif derived from Noto Serif KR)"
+        family = "Orot Sebeol Serif"
+        ps_name = "OrotSebeolSerif-Regular"
+        desc_ko = "Orot Sebeol Serif (3-set Typewriter Serif derived from Noto Serif KR)"
     else:
-        family = "Orot4 Serif"
-        ps_name = "Orot4Serif-Regular"
-        desc_ko = "Orot4 Serif (4-set Editorial Typewriter Serif derived from Noto Serif KR)"
+        family = "Orot Nebeol Serif"
+        ps_name = "OrotNebeolSerif-Regular"
+        desc_ko = "Orot Nebeol Serif (4-set Editorial Typewriter Serif derived from Noto Serif KR)"
 
     glyph_order = [".notdef"]
     glyf_map: Dict[str, Glyph] = {}
@@ -571,6 +572,12 @@ def build_orot_font(src: TTFont, style: str, out_ttf: str, out_woff2: str):
         ulCodePageRange1=(1 << 0) | (1 << 19),  # Latin 1 (CP 1252) + Korean Wansung (CP 949) for MS Word
         ulCodePageRange2=0,
     )
+    # Windows: 힌트 없는 윤곽을 모든 크기에서 부드럽게 그리게 한다
+    gasp, prep = newTable("gasp"), newTable("prep")
+    gasp.gaspRange = {0xFFFF: 15}
+    prep.program = Program()
+    prep.program.fromBytecode(b"\xb8\x01\xff\x85\xb0\x04\x8d")
+    fb.font["gasp"], fb.font["prep"] = gasp, prep
     fb.setupPost(isFixedPitch=0, underlinePosition=-100, underlineThickness=45)
     fb.font["post"].formatType = 3.0
     fb.setupMaxp()
@@ -593,4 +600,4 @@ if __name__ == "__main__":
     # 후보를 만들 때는 출력 폴더를 인자로 준다. 생략하면 배포 폴더에 쓴다.
     out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "orot_noto_release")
     with Pool(2) as pool:
-        pool.starmap(build_style, [("set3", "Orot3-Serif", out_dir), ("set4", "Orot4-Serif", out_dir)])
+        pool.starmap(build_style, [("set3", "OrotSebeol-Serif", out_dir), ("set4", "OrotNebeol-Serif", out_dir)])

@@ -51,7 +51,7 @@ def check(path):
     errors = [f"{r} {n} 타점 {len(x)}곳 {sorted(x)[:6]}" for (r, n), x in slots.items() if len(x) > 1]
     if len(pushes) > 2:
         errors.append(f"쌍자음 뒤 미는 양이 {len(pushes) - 1}가지")
-    limit = 2 if "Orot4" in path else 1
+    limit = 2 if "Nebeol" in path else 1
     errors += [f"{r}{x} 활자 {len(g)}벌" for (r, x), g in sets.items() if len(g) > (limit if r == "중" else 1)]
     loose = [k[1] for k, w in widths.items() if len(w) > 1]
     if loose:
