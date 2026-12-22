@@ -1,5 +1,6 @@
 use orot_advisor::{Model, ModelAdvisor};
 use orot_core::{EngineOutput, KeyEvent, KeyStroke, Mode, OrotEngine};
+use std::io;
 use std::sync::Mutex;
 
 static ENGINE: Mutex<Option<OrotEngine<ModelAdvisor>>> = Mutex::new(None);
@@ -22,33 +23,76 @@ fn encode_result(out: EngineOutput) -> u32 {
     len
 }
 
-/// `ml/scripts/pack_web.py`가 묶은 모델을 orot/2 텍스트로 되돌린다.
-fn unpack(data: &[u8]) -> Option<Vec<u8>> {
-    let mut lines = data.strip_prefix(b"OROTWEB1\n")?.split(|&b| b == b'\n');
-    let mut out = Vec::with_capacity(data.len() * 2);
-    while let Some(head) = lines.next().filter(|h| !h.is_empty()) {
-        let tab = head.iter().position(|&b| b == b'\t')?;
-        let rows: usize = std::str::from_utf8(&head[tab + 1..]).ok()?.parse().ok()?;
-        out.extend_from_slice(&head[..tab]);
-        out.push(b'\n');
-        let mut vals = lines.clone();
-        vals.nth(rows.checked_sub(1)?)?;
-        let mut key = Vec::new();
-        for _ in 0..rows {
-            let (&n, rest) = lines.next()?.split_first()?;
-            key.truncate(n.checked_sub(33)? as usize);
-            key.extend_from_slice(rest);
-            out.extend_from_slice(&key);
-            let val = vals.next()?;
-            if !val.is_empty() {
-                out.push(b'\t');
-                out.extend_from_slice(val);
-            }
-            out.push(b'\n');
-        }
-        lines = vals;
+/// `ml/scripts/pack_web.py`가 묶은 모델을 orot/2 텍스트로 되돌리며 한 줄씩 내준다.
+struct Unpack<'a> {
+    keys: &'a [u8],
+    vals: &'a [u8],
+    rows: usize,
+    key: Vec<u8>,
+    line: Vec<u8>,
+    at: usize,
+}
+
+fn take_line<'a>(data: &mut &'a [u8]) -> io::Result<&'a [u8]> {
+    let end = data.iter().position(|&b| b == b'\n').ok_or(io::ErrorKind::UnexpectedEof)?;
+    let line = &data[..end];
+    *data = &data[end + 1..];
+    Ok(line)
+}
+
+impl<'a> Unpack<'a> {
+    fn new(data: &'a [u8]) -> Option<Self> {
+        let vals = data.strip_prefix(b"OROTWEB1\n")?;
+        Some(Self { keys: &[], vals, rows: 0, key: Vec::new(), line: Vec::new(), at: 0 })
     }
-    Some(out)
+
+    fn next_line(&mut self) -> io::Result<()> {
+        self.line.clear();
+        self.at = 0;
+        if self.rows > 0 {
+            self.rows -= 1;
+            let (&n, rest) = take_line(&mut self.keys)?.split_first().ok_or(io::ErrorKind::InvalidData)?;
+            self.key.truncate(n.saturating_sub(33) as usize);
+            self.key.extend_from_slice(rest);
+            self.line.extend_from_slice(&self.key);
+            let val = take_line(&mut self.vals)?;
+            if !val.is_empty() {
+                self.line.push(b'\t');
+                self.line.extend_from_slice(val);
+            }
+        } else if !self.vals.is_empty() {
+            // 값은 키가 다 끝난 뒤에 이어진다
+            let head = take_line(&mut self.vals)?;
+            let (name, rows) = std::str::from_utf8(head)
+                .ok()
+                .and_then(|h| h.split_once('\t'))
+                .and_then(|(name, n)| Some((name, n.parse().ok()?)))
+                .ok_or(io::ErrorKind::InvalidData)?;
+            self.line.extend_from_slice(name.as_bytes());
+            self.rows = rows;
+            self.key.clear();
+            self.keys = self.vals;
+            for _ in 0..rows {
+                take_line(&mut self.vals)?;
+            }
+        } else {
+            return Ok(());
+        }
+        self.line.push(b'\n');
+        Ok(())
+    }
+}
+
+impl io::Read for Unpack<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.at == self.line.len() {
+            self.next_line()?;
+        }
+        let n = out.len().min(self.line.len() - self.at);
+        out[..n].copy_from_slice(&self.line[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
 }
 
 #[no_mangle]
@@ -70,8 +114,11 @@ pub unsafe extern "C" fn wasm_free(ptr: *mut u8, len: usize) {
 pub unsafe extern "C" fn wasm_init(model_ptr: *const u8, model_len: usize) -> i32 {
     let advisor = if !model_ptr.is_null() && model_len > 0 {
         let slice = std::slice::from_raw_parts(model_ptr, model_len);
-        let unpacked = unpack(slice);
-        match Model::load_from_bytes(unpacked.as_deref().unwrap_or(slice)) {
+        let model = match Unpack::new(slice) {
+            Some(text) => Model::load_from_reader(io::BufReader::new(text)),
+            None => Model::load_from_bytes(slice),
+        };
+        match model {
             Ok(a) => Some(a),
             Err(_) => return -1,
         }
@@ -153,12 +200,18 @@ pub extern "C" fn wasm_result_ptr() -> *const u8 {
 
 #[cfg(test)]
 mod tests {
+    use super::Unpack;
+    use std::io::Read;
+
     #[test]
     fn unpacks_shared_prefixes_and_missing_values() {
-        let packed = "OROTWEB1\n[KO_WORD]\t3\n!가\n$나\n!다\n1\n-2.5\n3\n[S]\t1\n!은\n\n";
-        let text = super::unpack(packed.as_bytes()).unwrap();
-        assert_eq!(String::from_utf8(text).unwrap(), "[KO_WORD]\n가\t1\n가나\t-2.5\n다\t3\n[S]\n은\n");
-        assert!(super::unpack(b"OROT3BIN").is_none());
-        assert!(super::unpack(b"OROTWEB1\n[S]\t9\n!a\n").is_none());
+        let read = |packed: &'static str| {
+            let mut text = String::new();
+            Unpack::new(packed.as_bytes()).unwrap().read_to_string(&mut text).map(|_| text)
+        };
+        let text = read("OROTWEB1\n[KO_WORD]\t3\n!가\n$나\n!다\n1\n-2.5\n3\n[S]\t1\n!은\n\n");
+        assert_eq!(text.unwrap(), "[KO_WORD]\n가\t1\n가나\t-2.5\n다\t3\n[S]\n은\n");
+        assert!(read("OROTWEB1\n[S]\t9\n!a\n").is_err());
+        assert!(Unpack::new(b"OROT3BIN").is_none());
     }
 }

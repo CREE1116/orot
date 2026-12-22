@@ -10,10 +10,11 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
+use crate::syllable::SyllableRows;
 use crate::channel::{key_geom, ParametricChannel};
 use crate::hangul::{adjacent_keys, choseong_to_keys, shift_pair, text_to_keys};
 use crate::lang_pack::{
-    pack_gram, ComposerKind, FastMap, FastSet, LangPack, SyllableLm, SymSpellIndex,
+    pack_gram, ComposerKind, FastMap, FastSet, LangPack, SymSpellIndex,
 };
 use crate::personal::{OnlineExample, PersonalModel};
 use crate::types::{
@@ -307,16 +308,7 @@ impl OrotAdvisor {
             FastMap::with_capacity_and_hasher(18_000, Default::default());
         let mut en_types: FastMap<u32, f32> =
             FastMap::with_capacity_and_hasher(18_000, Default::default());
-        let mut syll_uni: FastMap<char, f32> =
-            FastMap::with_capacity_and_hasher(2_200, Default::default());
-        let mut syll_bi: FastMap<(char, char), f32> =
-            FastMap::with_capacity_and_hasher(36_000, Default::default());
-        let mut syll_ctx: FastMap<char, f32> =
-            FastMap::with_capacity_and_hasher(2_200, Default::default());
-        let mut syll_tri: FastMap<(char, char, char), f32> =
-            FastMap::with_capacity_and_hasher(50_000, Default::default());
-        let mut syll_tri_ctx: FastMap<(char, char), f32> =
-            FastMap::with_capacity_and_hasher(25_000, Default::default());
+        let mut syll = SyllableRows::default();
         let mut word_bi: FastMap<String, f32> =
             FastMap::with_capacity_and_hasher(30_000, Default::default());
         let mut ko_word_logp: FastMap<String, f32> =
@@ -402,33 +394,14 @@ impl OrotAdvisor {
                         }
                     }
                 }
-                "[SYLL_UNI]" => {
-                    if let Some((s, v)) = line.split_once('\t') {
-                        if let (Some(ch), Ok(val)) = (s.chars().next(), v.parse::<f32>()) {
-                            syll_uni.insert(ch, val);
-                        }
-                    }
-                }
-                "[SYLL_BI]" => {
-                    if let Some((bg, v)) = line.split_once('\t') {
-                        let mut it = bg.chars();
-                        if let (Some(c1), Some(c2), Ok(val)) =
-                            (it.next(), it.next(), v.parse::<f32>())
-                        {
-                            *syll_ctx.entry(c1).or_insert(0.0) += val;
-                            syll_bi.insert((c1, c2), val);
-                        }
-                    }
-                }
-                "[SYLL_TRI]" => {
-                    if let Some((tg, v)) = line.split_once('\t') {
-                        let mut it = tg.chars();
-                        if let (Some(c1), Some(c2), Some(c3), Ok(val)) =
-                            (it.next(), it.next(), it.next(), v.parse::<f32>())
-                        {
-                            *syll_tri_ctx.entry((c1, c2)).or_insert(0.0) += val;
-                            syll_tri.insert((c1, c2, c3), val);
-                        }
+                "[SYLL_UNI]" | "[SYLL_BI]" | "[SYLL_TRI]" => {
+                    if let Some((g, Ok(val))) = line.split_once('\t').map(|(g, v)| (g, v.parse::<f32>())) {
+                        let n = match section.as_str() {
+                            "[SYLL_UNI]" => 1,
+                            "[SYLL_BI]" => 2,
+                            _ => 3,
+                        };
+                        syll.push(n, g, val);
                     }
                 }
                 "[WORD_BI]" => {
@@ -480,7 +453,7 @@ impl OrotAdvisor {
             .iter()
             .map(|s| (s.clone(), text_to_keys(s)))
             .collect();
-        let ko_syll_lm = SyllableLm::build(syll_uni, syll_bi, syll_ctx, syll_tri, syll_tri_ctx);
+        let ko_syll_lm = syll.build();
         let ko_sym = SymSpellIndex::build_from_vocab(&ko_word_logp, ComposerKind::HangulDubeolsik);
 
         let ko_pack = LangPack {

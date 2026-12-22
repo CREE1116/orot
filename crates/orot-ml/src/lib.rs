@@ -4,6 +4,7 @@ pub mod hangul;
 pub mod lang_pack;
 pub mod mmap_store;
 pub mod personal;
+pub mod syllable;
 pub mod types;
 pub mod v6;
 

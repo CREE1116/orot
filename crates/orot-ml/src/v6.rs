@@ -10,9 +10,10 @@ use std::sync::Arc;
 
 use crate::channel::key_geom;
 use crate::hangul::{choseong_to_keys, keys_to_hangul, shift_pair};
-use crate::lang_pack::{logaddexp, FastMap, FastSet, SyllableLm, LN_2};
+use crate::lang_pack::{logaddexp, FastMap, FastSet, LN_2};
+use crate::syllable::{SyllableLm, SyllableRows};
 use crate::mmap_store::{
-    pack_pos_f32, unpack_pos_f32, MappedBuf, StaticCtx34Table, StaticU32F32Table, StaticVocabTable,
+    MappedBuf, StaticCtx34Table, StaticU32F32Table, StaticVocabTable,
     OROT3_HEADER_SIZE, OROT3_MAGIC, OROT3_SECTIONS, OROT3_VERSION, SEC_EN_CTX34, SEC_EN_GRAMS35,
     SEC_EN_VOCAB, SEC_KO_CTX34, SEC_KO_GRAMS35, SEC_KO_VOCAB, SEC_META, SEC_SYLL,
 };
@@ -583,67 +584,8 @@ impl V6Decoder {
             secs[SEC_EN_VOCAB].1,
         )?);
 
-        // 3) 음절 통계 바이너리 디코딩 (u16 문자 + u16 mini-f32, 텍스트 파싱 0)
-        let sdata = &data[secs[SEC_SYLL].0..secs[SEC_SYLL].0 + secs[SEC_SYLL].1];
-        let mut sc = 0usize;
-        let su32 = |c: &mut usize| -> io::Result<u32> {
-            if *c + 4 > sdata.len() {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "syll eof"));
-            }
-            let v = u32::from_le_bytes(sdata[*c..*c + 4].try_into().unwrap());
-            *c += 4;
-            Ok(v)
-        };
-        let su16 = |c: &mut usize| -> io::Result<u16> {
-            if *c + 2 > sdata.len() {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "syll u16 eof"));
-            }
-            let v = u16::from_le_bytes(sdata[*c..*c + 2].try_into().unwrap());
-            *c += 2;
-            Ok(v)
-        };
-
-        let n_uni = su32(&mut sc)? as usize;
-        let mut syll_uni: FastMap<char, f32> =
-            FastMap::with_capacity_and_hasher(n_uni, Default::default());
-        for _ in 0..n_uni {
-            let c1 = char::from_u32(su16(&mut sc)? as u32);
-            let v = unpack_pos_f32(su16(&mut sc)? as u32, 11);
-            if let Some(ch) = c1 {
-                syll_uni.insert(ch, v);
-            }
-        }
-        let n_bi = su32(&mut sc)? as usize;
-        let mut syll_bi: FastMap<(char, char), f32> =
-            FastMap::with_capacity_and_hasher(n_bi, Default::default());
-        let mut syll_ctx: FastMap<char, f32> =
-            FastMap::with_capacity_and_hasher(n_uni, Default::default());
-        for _ in 0..n_bi {
-            let c1 = char::from_u32(su16(&mut sc)? as u32);
-            let c2 = char::from_u32(su16(&mut sc)? as u32);
-            let v = unpack_pos_f32(su16(&mut sc)? as u32, 11);
-            if let (Some(a), Some(b)) = (c1, c2) {
-                *syll_ctx.entry(a).or_insert(0.0) += v;
-                syll_bi.insert((a, b), v);
-            }
-        }
-        let n_tri = su32(&mut sc)? as usize;
-        let mut syll_tri: FastMap<(char, char, char), f32> =
-            FastMap::with_capacity_and_hasher(n_tri, Default::default());
-        let mut syll_tri_ctx: FastMap<(char, char), f32> =
-            FastMap::with_capacity_and_hasher(n_bi / 2 + 16, Default::default());
-        for _ in 0..n_tri {
-            let c1 = char::from_u32(su16(&mut sc)? as u32);
-            let c2 = char::from_u32(su16(&mut sc)? as u32);
-            let c3 = char::from_u32(su16(&mut sc)? as u32);
-            let v = unpack_pos_f32(su16(&mut sc)? as u32, 11);
-            if let (Some(a), Some(b), Some(c)) = (c1, c2, c3) {
-                *syll_tri_ctx.entry((a, b)).or_insert(0.0) += v;
-                syll_tri.insert((a, b, c), v);
-            }
-        }
-
-        let syll_lm = SyllableLm::build(syll_uni, syll_bi, syll_ctx, syll_tri, syll_tri_ctx);
+        // 3) 음절 표도 그 자리에서 찾는다
+        let syll_lm = SyllableLm::from_mapped(Arc::clone(&buf), secs[SEC_SYLL].0, secs[SEC_SYLL].1)?;
         let suf_logp = -((ko_suffixes.len().max(1)) as f32).ln();
 
         Ok(Self {
@@ -741,63 +683,8 @@ impl V6Decoder {
         let ko_voc = StaticVocabTable::build_bytes(&self.ko_vocab.export_entries());
         let en_voc = StaticVocabTable::build_bytes(&self.en_vocab.export_entries());
 
-        let mut syll: Vec<u8> = Vec::with_capacity(1800 * 1024);
-        let uni_items: Vec<(u16, u16)> = self
-            .syll_lm
-            .syll_uni
-            .iter()
-            .filter_map(|(&ch, &v)| {
-                u16::try_from(ch as u32)
-                    .ok()
-                    .map(|c| (c, pack_pos_f32(v, 11) as u16))
-            })
-            .collect();
-        syll.extend_from_slice(&(uni_items.len() as u32).to_le_bytes());
-        for (c, v) in uni_items {
-            syll.extend_from_slice(&c.to_le_bytes());
-            syll.extend_from_slice(&v.to_le_bytes());
-        }
-        let bi_items: Vec<(u16, u16, u16)> = self
-            .syll_lm
-            .syll_bi
-            .iter()
-            .filter_map(|(&(c1, c2), &v)| {
-                Some((
-                    u16::try_from(c1 as u32).ok()?,
-                    u16::try_from(c2 as u32).ok()?,
-                    pack_pos_f32(v, 11) as u16,
-                ))
-            })
-            .collect();
-        syll.extend_from_slice(&(bi_items.len() as u32).to_le_bytes());
-        for (a, b, v) in bi_items {
-            syll.extend_from_slice(&a.to_le_bytes());
-            syll.extend_from_slice(&b.to_le_bytes());
-            syll.extend_from_slice(&v.to_le_bytes());
-        }
-        let tri_items: Vec<(u16, u16, u16, u16)> = self
-            .syll_lm
-            .syll_tri
-            .iter()
-            .filter_map(|(&(c1, c2, c3), &v)| {
-                Some((
-                    u16::try_from(c1 as u32).ok()?,
-                    u16::try_from(c2 as u32).ok()?,
-                    u16::try_from(c3 as u32).ok()?,
-                    pack_pos_f32(v, 11) as u16,
-                ))
-            })
-            .collect();
-        syll.extend_from_slice(&(tri_items.len() as u32).to_le_bytes());
-        for (a, b, c, v) in tri_items {
-            syll.extend_from_slice(&a.to_le_bytes());
-            syll.extend_from_slice(&b.to_le_bytes());
-            syll.extend_from_slice(&c.to_le_bytes());
-            syll.extend_from_slice(&v.to_le_bytes());
-        }
-
         let payloads: [&[u8]; 8] = [
-            &meta, &ko_g35, &ko_c34, &en_g35, &en_c34, &ko_voc, &en_voc, &syll,
+            &meta, &ko_g35, &ko_c34, &en_g35, &en_c34, &ko_voc, &en_voc, self.syll_lm.section_bytes(),
         ];
         let mut header = vec![0u8; OROT3_HEADER_SIZE];
         header[0..8].copy_from_slice(OROT3_MAGIC);
@@ -838,22 +725,13 @@ impl V6Decoder {
         let mut mode_bias = 0.25f32;
         let mut word_weights = word::DEFAULT_WEIGHTS;
 
-        let mut ko_lm = Key5Lm::with_capacity(340_000, 120_000);
-        let mut en_lm = Key5Lm::with_capacity(165_000, 60_000);
+        let mut ko_lm = Key5Lm::with_capacity(670_000, 125_000);
+        let mut en_lm = Key5Lm::with_capacity(205_000, 50_000);
 
-        let mut syll_uni: FastMap<char, f32> =
-            FastMap::with_capacity_and_hasher(2_200, Default::default());
-        let mut syll_bi: FastMap<(char, char), f32> =
-            FastMap::with_capacity_and_hasher(36_000, Default::default());
-        let mut syll_ctx: FastMap<char, f32> =
-            FastMap::with_capacity_and_hasher(2_200, Default::default());
-        let mut syll_tri: FastMap<(char, char, char), f32> =
-            FastMap::with_capacity_and_hasher(50_000, Default::default());
-        let mut syll_tri_ctx: FastMap<(char, char), f32> =
-            FastMap::with_capacity_and_hasher(25_000, Default::default());
+        let mut syll = SyllableRows::default();
 
-        let mut ko_vocab = CompactVocab::with_capacity(175_000);
-        let mut en_vocab = CompactVocab::with_capacity(48_000);
+        let mut ko_vocab = CompactVocab::with_capacity(375_000);
+        let mut en_vocab = CompactVocab::with_capacity(65_000);
         let mut ko_suffixes: FastSet<String> =
             FastSet::with_capacity_and_hasher(128, Default::default());
         let mut slang_keys: FastMap<String, String> =
@@ -937,33 +815,14 @@ impl V6Decoder {
                         }
                     }
                 }
-                "[SYLL_UNI]" => {
-                    if let Some((s, v)) = line.split_once('\t') {
-                        if let (Some(ch), Ok(val)) = (s.chars().next(), v.parse::<f32>()) {
-                            syll_uni.insert(ch, val);
-                        }
-                    }
-                }
-                "[SYLL_BI]" => {
-                    if let Some((bg, v)) = line.split_once('\t') {
-                        let mut it = bg.chars();
-                        if let (Some(c1), Some(c2), Ok(val)) =
-                            (it.next(), it.next(), v.parse::<f32>())
-                        {
-                            *syll_ctx.entry(c1).or_insert(0.0) += val;
-                            syll_bi.insert((c1, c2), val);
-                        }
-                    }
-                }
-                "[SYLL_TRI]" => {
-                    if let Some((tg, v)) = line.split_once('\t') {
-                        let mut it = tg.chars();
-                        if let (Some(c1), Some(c2), Some(c3), Ok(val)) =
-                            (it.next(), it.next(), it.next(), v.parse::<f32>())
-                        {
-                            *syll_tri_ctx.entry((c1, c2)).or_insert(0.0) += val;
-                            syll_tri.insert((c1, c2, c3), val);
-                        }
+                "[SYLL_UNI]" | "[SYLL_BI]" | "[SYLL_TRI]" => {
+                    if let Some((g, Ok(val))) = line.split_once('\t').map(|(g, v)| (g, v.parse::<f32>())) {
+                        let n = match section.as_str() {
+                            "[SYLL_UNI]" => 1,
+                            "[SYLL_BI]" => 2,
+                            _ => 3,
+                        };
+                        syll.push(n, g, val);
                     }
                 }
                 "[KO_WORD]" => {
@@ -1006,7 +865,7 @@ impl V6Decoder {
 
         ko_lm.finish(38.0);
         en_lm.finish(30.0);
-        let syll_lm = SyllableLm::build(syll_uni, syll_bi, syll_ctx, syll_tri, syll_tri_ctx);
+        let syll_lm = syll.build();
         let suf_logp = -((ko_suffixes.len().max(1)) as f32).ln();
 
         Ok(Self {

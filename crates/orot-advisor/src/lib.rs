@@ -73,6 +73,11 @@ impl Model {
         })
     }
 
+    /// `orot/2` 텍스트를 한 줄씩 읽는다. 통째로 메모리에 펴지 않아도 된다.
+    pub fn load_from_reader(reader: impl io::BufRead) -> io::Result<Self> {
+        guard_load(|| Ok(Self::V6(V6Decoder::load_from_reader(reader)?)))
+    }
+
     pub fn label(&self) -> String {
         each!(self, m => m.model_label())
     }
