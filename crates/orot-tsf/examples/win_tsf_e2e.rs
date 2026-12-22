@@ -16,7 +16,7 @@ fn main() {
         ITfCompartmentMgr, ITfKeyEventSink, ITfTextInputProcessor, ITfThreadMgr,
         GUID_COMPARTMENT_EMPTYCONTEXT, GUID_COMPARTMENT_KEYBOARD_DISABLED,
         GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
-        TF_IPPMF_FORSESSION, TF_PROFILETYPE_INPUTPROCESSOR,
+        TF_IPPMF_FORSESSION, TF_POPF_ALL, TF_PROFILETYPE_INPUTPROCESSOR,
     };
 
     unsafe {
@@ -60,33 +60,36 @@ fn main() {
         println!("compartments OK!");
 
         // 글자 키를 가져가야 할 때와 앱에 넘겨야 할 때 (Win+X 메뉴의 I 같은 것)
-        let dm = tm.CreateDocumentMgr().expect("CreateDocumentMgr");
-        let (mut ctx, mut ec) = (None, 0);
-        dm.CreateContext(tid, 0, None, &mut ctx, &mut ec).expect("CreateContext");
-        let ctx = ctx.expect("context");
-        dm.Push(&ctx).expect("Push");
-        // CI의 콘솔에는 키보드 포커스가 없어 TSF가 키를 전달하지 않으므로 입력기를 직접 부른다
-        let keys: ITfKeyEventSink = CoCreateInstance::<_, ITfTextInputProcessor>(&CLSID_OROT_TSF, None, CLSCTX_INPROC_SERVER)
-            .and_then(|t| t.cast())
-            .expect("ITfKeyEventSink");
-        let eats_i = || keys.OnTestKeyDown(&ctx, WPARAM(0x49), LPARAM(0x17 << 16 | 1)).expect("OnTestKeyDown").as_bool();
-        println!("context status: {:?}", ctx.GetStatus().map(|s| (s.dwDynamicFlags, s.dwStaticFlags)));
-        assert!(eats_i(), "보통 입력칸에서는 I를 가져간다");
-        for vk in [VK_LWIN, VK_RWIN, VK_CONTROL] {
-            let mut state = [0u8; 256];
-            state[vk.0 as usize] = 0x80;
-            SetKeyboardState(&state).expect("SetKeyboardState");
-            assert!(!eats_i(), "{vk:?}와 함께 누른 I는 앱의 단축키다");
-        }
-        SetKeyboardState(&[0; 256]).expect("SetKeyboardState");
-        for id in [GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_EMPTYCONTEXT] {
-            let c = ctx.cast::<ITfCompartmentMgr>().and_then(|m| m.GetCompartment(&id)).expect("compartment");
-            c.SetValue(tid, &VARIANT::from(1i32)).expect("SetValue");
-            assert!(!eats_i(), "입력기를 끈 곳에서는 가져가지 않는다");
-            c.SetValue(tid, &VARIANT::from(0i32)).expect("SetValue");
-        }
-        assert!(eats_i(), "다시 켜면 가져간다");
-        println!("keys OK!");
+        {
+            let dm = tm.CreateDocumentMgr().expect("CreateDocumentMgr");
+            let (mut ctx, mut ec) = (None, 0);
+            dm.CreateContext(tid, 0, None, &mut ctx, &mut ec).expect("CreateContext");
+            let ctx = ctx.expect("context");
+            dm.Push(&ctx).expect("Push");
+            // CI의 콘솔에는 키보드 포커스가 없어 TSF가 키를 전달하지 않으므로 입력기를 직접 부른다
+            let keys: ITfKeyEventSink = CoCreateInstance::<_, ITfTextInputProcessor>(&CLSID_OROT_TSF, None, CLSCTX_INPROC_SERVER)
+                .and_then(|t| t.cast())
+                .expect("ITfKeyEventSink");
+            let eats_i = || keys.OnTestKeyDown(&ctx, WPARAM(0x49), LPARAM(0x17 << 16 | 1)).expect("OnTestKeyDown").as_bool();
+            println!("context status: {:?}", ctx.GetStatus().map(|s| (s.dwDynamicFlags, s.dwStaticFlags)));
+            assert!(eats_i(), "보통 입력칸에서는 I를 가져간다");
+            for vk in [VK_LWIN, VK_RWIN, VK_CONTROL] {
+                let mut state = [0u8; 256];
+                state[vk.0 as usize] = 0x80;
+                SetKeyboardState(&state).expect("SetKeyboardState");
+                assert!(!eats_i(), "{vk:?}와 함께 누른 I는 앱의 단축키다");
+            }
+            SetKeyboardState(&[0; 256]).expect("SetKeyboardState");
+            for id in [GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_EMPTYCONTEXT] {
+                let c = ctx.cast::<ITfCompartmentMgr>().and_then(|m| m.GetCompartment(&id)).expect("compartment");
+                c.SetValue(tid, &VARIANT::from(1i32)).expect("SetValue");
+                assert!(!eats_i(), "입력기를 끈 곳에서는 가져가지 않는다");
+                c.SetValue(tid, &VARIANT::from(0i32)).expect("SetValue");
+            }
+            assert!(eats_i(), "다시 켜면 가져간다");
+            println!("keys OK!");
+            dm.Pop(TF_POPF_ALL).expect("Pop");
+        } // COM을 닫기 전에 모두 놓는다
 
         // 3) %TEMP%\orot_tsf.log 확인
         if let Ok(tmp) = std::env::var("TEMP") {
