@@ -16,7 +16,7 @@
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=22" />
+  <link rel="stylesheet" href="styles.css?v=23" />
 </head>
 <body>
 
@@ -71,7 +71,7 @@
               <button type="button" class="sheet-tab active" data-tab="switch" onclick="switchTab('switch')" data-i18n="t_switch">한/영 자동 전환</button>
               <button type="button" class="sheet-tab" data-tab="typo" onclick="switchTab('typo')" data-i18n="t_typo">두벌식 오타 교정</button>
               <button type="button" class="sheet-tab" data-tab="mixed" onclick="switchTab('mixed')" data-i18n="t_mixed">pr을 · github에서</button>
-              <button type="button" class="sheet-tab" data-tab="play" onclick="switchTab('play')" data-i18n="t_play">직접 쳐보기 (WASM)</button>
+              <button type="button" class="sheet-tab" data-tab="play" onclick="switchTab('play')" data-i18n="t_play">직접 쳐보기</button>
             </div>
             <div style="display:flex;align-items:center;gap:10px;">
               <button type="button" class="sound-btn on" id="sound-btn" onclick="toggleSound()" aria-label="Toggle typewriter sound"><span class="sound-dot"></span><span id="sound-label">소리 ON</span></button>
@@ -96,23 +96,31 @@
               <p class="meta-note" id="stage-caption" style="margin:12px 0 0;"></p>
             </div>
 
-            <!-- Live Interactive Paper Playground (real Orot engine via WebAssembly) -->
+            <!-- Live playground: 앱과 같은 엔진 -->
             <div id="play-stage" style="display:none;">
               <div class="play-field" id="play-field" role="textbox" aria-label="Orot live typing">
                 <textarea id="play-input" class="play-native-input" rows="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="done" aria-label="Orot live typing input"></textarea>
                 <div class="play-render" aria-hidden="true"><span id="play-committed"></span><span class="preedit" id="play-preedit"></span><span class="caret"></span></div>
                 <span class="play-placeholder" id="play-placeholder">여기를 클릭하고 마음 가는 대로 쳐보세요.</span>
               </div>
+              <div class="play-samples">
+                <span data-i18n="play_samples">예시를 눌러보세요</span>
+                <button type="button" onclick="tryInPlayground('dhsmf ghldmlsms zoomdmfh gkwk ')">dhsmf ghldmlsms zoomdmfh gkwk</button>
+                <button type="button" onclick="tryInPlayground('dltdjtdj ')">잇엇어</button>
+                <button type="button" onclick="tryInPlayground('todrkrogqhk ')">생각ㅐㅎ봐</button>
+                <button type="button" onclick="tryInPlayground('dlrj deadlinedl djswpdi? ')">이거 ㅇㄷㅁ이ㅑㅜㄷ이 언제야?</button>
+                <button type="button" onclick="tryInPlayground('hello world ')">ㅗ디ㅣㅐ 재깅</button>
+              </div>
               <div class="sheet-meta">
                 <div class="keys-row">
                   <button type="button" class="keycap" id="mode-toggle" onclick="toggleMode()">한/영 (Caps)</button>
                 </div>
                 <div style="display:flex;align-items:center;gap:14px;">
-                  <span class="meta-status" id="play-status">모델 불러오는 중…</span>
-                  <button type="button" class="ghost-btn" onclick="clearPlay()" data-i18n="btn_clear">지우기</button>
+                  <span class="meta-status" id="play-status">준비 중…</span>
+                  <button type="button" class="ghost-btn" onclick="sampleRun++; clearPlay()" data-i18n="btn_clear">지우기</button>
                 </div>
               </div>
-              <p class="meta-note" style="margin:12px 0 0;" data-i18n="play_hint">실제 Rust → WebAssembly 오롯 엔진과 통계 모델이 브라우저 안에서 그대로 돌아갑니다.</p>
+              <p class="meta-note" style="margin:12px 0 0;" data-i18n="play_hint">한/영 키를 누르지 말고 이어서 쳐보세요. 스페이스를 누르면 오롯이 고칩니다. 앱과 같은 엔진이고, 친 글은 이 브라우저 밖으로 나가지 않습니다.</p>
             </div>
           </div>
         </div>
@@ -418,11 +426,12 @@ brew install --cask orot</pre>
         t_switch: '한/영 자동 전환',
         t_typo: '두벌식 오타 교정',
         t_mixed: 'pr을 · github에서',
-        t_play: '직접 쳐보기 (WASM)',
+        t_play: '직접 쳐보기',
         btn_replay: '다시 치기',
         btn_clear: '지우기',
         btn_copy: '복사',
-        play_hint: '실제 Rust → WebAssembly 오롯 엔진과 통계 모델이 브라우저 안에서 그대로 돌아갑니다.',
+        play_samples: '예시를 눌러보세요',
+        play_hint: '한/영 키를 누르지 말고 이어서 쳐보세요. 스페이스를 누르면 오롯이 고칩니다. 앱과 같은 엔진이고, 친 글은 이 브라우저 밖으로 나가지 않습니다.',
         st_lat: '눈 깜짝할 새, 단어 끝 추론',
         st_fp: '원문을 지키는 보수적 판단',
         st_lp: '하나의 코어 · Linux 예정',
@@ -483,11 +492,12 @@ brew install --cask orot</pre>
         t_switch: 'Auto KO/EN',
         t_typo: 'Typo fix',
         t_mixed: 'pr을 · github에서',
-        t_play: 'Try live (WASM)',
+        t_play: 'Try it',
         btn_replay: 'Replay',
         btn_clear: 'Clear',
         btn_copy: 'Copy',
-        play_hint: 'Runs the real Rust → WebAssembly Orot engine and statistical model directly in your browser.',
+        play_samples: 'Try a sample',
+        play_hint: 'Keep typing without the language key; Orot fixes each word when you press space. It is the same engine as the app, and nothing you type leaves this browser.',
         st_lat: 'Word-end inference, in a blink',
         st_fp: 'Conservative by design',
         st_lp: 'One Rust core · Linux next',
@@ -562,6 +572,7 @@ brew install --cask orot</pre>
     function tryInPlayground(sampleStr) {
       focusPlayground();
       clearPlay();
+      sampleRun++;
       setTimeout(() => typeSample(sampleStr), 220);
     }
 
@@ -612,7 +623,7 @@ brew install --cask orot</pre>
       }, 150);
     }
 
-    // ---- Real Orot engine (Rust -> WebAssembly) ----
+    // ---- 앱과 같은 엔진 ----
     const playStatus = document.getElementById('play-status');
     const playCommitted = document.getElementById('play-committed');
     const playPreedit = document.getElementById('play-preedit');
@@ -628,6 +639,7 @@ brew install --cask orot</pre>
     let hasModel = false;
     let pendingActions = [];
     let lastKeydownAt = 0;
+    let sampleRun = 0;
 
     const KIND = { LETTER: 0, SPACE: 1, ENTER: 2, TAB: 3, BACKSPACE: 4, ESCAPE: 5, LANG: 6, PUNCT: 7, NAV: 8, FORCED: 9 };
     const decoder = new TextDecoder();
@@ -661,8 +673,9 @@ brew install --cask orot</pre>
       if (wasmLoading) return wasmLoading;
       wasmLoading = (async () => {
         try {
-          playStatus.textContent = lang === 'ko' ? '모델 불러오는 중…' : 'Loading model…';
-          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm?v=66'), fetch('assets/model.orot?v=66')]);
+          playStatus.textContent = lang === 'ko' ? '준비 중…' : 'Getting ready…';
+          const [wasmRes, modelRes] = await Promise.all([fetch('assets/orot.wasm?v=67'), fetch('assets/model.orot?v=66')]);
+          if (!wasmRes.ok || !modelRes.ok) throw new Error('assets');
           const { instance } = await WebAssembly.instantiate(await wasmRes.arrayBuffer(), {});
           wasm = instance.exports;
           const model = new Uint8Array(await modelRes.arrayBuffer());
@@ -672,15 +685,15 @@ brew install --cask orot</pre>
           wasm.wasm_free(ptr, model.length);
           hasModel = rc === 1;
           playStatus.textContent = hasModel
-            ? (lang === 'ko' ? '실제 오롯 모델 활성' : 'Real Orot model active')
-            : (lang === 'ko' ? '모델 로드 실패' : 'Model load failed');
+            ? (lang === 'ko' ? '준비됐습니다' : 'Ready')
+            : (lang === 'ko' ? '불러오지 못했습니다. 새로고침해 주세요' : 'Could not load. Please refresh');
           if (pendingActions.length) {
             const q = pendingActions;
             pendingActions = [];
             for (const fn of q) fn();
           }
         } catch (e) {
-          playStatus.textContent = lang === 'ko' ? '엔진 로드 실패' : 'Engine load failed';
+          playStatus.textContent = lang === 'ko' ? '불러오지 못했습니다. 새로고침해 주세요' : 'Could not load. Please refresh';
           console.error(e);
         }
       })();
@@ -723,6 +736,12 @@ brew install --cask orot</pre>
       playPreedit.textContent = res.preedit;
       syncPlaceholder();
       sheetModeUpdate();
+    }
+
+    // 엔진이 받지 않은 키는 실제 앱처럼 글자 그대로 넣는다
+    function typeThrough(res, ch) {
+      applyResult(res);
+      if (res && !res.consume) { appendCommitted(ch); syncPlaceholder(); }
     }
 
     function sheetModeUpdate() {
@@ -783,7 +802,7 @@ brew install --cask orot</pre>
     }
 
     function typeChar(ch) {
-      if (ch === ' ') { strikeFeedback('space'); return applyResult(feedKey(KIND.SPACE, 0, false)); }
+      if (ch === ' ') { strikeFeedback('space'); return typeThrough(feedKey(KIND.SPACE, 0, false), ' '); }
       if (ch === '\n') return handleEnter();
       strikeFeedback('char');
       const mapped = hangulToQwerty(ch);
@@ -797,14 +816,16 @@ brew install --cask orot</pre>
         return applyResult(feedKey(KIND.LETTER, ch.toLowerCase().charCodeAt(0), ch !== ch.toLowerCase()));
       }
       if (/^[-'_]$/.test(ch) || /^[0-9.,!?;:()\/"~`@#$%^&*+=\[\]{}|<>\\]$/.test(ch)) {
-        return applyResult(feedKey(KIND.PUNCT, ch.charCodeAt(0), false));
+        return typeThrough(feedKey(KIND.PUNCT, ch.charCodeAt(0), false), ch);
       }
     }
 
     async function typeSample(str) {
+      const run = ++sampleRun;
       await loadOrot();
       playInput.focus();
       for (const ch of str) {
+        if (run !== sampleRun) return;
         typeChar(ch);
         await new Promise(r => setTimeout(r, 55));
       }
@@ -842,7 +863,12 @@ brew install --cask orot</pre>
       playCommitted.textContent = '';
       playPreedit.textContent = '';
       playInput.value = '';
-      if (wasm) applyResult(readResult(wasm.wasm_force_commit()));
+      if (wasm) {
+        // 처음 상태로 되돌린다. 확정이 마지막이어야 한/영을 직접 고른 것으로 치지 않는다
+        readResult(wasm.wasm_set_mode(0));
+        feedKey(KIND.ENTER, 0, false);
+        applyResult(readResult(wasm.wasm_force_commit()));
+      }
       committedText = '';
       playCommitted.textContent = '';
       playPreedit.textContent = '';
@@ -872,9 +898,7 @@ brew install --cask orot</pre>
       } else if (code === 'Space' || e.key === ' ') {
         action = () => {
           strikeFeedback('space');
-          const res = feedKey(KIND.SPACE, 0, false);
-          applyResult(res);
-          if (res && !res.consume) appendCommitted(' ');
+          typeThrough(feedKey(KIND.SPACE, 0, false), ' ');
         };
       } else if (/^Key[A-Z]$/.test(code)) {
         const ch = code.charAt(3);
@@ -889,6 +913,7 @@ brew install --cask orot</pre>
         e.preventDefault();
         lastKeydownAt = performance.now();
         playInput.value = '';
+        sampleRun++;
         runWhenReady(action);
       }
     });
@@ -995,6 +1020,7 @@ brew install --cask orot</pre>
         if (I18N[next][k]) el.innerHTML = I18N[next][k];
       });
       syncSoundBtn();
+      if (hasModel) playStatus.textContent = next === 'ko' ? '준비됐습니다' : 'Ready';
       if (tab !== 'play') {
         document.getElementById('stage-caption').textContent = next === 'ko' ? PRESETS[tab].captionKo : PRESETS[tab].captionEn;
       }

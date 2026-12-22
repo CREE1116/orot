@@ -458,6 +458,28 @@ code, pre { font-family: var(--mono); }
   font-size: clamp(18px, 2.4vw, 24px);
 }
 
+.play-samples {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.play-samples button {
+  padding: 6px 12px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.play-samples button:hover { border-color: var(--ink); }
+
 .sheet-meta {
   margin-top: 22px;
   padding-top: 16px;
