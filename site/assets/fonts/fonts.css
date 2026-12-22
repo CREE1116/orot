@@ -1,0 +1,34 @@
+@font-face{font-family:"Orot3 Serif";src:url("Orot3-Serif.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot3 Serif";src:url("Orot3-Serif-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot3 Serif";src:url("Orot3-Serif-Italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot3 Serif";src:url("Orot3-Serif-BoldItalic.woff2") format("woff2");font-weight:700;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot3 Slab";src:url("Orot3-Slab.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot3 Slab";src:url("Orot3-Slab-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot3 Slab";src:url("Orot3-Slab-Italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot3 Slab";src:url("Orot3-Slab-BoldItalic.woff2") format("woff2");font-weight:700;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot3 Song";src:url("Orot3-Song.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot3 Song";src:url("Orot3-Song-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot3 Song";src:url("Orot3-Song-Italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot3 Song";src:url("Orot3-Song-BoldItalic.woff2") format("woff2");font-weight:700;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot3 Sans";src:url("Orot3-Sans.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot3 Sans";src:url("Orot3-Sans-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot3 Sans";src:url("Orot3-Sans-Italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot3 Sans";src:url("Orot3-Sans-BoldItalic.woff2") format("woff2");font-weight:700;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot3 Serif Ink";src:url("Orot3-SerifInk.woff2") format("woff2");font-display:swap}
+@font-face{font-family:"Orot4 Serif";src:url("Orot4-Serif.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot4 Serif";src:url("Orot4-Serif-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot4 Serif";src:url("Orot4-Serif-Italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot4 Serif";src:url("Orot4-Serif-BoldItalic.woff2") format("woff2");font-weight:700;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot4 Slab";src:url("Orot4-Slab.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot4 Slab";src:url("Orot4-Slab-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot4 Slab";src:url("Orot4-Slab-Italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot4 Slab";src:url("Orot4-Slab-BoldItalic.woff2") format("woff2");font-weight:700;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot4 Song";src:url("Orot4-Song.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot4 Song";src:url("Orot4-Song-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot4 Song";src:url("Orot4-Song-Italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot4 Song";src:url("Orot4-Song-BoldItalic.woff2") format("woff2");font-weight:700;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot4 Sans";src:url("Orot4-Sans.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot4 Sans";src:url("Orot4-Sans-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Orot4 Sans";src:url("Orot4-Sans-Italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot4 Sans";src:url("Orot4-Sans-BoldItalic.woff2") format("woff2");font-weight:700;font-style:italic;font-display:swap}
+@font-face{font-family:"Orot4 Serif Ink";src:url("Orot4-SerifInk.woff2") format("woff2");font-display:swap}

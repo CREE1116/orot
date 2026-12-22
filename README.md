@@ -141,7 +141,7 @@ brew install --cask orot
 
 ## 오롯 서체
 
-네모에 가두지 않은 공한영 3벌식(**OrotGong**)과 클로버 4벌식(**OrotClover**) 타자기 명조, 직결 고딕(**OrotDirect**)을 **SIL OFL 1.1** 무료 오픈소스로 함께 공개합니다. 완성형 한글 11,172자 전체를 31 KB WOFF2 웹폰트에 담았습니다.
+타자기처럼 활자가 늘 같은 자리에 찍히는 규칙으로 만든 한글 서체 **Orot3**(3벌식)와 **Orot4**(4벌식)를 **SIL OFL 1.1**로 함께 공개합니다. 명조(Serif), 슬래브(Slab), 송명(Song), 고딕(Sans)마다 기본, 볼드, 기울임, 볼드 기울임이 있고, 직접 그린 직결 고딕 **Orot Direct**도 있습니다. 한글 11,172자를 모두 담은 웹폰트 하나가 24~41 KB입니다.
 
 👉 [오롯 서체 시편 & 다운로드 (`cree1116.github.io/orot/font.html`)](https://cree1116.github.io/orot/font.html)
 

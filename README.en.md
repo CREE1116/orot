@@ -141,7 +141,7 @@ An **IBus / Fcitx5** bridge sharing the exact same Rust core (`orot-core` · `or
 
 ## Orot Typeface
 
-We also release our non-square Hangul typewriter serif family — **OrotGong** (3-set), **OrotClover** (4-set), and **OrotDirect** (Gothic) — free under **SIL OFL 1.1**, packing all 11,172 Unicode Hangul syllables into a 31 KB WOFF2 webfont.
+We also release **Orot3** (3-set) and **Orot4** (4-set), Hangul typefaces built under the typewriter rule that every slug always strikes the same spot, free under **SIL OFL 1.1**. Each comes in Serif, Slab, Song and Sans with Regular, Bold, Italic and Bold Italic, alongside our own gothic **Orot Direct**. One WOFF2 with all 11,172 syllables is 24–41 KB.
 
 👉 [Explore Specimens & Download (`cree1116.github.io/orot/font.html`)](https://cree1116.github.io/orot/font.html)
 
