@@ -256,7 +256,10 @@ impl OrotTextService {
         if self.composition.borrow().is_some() {
             return true;
         }
-        matches!(event, KeyEvent::LangSwitch | KeyEvent::Letter(_))
+        matches!(
+            event,
+            KeyEvent::LangSwitch | KeyEvent::Letter(_) | KeyEvent::ForcedPunct(_)
+        )
     }
 
     fn key_event_from_win(&self, wparam: WPARAM, lparam: LPARAM) -> Option<KeyEvent> {

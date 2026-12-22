@@ -37,6 +37,8 @@ pub fn scancode_to_qwerty_letter(scancode: u8) -> Option<char> {
 }
 
 /// Windows `OnKeyDown(wParam=vk, lParam)` + Shift/Caps 상태 -> `orot_core::KeyEvent`.
+/// - 한글 모드에서 Caps Lock 켜짐 시 쌍자음·쌍모음 입력 지원
+/// - 한글 모드에서 백틱 스캔코드(0x29)를 ₩ 대신 `` ` `` / `~`로 입력
 pub fn map_windows_key(
     vk: u16,
     lparam: isize,
@@ -49,8 +51,11 @@ pub fn map_windows_key(
         return Some(KeyEvent::LangSwitch);
     }
     let scancode = ((lparam >> 16) & 0xFF) as u8;
+    if scancode == 0x29 && is_korean {
+        return Some(KeyEvent::ForcedPunct(if shift { '~' } else { '`' }));
+    }
     if let Some(ch) = scancode_to_qwerty_letter(scancode) {
-        let upper_or_double = shift || (caps_on && !is_korean);
+        let upper_or_double = shift || caps_on;
         return Some(KeyEvent::Letter(KeyStroke::new(ch, upper_or_double)));
     }
     match vk {
