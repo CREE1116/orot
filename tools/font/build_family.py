@@ -30,13 +30,14 @@ TURN = 6             # 기울임: 해머가 시계 방향으로 기운 각도(�
 # 해머는 모두 같은 곳을 치므로 축은 하나다. 축을 해머 위아래로 옮겨도 글 전체가 평행 이동할 뿐 활자 사이 관계는 같다.
 HAMMER = (290, 450)
 
+STRIKE = 18          # 볼드: 기본 활자 그대로 종이만 이만큼 비껴 한 번 더 친다. 살은 붙이지 않으므로 세로획만 굵어진다
 # rise: 위아래로 겹쳐 가로획만 살찌우기, narrow: 쌍자음·겹받침 활자를 더 좁게, latin: 영문 살 더하기
 # grow: 획 살 더하기, strike: 겹쳐치기 간격(같은 활자를 이만큼 비껴 한 번 더), stem: 목표 획 굵기(다른 원본용)
 FACES = {
     "Serif":            dict(src=NOTO),
-    "Serif-Bold":       dict(src=NOTO, grow=4.5, strike=12, narrow=.94, bold=True),
+    "Serif-Bold":       dict(src=NOTO, strike=STRIKE, bold=True),
     "Serif-Italic":     dict(src=NOTO, italic=True),
-    "Serif-BoldItalic": dict(src=NOTO, grow=4.5, strike=12, narrow=.94, bold=True, italic=True),
+    "Serif-BoldItalic": dict(src=NOTO, strike=STRIKE, bold=True, italic=True),
     "Song":   dict(src=("songmyung/SongMyung-Regular.ttf", None, "Song Myung (Copyright 2018 The SongMyung Project Authors)"), stem=40, rise=9, latin=4),
     "Slab":   dict(src=("hahmlet/Hahmlet_VF.ttf", {"wght": 300}, "Hahmlet (Copyright 2020 The Hahmlet Project Authors)"), stem=42),
     "Batang": dict(src=("nanummyeongjo/NanumMyeongjo-Regular.ttf", None, "a serif font Copyright (c) 2010, NHN Corporation"), stem=41, narrow=.94),
@@ -44,7 +45,7 @@ FACES = {
 }
 for _name in ("Song", "Slab", "Sans"):                # 같은 방법으로 볼드·기울임을 만든다
     _face = FACES[_name]
-    _bold = dict(_face, grow=4.5, strike=12, bold=True, narrow=.94 * _face.get("narrow", 1))
+    _bold = dict(_face, strike=STRIKE, bold=True)
     FACES[f"{_name}-Bold"] = _bold
     FACES[f"{_name}-Italic"] = dict(_face, italic=True)
     FACES[f"{_name}-BoldItalic"] = dict(_bold, italic=True)

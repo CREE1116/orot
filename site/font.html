@@ -16,7 +16,7 @@
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     })();
   </script>
-  <link rel="stylesheet" href="assets/fonts/fonts.css?v=150" />
+  <link rel="stylesheet" href="assets/fonts/fonts.css?v=151" />
   <link rel="stylesheet" href="styles.css?v=20" />
   <style>
     .sec { scroll-margin-top: 90px; }
@@ -370,7 +370,7 @@
         <div class="seg" id="pk-face" role="group" aria-label="서체" data-i18n-label="pick_face">
           <button type="button" data-v="Serif" data-i18n="n_Serif">명조</button><button type="button" data-v="Slab" data-i18n="n_Slab">슬래브</button><button type="button" data-v="Song" data-i18n="n_Song">송명</button><button type="button" data-v="Sans" data-i18n="n_Sans">고딕</button><button type="button" data-v="Direct" data-i18n="n_Direct">직결</button>
         </div>
-        <div class="seg" id="pk-style" role="group" aria-label="스타일" data-i18n-label="pick_style">
+        <div class="seg pk-style" role="group" aria-label="스타일" data-i18n-label="pick_style">
           <button type="button" data-v="bold" data-i18n="bold">볼드</button><button type="button" data-v="italic" data-i18n="italic">기울임</button>
         </div>
         <span class="pick-name" id="pick-name" aria-live="polite"></span>
@@ -446,7 +446,7 @@
           <div class="sec-num" data-i18n="k3">볼드와 기울임</div>
           <div>
             <h2 data-i18n="mx_t">두 번 치면 볼드, 해머가 기울면 기울임.</h2>
-            <p data-i18n="mx_p">가는 뼈대에 고르게 살을 붙인 것이 기본 굵기입니다. 볼드는 살을 조금 더 붙인 활자를 살짝 비껴 두 번 칩니다. 기울임은 해머를 기울여 칩니다. 옆으로 밀어 눕힌 글자가 아니라서 가로획도 함께 기웁니다.</p>
+            <p data-i18n="mx_p">가는 뼈대에 고르게 살을 붙인 것이 기본 굵기입니다. 볼드는 같은 활자를 살짝 비껴 한 번 더 친 것뿐입니다. 그래서 세로획만 굵어집니다. 기울임은 해머를 기울여 칩니다. 옆으로 밀어 눕힌 글자가 아니라서 가로획도 함께 기웁니다.</p>
           </div>
         </div>
         <div class="lab">
@@ -465,7 +465,7 @@
             <button type="button" class="toggle-pill active" id="mx-bones" aria-pressed="true" data-i18n="mx_bones">뼈대와 해머 보기</button>
           </div>
           <div class="knobs">
-            <label><strong><span data-i18n="mx_k1">살 붙이기</span><span id="mx-grow-v"></span></strong><input id="mx-grow" type="range" min="-11" max="12" step="0.1" /><span data-i18n="mx_d1">획의 바깥을 고르게 넓힙니다. 왼쪽 끝은 뼈대만 남은 상태입니다.</span></label>
+            <label><strong><span data-i18n="mx_k1">살 붙이기</span><span id="mx-grow-v"></span></strong><input id="mx-grow" type="range" min="-11" max="12" step="0.1" /><span data-i18n="mx_d1">활자를 깎을 때 정하는 굵기입니다. 0이 기본이고, 왼쪽 끝은 뼈대만 남은 상태입니다. 볼드에서도 바뀌지 않습니다.</span></label>
             <label><strong><span data-i18n="mx_k2">겹쳐치기</span><span id="mx-strike-v"></span></strong><input id="mx-strike" type="range" min="0" max="40" step="0.5" /><span data-i18n="mx_d2">종이를 이만큼 옮겨 같은 활자를 또 칩니다. 글자 폭은 그대로입니다.</span></label>
             <label><strong><span data-i18n="mx_k3">해머 기울이기</span><span id="mx-turn-v"></span></strong><input id="mx-turn" type="range" min="0" max="20" step="0.1" /><span data-i18n="mx_d3">활자는 해머 끝이나 아래에 붙어 있어 제자리에서 돌지 않습니다. 해머 중심을 축으로 호를 그려, 초성은 오른쪽으로 받침은 왼쪽으로 옮겨 찍힙니다.</span></label>
           </div>
@@ -516,6 +516,9 @@
         <div class="sheet">
           <div class="sheet-bar">
             <div class="tester-controls">
+              <div class="seg pk-style" role="group" aria-label="스타일" data-i18n-label="pick_style">
+                <button type="button" data-v="bold" data-i18n="bold">볼드</button><button type="button" data-v="italic" data-i18n="italic">기울임</button>
+              </div>
               <label class="ctrl-group"><span data-i18n="ctrl_size">크기</span><input id="size-range" type="range" min="14" max="104" value="48" /><span id="size-val">48px</span></label>
               <label class="ctrl-group"><span data-i18n="ctrl_lh">행간</span><input id="lh-range" type="range" min="115" max="190" value="144" /><span id="lh-val">1.44</span></label>
               <label class="ctrl-group"><span data-i18n="ctrl_ls">자간</span><input id="ls-range" type="range" min="-8" max="15" value="0" /><span id="ls-val">0.00em</span></label>
@@ -609,8 +612,8 @@ Google에서 찾은 값 · 「한글 타자기」 `Orot`</textarea>
   </footer>
 
   <script src="typewriter.js?v=2"></script>
-  <script src="assets/fonts/fonts.js?v=150"></script>
-  <script src="font-lab.js?v=1"></script>
-  <script src="font-page.js?v=1"></script>
+  <script src="assets/fonts/fonts.js?v=151"></script>
+  <script src="font-lab.js?v=2"></script>
+  <script src="font-page.js?v=2"></script>
 </body>
 </html>

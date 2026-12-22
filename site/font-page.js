@@ -41,7 +41,7 @@ function render(part) {
   main.setProperty('--fs', pick.italic && !direct ? 'italic' : 'normal');
   for (const b of $id('pk-sets').children) { b.setAttribute('aria-pressed', +b.dataset.v === pick.sets); b.disabled = direct; }
   for (const b of $id('pk-face').children) b.setAttribute('aria-pressed', b.dataset.v === pick.face);
-  for (const b of $id('pk-style').children) { b.setAttribute('aria-pressed', pick[b.dataset.v]); b.disabled = direct; }
+  for (const b of document.querySelectorAll('.pk-style button')) { b.setAttribute('aria-pressed', pick[b.dataset.v]); b.disabled = direct; }
   $id('pick-name').textContent = direct ? 'Orot Direct · 19 KB' : `${family} ${styleName()} · ${KB[fileOf()]} KB`;
 
   $id('face-grid').replaceChildren(...Object.entries(FACES).map(([k, [ko, en, dko, den]]) => {
@@ -80,7 +80,7 @@ function render(part) {
 }
 $id('pk-sets').addEventListener('click', (e) => { if (e.target.dataset.v) { pick.sets = +e.target.dataset.v; render(); } });
 $id('pk-face').addEventListener('click', (e) => { if (e.target.dataset.v) { pick.face = e.target.dataset.v; render(); } });
-$id('pk-style').addEventListener('click', (e) => { const k = e.target.dataset.v; if (k) { pick[k] = !pick[k]; render(); } });
+document.querySelectorAll('.pk-style').forEach((g) => g.addEventListener('click', (e) => { const k = e.target.dataset.v; if (k) { pick[k] = !pick[k]; render(); } }));
 $id('face-grid').addEventListener('click', (e) => {
   const b = e.target.closest('.face-card');
   if (!b) return;
@@ -174,9 +174,9 @@ const EN = {
   du_p: 'A slug for every syllable would look natural but cost a fortune, so typewriters settled for a few sets. Add and remove the final consonant and watch the red vowel.',
   du_n1: 'All 11,172 syllables from', du_n2: ' slugs.', du_l1: 'Syllable', du_l2: 'Final consonant', du_none: 'No final',
   k3: 'Bold & italic', mx_t: 'Strike twice for bold. Tilt the hammer for italic.',
-  mx_p: 'Regular is a thin skeleton thickened evenly. Bold strikes a slightly heavier slug twice, a little to the side. Italic tilts the hammer. It is a rotation, not a slant, so horizontal strokes tilt too.',
+  mx_p: 'Regular is a thin skeleton thickened evenly. Bold is the same slug struck once more, a little to the side, so only the vertical strokes gain weight. Italic tilts the hammer. It is a rotation, not a slant, so horizontal strokes tilt too.',
   mx_label: 'Slugs thickened, double-struck and turned', mx_words: 'Word', mx_bones: 'Show skeleton and hammer',
-  mx_k1: 'Thicken', mx_d1: 'Widens every stroke evenly. At the far left only the skeleton remains.',
+  mx_k1: 'Thicken', mx_d1: 'The weight cut into the slug itself. Regular is 0, and at the far left only the skeleton remains. Bold does not change it.',
   mx_k2: 'Double strike', mx_d2: 'Moves the paper this far and strikes again. The advance width stays the same.',
   mx_k3: 'Tilt the hammer', mx_d3: 'Slugs sit at the tip or the lower part of the hammer, so they do not spin in place. They swing in an arc around its centre: initials land further right, finals further left.',
   k4: 'Ink', ink_t: 'Every slug takes ink differently.',

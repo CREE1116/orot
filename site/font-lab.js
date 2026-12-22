@@ -17,7 +17,7 @@
   const TWIN = new Set([1, 4, 8, 10, 13]);
 
   // 스타일 수치도 빌더의 FACES와 같다
-  const styleOf = (bold, italic) => ({ grow: bold ? 4.5 : 0, strike: bold ? 12 : 0, turn: italic ? 6 : 0 });
+  const styleOf = (bold, italic) => ({ grow: 0, strike: bold ? 18 : 0, turn: italic ? 6 : 0 });
 
   const cache = {};
   const load = (sets, face) => {
@@ -211,7 +211,7 @@
 
   // ── 3. 볼드와 기울임 ───────────────────────────────────────
   const mix = { word: '활자', grow: 0, strike: 0, turn: 0, job: 0, seen: false };
-  const PRESET = { regular: [0, 0, 0], bold: [4.5, 12, 0], italic: [0, 0, 6], bolditalic: [4.5, 12, 6] };
+  const PRESET = { regular: [0, 0, 0], bold: [0, 18, 0], italic: [0, 0, 6], bolditalic: [0, 18, 6] };
   async function drawMix() {
     const lab = await load(face.sets, face.name), g = $('mx-ink');
     const { hits, cells, width } = compose(lab, mix.word);
