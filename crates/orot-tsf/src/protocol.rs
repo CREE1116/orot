@@ -1,35 +1,85 @@
-//! TSF DLL <-> `orot-daemon` 간 경량 TSV 1줄 요청/응답 프로토콜.
+//! TSF DLL <-> `orot-daemon` 간 TSV 1줄 요청/응답 프로토콜.
 //!
-//! Windows TSF COM DLL은 모든 앱 프로세스마다 인프로세스로 로드되므로,
-//! 31 MB v6 모델을 앱마다 중복 적재하지 않고 사용자당 `orot-daemon.exe` 1개만 모델을 들고
-//! Named Pipe(`\\.\pipe\orot-ime-v6`)로 왕복 ~50µs 통신한다.
+//! 조합 상태와 한/영 모드는 DLL(앱 프로세스) 안에만 있다. 데몬은 단어가 끝날 때 모델의 조언만 돌려주므로,
+//! 데몬이 죽거나 멈춰도 잃을 상태가 없다.
 
-use orot_core::{AppProfile, EngineOutput, KeyEvent, KeyStroke, Mode};
+use orot_core::{AppProfile, KeyStroke, Mode, PrevWord, Suggestion, SuggestionReason};
 
-pub const PIPE_NAME: &str = r"\\.\pipe\orot-ime-v6";
+/// 요청·응답 1건의 최대 크기. 파이프 버퍼와 같아 한 번의 write/read로 끝난다.
+pub const MAX_MSG: usize = 4096;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 사용자 설정. 데몬이 원본을 들고 모든 응답에 실어 보낸다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opts {
+    pub manual_mode: bool,
+    pub auto_switch: bool,
+    pub typo_fix: bool,
+    pub esc_to_english: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Self {
+            manual_mode: false,
+            auto_switch: true,
+            typo_fix: true,
+            esc_to_english: true,
+        }
+    }
+}
+
+impl Opts {
+    pub fn auto(&self) -> bool {
+        !self.manual_mode && self.auto_switch
+    }
+
+    pub fn typo(&self) -> bool {
+        !self.manual_mode && self.typo_fix
+    }
+
+    fn to_bits(self) -> u8 {
+        self.manual_mode as u8
+            | (self.auto_switch as u8) << 1
+            | (self.typo_fix as u8) << 2
+            | (self.esc_to_english as u8) << 3
+    }
+
+    fn from_bits(b: u8) -> Self {
+        Self {
+            manual_mode: b & 1 != 0,
+            auto_switch: b & 2 != 0,
+            typo_fix: b & 4 != 0,
+            esc_to_english: b & 8 != 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    /// session_id, kind, codepoint, shift
-    Key {
-        session: u32,
-        event: KeyEvent,
-    },
-    SetMode {
-        session: u32,
+    /// 설정만 가져온다
+    Hello,
+    /// 자동/수동 모드 전환 (한/영 2연타)
+    ToggleManual,
+    WordEnd {
+        keys: Vec<KeyStroke>,
         mode: Mode,
-    },
-    SetProfile {
-        session: u32,
+        manual_switch: bool,
         profile: AppProfile,
+        prev: Vec<PrevWord>,
     },
-    SyncContext {
-        session: u32,
-        text_before: String,
+    /// 자동 변환을 사용자가 되돌림
+    Reverted {
+        keys: Vec<KeyStroke>,
+        intended: Mode,
+        by_lang_key: bool,
+        reason: SuggestionReason,
     },
-    ForceCommit {
-        session: u32,
-    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Response {
+    pub opts: Opts,
+    pub suggestion: Option<Suggestion>,
 }
 
 fn escape(s: &str) -> String {
@@ -43,127 +93,163 @@ fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars();
     while let Some(c) = it.next() {
-        if c == '\\' {
-            match it.next() {
-                Some('t') => out.push('\t'),
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('\\') => out.push('\\'),
-                Some(o) => {
-                    out.push('\\');
-                    out.push(o);
-                }
-                None => out.push('\\'),
-            }
-        } else {
+        if c != '\\' {
             out.push(c);
+            continue;
+        }
+        match it.next() {
+            Some('t') => out.push('\t'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some(o) => out.push(o),
+            None => {}
         }
     }
     out
 }
 
+/// 키 하나 = (Shift 여부 0/1)(문자). `-` 같은 연결 부호의 Shift까지 그대로 보존한다.
+fn encode_keys(keys: &[KeyStroke]) -> String {
+    let raw: String = keys
+        .iter()
+        .flat_map(|k| [if k.shift { '1' } else { '0' }, k.key])
+        .collect();
+    escape(&raw)
+}
+
+fn decode_keys(s: &str) -> Option<Vec<KeyStroke>> {
+    let raw: Vec<char> = unescape(s).chars().collect();
+    if raw.len() % 2 != 0 {
+        return None;
+    }
+    Some(raw.chunks(2).map(|c| KeyStroke::new(c[1], c[0] == '1')).collect())
+}
+
+fn mode(s: &str) -> Option<Mode> {
+    match s {
+        "0" => Some(Mode::Korean),
+        "1" => Some(Mode::English),
+        _ => None,
+    }
+}
+
+fn reason(s: &str) -> Option<SuggestionReason> {
+    Some(match s {
+        "1" => SuggestionReason::AutoLangSwitch,
+        "2" => SuggestionReason::MixedLang,
+        "3" => SuggestionReason::Choseong,
+        "4" => SuggestionReason::TypoCorrection,
+        _ => return None,
+    })
+}
+
 pub fn encode_request(req: &Request) -> String {
     match req {
-        Request::Key { session, event } => {
-            let (kind, cp, sh) = match *event {
-                KeyEvent::Letter(ks) => (0u8, ks.key as u32, ks.shift),
-                KeyEvent::Space => (1, 0, false),
-                KeyEvent::Enter => (2, 0, false),
-                KeyEvent::Tab => (3, 0, false),
-                KeyEvent::Backspace => (4, 0, false),
-                KeyEvent::Escape => (5, 0, false),
-                KeyEvent::LangSwitch => (6, 0, false),
-                KeyEvent::Punct(c) => (7, c as u32, false),
-                KeyEvent::NavOrBoundary => (8, 0, false),
-                KeyEvent::ForcedPunct(c) => (9, c as u32, false),
-            };
-            format!("K\t{}\t{}\t{}\t{}\n", session, kind, cp, if sh { 1 } else { 0 })
+        Request::Hello => "H\n".into(),
+        Request::ToggleManual => "T\n".into(),
+        Request::WordEnd {
+            keys,
+            mode,
+            manual_switch,
+            profile,
+            prev,
+        } => {
+            let mut s = format!(
+                "W\t{}\t{}\t{}\t{}",
+                encode_keys(keys),
+                *mode as u8,
+                *manual_switch as u8,
+                *profile as u8
+            );
+            for p in prev {
+                s.push_str(&format!("\t{}\t{}", p.mode as u8, escape(&p.text)));
+            }
+            s.push('\n');
+            s
         }
-        Request::SetMode { session, mode } => format!("M\t{}\t{}\n", session, *mode as u8),
-        Request::SetProfile { session, profile } => {
-            format!("P\t{}\t{}\n", session, *profile as u8)
-        }
-        Request::SyncContext {
-            session,
-            text_before,
-        } => format!("S\t{}\t{}\n", session, escape(text_before)),
-        Request::ForceCommit { session } => format!("C\t{}\n", session),
+        Request::Reverted {
+            keys,
+            intended,
+            by_lang_key,
+            reason,
+        } => format!(
+            "F\t{}\t{}\t{}\t{}\n",
+            encode_keys(keys),
+            *intended as u8,
+            *by_lang_key as u8,
+            *reason as u8
+        ),
     }
 }
 
 pub fn decode_request(line: &str) -> Option<Request> {
-    let parts: Vec<&str> = line.trim_end_matches(['\r', '\n']).split('\t').collect();
+    let parts: Vec<&str> = line.strip_suffix('\n')?.split('\t').collect();
     match parts.as_slice() {
-        ["K", sid, kind, cp, sh] => {
-            let session = sid.parse().ok()?;
-            let k: u8 = kind.parse().ok()?;
-            let code: u32 = cp.parse().ok()?;
-            let shift = *sh == "1";
-            let event = match k {
-                0 => KeyEvent::Letter(KeyStroke::new(char::from_u32(code)?, shift)),
-                1 => KeyEvent::Space,
-                2 => KeyEvent::Enter,
-                3 => KeyEvent::Tab,
-                4 => KeyEvent::Backspace,
-                5 => KeyEvent::Escape,
-                6 => KeyEvent::LangSwitch,
-                7 => KeyEvent::Punct(char::from_u32(code)?),
-                8 => KeyEvent::NavOrBoundary,
-                9 => KeyEvent::ForcedPunct(char::from_u32(code)?),
-                _ => return None,
-            };
-            Some(Request::Key { session, event })
+        ["H"] => Some(Request::Hello),
+        ["T"] => Some(Request::ToggleManual),
+        ["W", keys, m, manual, profile, prev @ ..] if prev.len() % 2 == 0 => {
+            Some(Request::WordEnd {
+                keys: decode_keys(keys)?,
+                mode: mode(m)?,
+                manual_switch: *manual == "1",
+                profile: match *profile {
+                    "1" => AppProfile::Electron,
+                    "2" => AppProfile::Terminal,
+                    _ => AppProfile::Normal,
+                },
+                prev: prev
+                    .chunks(2)
+                    .map(|c| {
+                        Some(PrevWord {
+                            mode: mode(c[0])?,
+                            text: unescape(c[1]),
+                        })
+                    })
+                    .collect::<Option<_>>()?,
+            })
         }
-        ["M", sid, m] => Some(Request::SetMode {
-            session: sid.parse().ok()?,
-            mode: if *m == "1" { Mode::English } else { Mode::Korean },
-        }),
-        ["P", sid, p] => Some(Request::SetProfile {
-            session: sid.parse().ok()?,
-            profile: match *p {
-                "1" => AppProfile::Electron,
-                "2" => AppProfile::Terminal,
-                _ => AppProfile::Normal,
-            },
-        }),
-        ["S", sid, txt] => Some(Request::SyncContext {
-            session: sid.parse().ok()?,
-            text_before: unescape(txt),
-        }),
-        ["C", sid] => Some(Request::ForceCommit {
-            session: sid.parse().ok()?,
+        ["F", keys, m, by_lang_key, r] => Some(Request::Reverted {
+            keys: decode_keys(keys)?,
+            intended: mode(m)?,
+            by_lang_key: *by_lang_key == "1",
+            reason: reason(r)?,
         }),
         _ => None,
     }
 }
 
-pub fn encode_output(out: &EngineOutput) -> String {
-    let has_commit = if out.commit.is_some() { 1 } else { 0 };
-    let commit = out.commit.as_deref().map(escape).unwrap_or_default();
-    let preedit = escape(&out.preedit);
-    format!(
-        "R\t{}\t{}\t{}\t{}\t{}\t{}\n",
-        has_commit,
-        commit,
-        preedit,
-        out.mode as u8,
-        if out.consume_key { 1 } else { 0 },
-        if out.sync_mode_icon { 1 } else { 0 }
-    )
+pub fn encode_response(r: &Response) -> String {
+    match &r.suggestion {
+        None => format!("R\t{}\n", r.opts.to_bits()),
+        Some(s) => format!(
+            "R\t{}\t{}\t{}\t{}\n",
+            r.opts.to_bits(),
+            s.mode as u8,
+            s.reason as u8,
+            escape(&s.text)
+        ),
+    }
 }
 
-pub fn decode_output(line: &str) -> Option<EngineOutput> {
-    let parts: Vec<&str> = line.trim_end_matches(['\r', '\n']).split('\t').collect();
-    match parts.as_slice() {
-        ["R", hc, cm, pre, m, con, syn] => Some(EngineOutput {
-            commit: if *hc == "1" { Some(unescape(cm)) } else { None },
-            preedit: unescape(pre),
-            mode: if *m == "1" { Mode::English } else { Mode::Korean },
-            consume_key: *con == "1",
-            sync_mode_icon: *syn == "1",
-        }),
-        _ => None,
-    }
+pub fn decode_response(line: &str) -> Option<Response> {
+    let parts: Vec<&str> = line.strip_suffix('\n')?.split('\t').collect();
+    let (bits, suggestion) = match parts.as_slice() {
+        ["R", o] => (o, None),
+        ["R", o, m, r, text] => (
+            o,
+            Some(Suggestion {
+                text: unescape(text),
+                mode: mode(m)?,
+                reason: reason(r)?,
+                score: 1.0,
+            }),
+        ),
+        _ => return None,
+    };
+    Some(Response {
+        opts: Opts::from_bits(bits.parse().ok()?),
+        suggestion,
+    })
 }
 
 #[cfg(test)]
@@ -171,20 +257,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn roundtrip_request_and_output() {
-        let req = Request::Key {
-            session: 42,
-            event: KeyEvent::Letter(KeyStroke::new('r', true)),
-        };
-        assert_eq!(decode_request(&encode_request(&req)), Some(req));
-
-        let out = EngineOutput {
-            commit: Some("안녕 ".to_string()),
-            preedit: "하".to_string(),
-            mode: Mode::Korean,
-            consume_key: true,
-            sync_mode_icon: true,
-        };
-        assert_eq!(decode_output(&encode_output(&out)), Some(out));
+    fn roundtrip() {
+        let keys = vec![
+            KeyStroke::new('r', true),
+            KeyStroke::new('_', false),
+            KeyStroke::new('\\', false),
+        ];
+        for req in [
+            Request::Hello,
+            Request::ToggleManual,
+            Request::WordEnd {
+                keys: keys.clone(),
+                mode: Mode::English,
+                manual_switch: true,
+                profile: AppProfile::Terminal,
+                prev: vec![PrevWord {
+                    text: "탭\t줄\n\\n끝".into(),
+                    mode: Mode::Korean,
+                }],
+            },
+            Request::Reverted {
+                keys,
+                intended: Mode::Korean,
+                by_lang_key: true,
+                reason: SuggestionReason::MixedLang,
+            },
+        ] {
+            assert_eq!(decode_request(&encode_request(&req)), Some(req));
+        }
+        for suggestion in [
+            None,
+            Some(Suggestion {
+                text: "pr을".into(),
+                mode: Mode::Korean,
+                reason: SuggestionReason::MixedLang,
+                score: 1.0,
+            }),
+        ] {
+            let r = Response {
+                opts: Opts {
+                    manual_mode: true,
+                    typo_fix: false,
+                    ..Opts::default()
+                },
+                suggestion,
+            };
+            assert_eq!(decode_response(&encode_response(&r)), Some(r));
+        }
+        // 잘린 메시지는 버린다
+        assert_eq!(decode_response("R\t2\t0\t1\t안"), None);
     }
 }

@@ -30,8 +30,8 @@ version = "0.1.0"
 name = "orot-tsf"
 version = "0.6.0"
 dependencies = [
+ "orot-advisor",
  "orot-core",
- "orot-ml",
  "windows",
  "windows-core",
 ]

@@ -1,13 +1,15 @@
-//! Windows Text Services Framework (TSF) COM DLL (`orot_tsf.dll`).
+//! Windows Text Services Framework (TSF) COM DLL (`orot_tsf.dll`)과 모델 데몬의 공용 코드.
 //!
-//! 아키텍처 (docs/V6_SPEC.md 5장):
-//!   - OS 독립 모듈: `keymap` (물리 스캔코드 매퍼), `protocol` (Named Pipe 프레이밍).
-//!   - Windows 전용 COM 진입점(`#[cfg(windows)]`):
-//!       `DllGetClassObject` / `DllRegisterServer` / `DllUnregisterServer`
-//!       + `ITfTextInputProcessor` / `ITfKeyEventSink` / `ITfComposition`.
+//!   - OS 독립: `keymap`(스캔코드 매퍼), `protocol`(요청/응답), `client`(앱 안의 입력 엔진)
+//!   - Windows 전용: `pipe`(Named Pipe), `lang_bar`(가/A 표시), `tsf_com`(COM 진입점)
 
+pub mod client;
 pub mod keymap;
 pub mod protocol;
 
+#[cfg(windows)]
+pub mod lang_bar;
+#[cfg(windows)]
+pub mod pipe;
 #[cfg(windows)]
 pub mod tsf_com;

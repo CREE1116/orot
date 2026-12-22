@@ -33,7 +33,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
 Source: "..\target\release\orot_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit restartreplace
-Source: "..\target\release\orot-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion
+; 32비트 앱(카카오톡, 한글 구버전 등)은 32비트 DLL만 로드할 수 있다
+Source: "..\target\i686-pc-windows-msvc\release\orot_tsf.dll"; DestDir: "{app}\x86"; Flags: ignoreversion regserver 32bit restartreplace
+; 설치 중에 열린 앱이 데몬을 다시 띄워 파일이 잠길 수 있다
+Source: "..\target\release\orot-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "..\models\model.orot"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Orot.ico"; DestDir: "{app}"; Flags: ignoreversion
 

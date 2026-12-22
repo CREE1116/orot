@@ -189,6 +189,13 @@ impl<A: Advisor> OrotEngine<A> {
         }
     }
 
+    /// 앱이 조합을 스스로 끝낸 뒤 엔진 상태만 비운다. 글자는 이미 앱에 있으므로 모델에도 묻지 않는다.
+    pub fn abandon(&mut self) {
+        self.commit_internal(false);
+        self.prev_words.clear();
+        self.raw_passthrough_token = false;
+    }
+
     /// 포커스 이동·마우스 클릭·앱 전환 시 강제 확정 (`commitComposition`)
     pub fn force_commit(&mut self) -> EngineOutput {
         let committed = self.commit_internal(true);
