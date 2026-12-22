@@ -38,10 +38,11 @@ for sets in ("Sebeol", "Nebeol"):
             z.writestr("OFL.txt", text)
         sizes[name + ".zip"] = kb(os.path.join(OUT, name + ".zip"))
         shutil.copy(os.path.join(src, name + ".json"), OUT)
-    name = f"Orot{sets}-SerifInk"
-    shutil.copy(os.path.join(ink, name + ".woff2"), OUT)
-    css.append(f'@font-face{{font-family:"Orot {sets} Serif Ink";src:url("{name}.woff2") format("woff2");font-display:swap}}')
-    sizes[name] = kb(os.path.join(OUT, name + ".woff2"))
+    for face in FACES:                       # 체험용은 기본 스타일만. 나머지는 orot-fonts 배포본에 있다
+        name = f"Orot{sets}-{face}Ink"
+        shutil.copy(os.path.join(ink, name + ".woff2"), OUT)
+        css.append(f'@font-face{{font-family:"Orot {sets} {face} Ink";src:url("{name}.woff2") format("woff2");font-display:swap}}')
+        sizes[name] = kb(os.path.join(OUT, name + ".woff2"))
 open(os.path.join(OUT, "fonts.css"), "w").write("\n".join(css) + "\n")
 open(os.path.join(OUT, "fonts.js"), "w").write("window.OROT_KB=" + json.dumps(sizes) + ";\n")
 print(sizes)

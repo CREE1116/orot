@@ -77,6 +77,14 @@ function render(part) {
     else for (const s of [3, 4]) cell(`assets/fonts/Orot${SETS[s]}-${k}.zip`, `ZIP ${KB[`Orot${SETS[s]}-${k}.zip`]} KB`, 1);
     return row;
   }));
+  const inkRow = document.createElement('tr'), inkHead = document.createElement('th');
+  inkHead.scope = 'row'; inkHead.textContent = tr('잉크 (네 서체 모두)', 'Ink (all four faces)'); inkRow.append(inkHead);
+  for (const s of [3, 4]) {
+    const td = document.createElement('td'), l = document.createElement('a');
+    l.href = `https://github.com/CREE1116/orot-fonts/releases/latest/download/Orot${SETS[s]}-Ink.zip`; l.textContent = 'ZIP (GitHub)';
+    td.append(l); inkRow.append(td);
+  }
+  $id('dl-rows').append(inkRow);
   if (!direct) lastLab = pick.face;        // 직결은 활자 데이터가 없어 체험은 마지막 서체로 남는다
   FontLab.set({ sets: pick.sets, name: lastLab, bold: pick.bold, italic: pick.italic });
 }
@@ -182,9 +190,9 @@ const EN = {
   mx_k2: 'Double strike', mx_d2: 'Moves the paper this far and strikes again. The advance width stays the same.',
   mx_hc: 'Typebar head. Shift strikes the red one', mx_hl: 'A typebar head with two slugs, one above the other, tilting',
   mx_k3: 'Tilt the head', mx_d3: 'The head on a typebar carries two slugs, and Shift strikes the upper one. When the head tilts, the upper slug swings right and the lower one left, so some finals drift more than others.',
-  k4: 'Ink', ink_t: 'Every slug takes ink differently.',
-  ink_p: 'Clean by default. Switch it on and some slugs bleed or strike light, and repeated syllables never look identical. Serif Regular only; the first use downloads about 0.7 MB more.',
-  ink_l: 'Ink effect', ink0: 'Clean', ink1: 'Bleed', ink2: 'Light strike', ink3: 'Uneven',
+  k4: 'Ink', ink_t: 'No letter strikes the same way twice.',
+  ink_p: 'Ink pools, then runs dry. The Ink fonts move the density between nine levels with every strike, so even repeated letters come out different. You can also loosen the typebars so each slug lands slightly off. Edit the sentence and see. Available for all four faces and every style.',
+  ink_l: 'Ink effect', ink0: 'Clean', ink1: 'Bleed', ink2: 'Light strike', ink3: 'Drifting', ink4: 'Loose typebars',
   k5: 'Typefaces', fc_t: 'Five typefaces, one set of rules.',
   fc_p: 'The letterforms differ, but the striking rules and widths are shared (Direct has its own widths). Pick one and the whole page changes.',
   k6: 'Test sheet', ts_t: 'Type something.', ctrl_size: 'Size', ctrl_lh: 'Leading', ctrl_ls: 'Tracking', sw_l: 'Paper colour',

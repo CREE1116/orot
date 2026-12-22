@@ -154,7 +154,7 @@ Build and install the Fcitx5 addon from source; see [linux/README.md](linux/READ
 
 ## Orot Typeface
 
-We also release **Orot Sebeol** (3-set) and **Orot Nebeol** (4-set), Hangul typefaces built under the typewriter rule that every slug always strikes the same spot, free under **SIL OFL 1.1**. Each comes in Serif, Slab, Song and Sans with Regular, Bold, Italic and Bold Italic, alongside our own gothic **Orot Direct**. One WOFF2 with all 11,172 syllables is 24–42 KB.
+We also release **Orot Sebeol** (3-set) and **Orot Nebeol** (4-set), Hangul typefaces built under the typewriter rule that every slug always strikes the same spot, free under **SIL OFL 1.1**. Each comes in Serif, Slab, Song and Sans with Regular, Bold, Italic and Bold Italic, plus **Ink** fonts whose ink pools and runs dry as you type, alongside our own gothic **Orot Direct**. One WOFF2 with all 11,172 syllables is 24–42 KB.
 
 👉 [Explore Specimens & Download (`cree1116.github.io/orot/font.html`)](https://cree1116.github.io/orot/font.html)
 
