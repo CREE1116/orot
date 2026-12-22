@@ -6,7 +6,7 @@ use orot_core::{KeyEvent, Mode};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::rc::Rc;
-use windows::core::{implement, w, IUnknown, Interface, Owned, BSTR, GUID};
+use windows::core::{implement, w, IUnknown, Interface, Owned, BSTR, GUID, VARIANT};
 use windows::Win32::Foundation::{
     BOOL, COLORREF, E_FAIL, E_INVALIDARG, E_NOTIMPL, POINT, RECT,
 };
@@ -18,6 +18,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Ole::{CONNECT_E_ADVISELIMIT, CONNECT_E_NOCONNECTION};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::TextServices::{
+    ITfCompartment, ITfCompartmentMgr, ITfThreadMgr, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION,
+    GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, TF_CONVERSIONMODE_ALPHANUMERIC, TF_CONVERSIONMODE_NATIVE,
     ITfLangBarItem, ITfLangBarItemButton, ITfLangBarItemButton_Impl, ITfLangBarItemSink,
     ITfLangBarItem_Impl, ITfMenu, ITfSource, ITfSource_Impl, TfLBIClick, GUID_LBI_INPUTMODE,
     TF_LANGBARITEMINFO, TF_LBI_CLK_LEFT, TF_LBI_CLK_RIGHT, TF_LBI_ICON, TF_LBI_STYLE_BTN_BUTTON,
@@ -32,12 +34,45 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub struct Indicator {
     english: Cell<bool>,
     sink: RefCell<Option<ITfLangBarItemSink>>,
+    /// 앱과 윈도우가 한/영 상태를 읽는 곳과 우리 클라이언트 ID
+    conversion: RefCell<Option<(ITfCompartment, u32)>>,
 }
 
 impl Indicator {
+    /// 입력기가 열려 있다고 알리고 한/영 상태를 공개한다. 터미널은 닫힌 입력기에 키를 주지 않는다.
+    pub fn attach(&self, tm: &ITfThreadMgr, tid: u32) -> windows::core::Result<()> {
+        unsafe {
+            let mgr: ITfCompartmentMgr = tm.cast()?;
+            mgr.GetCompartment(&GUID_COMPARTMENT_KEYBOARD_OPENCLOSE)?
+                .SetValue(tid, &VARIANT::from(1i32))?;
+            let conversion = mgr.GetCompartment(&GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION)?;
+            *self.conversion.borrow_mut() = Some((conversion, tid));
+        }
+        self.publish_mode();
+        Ok(())
+    }
+
+    pub fn detach(&self) {
+        let old = self.conversion.borrow_mut().take();
+        drop(old);
+    }
+
+    fn publish_mode(&self) {
+        let conversion = self.conversion.borrow().clone();
+        if let Some((c, tid)) = conversion {
+            let mode = if self.english.get() {
+                TF_CONVERSIONMODE_ALPHANUMERIC
+            } else {
+                TF_CONVERSIONMODE_NATIVE
+            };
+            let _ = unsafe { c.SetValue(tid, &VARIANT::from(mode as i32)) };
+        }
+    }
+
     pub fn show(&self, mode: Mode) {
         let english = mode == Mode::English;
         if self.english.replace(english) != english {
+            self.publish_mode();
             let sink = self.sink.borrow().clone();
             if let Some(s) = sink {
                 let _ = unsafe { s.OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP) };

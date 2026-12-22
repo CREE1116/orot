@@ -3,6 +3,7 @@
 #[cfg(windows)]
 fn main() {
     use orot_tsf::tsf_com::{CLSID_OROT_TSF, GUID_OROT_PROFILE_KO};
+    use windows::core::Interface;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_APARTMENTTHREADED,
@@ -10,7 +11,9 @@ fn main() {
     use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
     use windows::Win32::UI::TextServices::{
         CLSID_TF_InputProcessorProfiles, CLSID_TF_ThreadMgr, ITfInputProcessorProfileMgr,
-        ITfTextInputProcessor, ITfThreadMgr, TF_IPPMF_FORSESSION, TF_PROFILETYPE_INPUTPROCESSOR,
+        ITfCompartmentMgr, ITfTextInputProcessor, ITfThreadMgr,
+        GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
+        TF_IPPMF_FORSESSION, TF_PROFILETYPE_INPUTPROCESSOR,
     };
 
     unsafe {
@@ -41,6 +44,17 @@ fn main() {
         )
         .expect("ActivateProfile(Orot) FAILED");
         println!("2) ActivateProfile(Orot) OK!");
+
+        // 터미널은 이 값으로 입력기가 열려 있고 한글 모드인지 판단한다
+        for (id, what) in [
+            (GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, "open"),
+            (GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, "native"),
+        ] {
+            let mgr: ITfCompartmentMgr = tm.cast().expect("ITfCompartmentMgr");
+            let value = mgr.GetCompartment(&id).and_then(|c| c.GetValue()).expect(what);
+            assert_eq!(i32::try_from(&value).ok(), Some(1), "compartment {what}");
+        }
+        println!("compartments OK!");
 
         // 3) %TEMP%\orot_tsf.log 확인
         if let Ok(tmp) = std::env::var("TEMP") {

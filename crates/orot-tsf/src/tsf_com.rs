@@ -218,6 +218,26 @@ fn is_disabled(ctx: &ITfContext) -> bool {
         })
 }
 
+/// 빈 문자열. `&[]`의 포인터는 유효한 주소가 아니라서 받는 쪽이 읽으면 죽을 수 있다.
+fn empty() -> &'static [u16] {
+    static NUL: [u16; 1] = [0];
+    &NUL[..0]
+}
+
+/// 글자를 넣을 자리. 일부 터미널은 첫 방법을 지원하지 않아 현재 선택 영역을 대신 쓴다.
+unsafe fn caret_range(ctx: &ITfContext, ec: u32) -> windows::core::Result<ITfRange> {
+    let query = ctx
+        .cast::<ITfInsertAtSelection>()
+        .and_then(|ias| ias.InsertTextAtSelection(ec, TF_IAS_QUERYONLY, empty()));
+    if query.is_ok() {
+        return query;
+    }
+    let mut sel = [TF_SELECTION::default()];
+    let mut n = 0;
+    ctx.GetSelection(ec, TF_DEFAULT_SELECTION, &mut sel, &mut n)?;
+    std::mem::ManuallyDrop::take(&mut sel[0].range).ok_or_else(|| E_FAIL.into())
+}
+
 #[implement(ITfEditSession)]
 struct OrotEditSession {
     context: ITfContext,
@@ -249,12 +269,18 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
                     std::mem::ManuallyDrop::drop(&mut sel.range);
                     let _ = c.EndComposition(ec);
                     comp = None;
-                } else if let Ok(ias) = self.context.cast::<ITfInsertAtSelection>() {
-                    let _ = ias.InsertTextAtSelection(
-                        ec,
-                        windows::Win32::UI::TextServices::INSERT_TEXT_AT_SELECTION_FLAGS(0),
-                        &wide,
-                    );
+                } else {
+                    let inserted = self.context.cast::<ITfInsertAtSelection>().and_then(|ias| {
+                        ias.InsertTextAtSelection(
+                            ec,
+                            windows::Win32::UI::TextServices::INSERT_TEXT_AT_SELECTION_FLAGS(0),
+                            &wide,
+                        )
+                    });
+                    // 넣고도 범위를 돌려주지 않으면 성공 코드가 담긴 Err가 된다. 그때 또 넣으면 두 번 들어간다.
+                    if inserted.is_err_and(|e| e.code().is_err()) {
+                        caret_range(&self.context, ec)?.SetText(ec, 0, &wide)?;
+                    }
                 }
             }
 
@@ -265,8 +291,7 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
                     c
                 } else {
                     let cc: ITfContextComposition = self.context.cast()?;
-                    let ias: ITfInsertAtSelection = self.context.cast()?;
-                    let range: ITfRange = ias.InsertTextAtSelection(ec, TF_IAS_QUERYONLY, &[])?;
+                    let range = caret_range(&self.context, ec)?;
                     cc.StartComposition(ec, &range, &self.sink)?
                 };
                 let range = active_comp.GetRange()?;
@@ -285,7 +310,7 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
                 *self.composition.borrow_mut() = Some(active_comp);
             } else if let Some(c) = comp.take() {
                 let range = c.GetRange()?;
-                let _ = range.SetText(ec, 0, &[]);
+                let _ = range.SetText(ec, 0, empty());
                 let _ = c.EndComposition(ec);
             }
             Ok(())
@@ -508,6 +533,9 @@ impl ITfTextInputProcessor_Impl for OrotTextService_Impl {
             diag_log(&format!("AdviseKeyEventSink res={:?}", res));
             res?;
         }
+        if let Err(e) = self.indicator.attach(tm, tid) {
+            diag_log(&format!("compartment err={e:?}"));
+        }
         // 표시가 안 되더라도 입력은 되어야 하므로 실패해도 활성화한다
         if let Err(e) = self.add_mode_button(tm) {
             diag_log(&format!("AddItem err={e:?}"));
@@ -519,6 +547,7 @@ impl ITfTextInputProcessor_Impl for OrotTextService_Impl {
     fn Deactivate(&self) -> windows::core::Result<()> {
         let tm = self.thread_mgr.borrow_mut().take();
         let button = self.button.borrow_mut().take();
+        self.indicator.detach();
         if let Some(tm) = tm {
             unsafe {
                 if let (Some(b), Ok(m)) = (button, tm.cast::<ITfLangBarItemMgr>()) {
