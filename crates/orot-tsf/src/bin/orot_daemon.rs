@@ -131,6 +131,9 @@ impl CoreAdvisor for SharedV6Advisor {
             dec.feedback(ml_sig);
             if is_revert {
                 if let Some(ref p) = self.personal_path {
+                    if let Some(parent) = p.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
                     let _ = dec.save_personal(p);
                 }
             }
@@ -158,6 +161,9 @@ impl DaemonState {
     }
 
     fn engine(&mut self, session: u32) -> &mut OrotEngine<SharedV6Advisor> {
+        if self.sessions.len() > 128 && !self.sessions.contains_key(&session) {
+            self.sessions.retain(|_, eng| eng.is_composing());
+        }
         let dec = &self.dec;
         let personal_path = &self.personal_path;
         let manual_mode = &self.manual_mode;
@@ -228,10 +234,13 @@ impl DaemonState {
 }
 
 #[cfg(windows)]
-fn serve_windows_pipe(state: &mut DaemonState) {
+fn serve_windows_pipe(state: Arc<Mutex<DaemonState>>) {
     use std::ffi::c_void;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
     use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{BOOL, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE};
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, BOOL, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+    };
     use windows::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
@@ -268,8 +277,7 @@ fn serve_windows_pipe(state: &mut DaemonState) {
     };
 
     let pipe_wide: Vec<u16> = PIPE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
-    // 파이프 핸들을 1개 영구 유지해 요청 사이 틈(ERROR_FILE_NOT_FOUND) 제거
-    let handle = unsafe {
+    let make_pipe = || unsafe {
         CreateNamedPipeW(
             PCWSTR(pipe_wide.as_ptr()),
             PIPE_ACCESS_DUPLEX,
@@ -281,39 +289,71 @@ fn serve_windows_pipe(state: &mut DaemonState) {
             sa_ptr,
         )
     };
+
+    // 연결마다 새 파이프 인스턴스를 먼저 열어 두어 동시 접속 시 ERROR_PIPE_BUSY를 원천 차단
+    let mut handle = make_pipe();
     if handle == INVALID_HANDLE_VALUE {
         return;
     }
 
-    let mut rbuf = [0u8; 4096];
     loop {
-        unsafe {
-            let connected = ConnectNamedPipe(handle, None).is_ok()
-                || GetLastError() == ERROR_PIPE_CONNECTED;
-            if connected {
-                let mut nread = 0u32;
-                if ReadFile(handle, Some(&mut rbuf), Some(&mut nread), None).is_ok() && nread > 0 {
-                    if let Ok(line) = std::str::from_utf8(&rbuf[..nread as usize]) {
-                        if let Some(req) = decode_request(line) {
-                            let out = state.dispatch(req);
-                            let resp = encode_output(&out);
-                            let mut nwritten = 0u32;
-                            let _ = WriteFile(
-                                handle,
-                                Some(resp.as_bytes()),
-                                Some(&mut nwritten),
-                                None,
-                            );
-                            let _ = FlushFileBuffers(handle);
+        let connected = unsafe {
+            ConnectNamedPipe(handle, None).is_ok() || GetLastError() == ERROR_PIPE_CONNECTED
+        };
+        let next_handle = make_pipe();
+        if connected {
+            let raw_h = handle.0 as usize;
+            let st = Arc::clone(&state);
+            std::thread::spawn(move || {
+                let h = HANDLE(raw_h as *mut c_void);
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    let mut rbuf = [0u8; 4096];
+                    let mut nread = 0u32;
+                    let ok = unsafe {
+                        ReadFile(h, Some(&mut rbuf), Some(&mut nread), None).is_ok() && nread > 0
+                    };
+                    if ok {
+                        if let Ok(line) = std::str::from_utf8(&rbuf[..nread as usize]) {
+                            if let Some(req) = decode_request(line) {
+                                if let Ok(mut guard) = st.lock() {
+                                    let out = guard.dispatch(req);
+                                    drop(guard);
+                                    let resp = encode_output(&out);
+                                    let mut nwritten = 0u32;
+                                    unsafe {
+                                        let _ = WriteFile(
+                                            h,
+                                            Some(resp.as_bytes()),
+                                            Some(&mut nwritten),
+                                            None,
+                                        );
+                                        let _ = FlushFileBuffers(h);
+                                    }
+                                }
+                            }
                         }
                     }
+                }));
+                unsafe {
+                    let _ = DisconnectNamedPipe(h);
+                    let _ = CloseHandle(h);
                 }
+            });
+        } else {
+            unsafe {
+                let _ = CloseHandle(handle);
             }
-            let _ = DisconnectNamedPipe(handle);
+        }
+        if next_handle == INVALID_HANDLE_VALUE {
+            std::thread::sleep(Duration::from_millis(50));
+            handle = make_pipe();
+            if handle == INVALID_HANDLE_VALUE {
+                continue;
+            }
+        } else {
+            handle = next_handle;
         }
     }
-    #[allow(unreachable_code)]
-    let _ = std::ptr::null::<c_void>();
 }
 
 fn main() {
@@ -321,14 +361,17 @@ fn main() {
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            if let Ok(pf) = std::env::var("ProgramFiles") {
-                let p = PathBuf::from(pf).join("Orot").join("model.orot");
-                if p.exists() {
-                    return p;
+            // 핫스왑 최신 모델(%APPDATA%\Orot\model.orot)을 우선 탐색
+            if let Ok(appdata) = std::env::var("APPDATA") {
+                for sub in ["Orot", "orot"] {
+                    let p = PathBuf::from(&appdata).join(sub).join("model.orot");
+                    if p.exists() {
+                        return p;
+                    }
                 }
             }
-            if let Ok(appdata) = std::env::var("APPDATA") {
-                let p = PathBuf::from(appdata).join("orot").join("model.orot");
+            if let Ok(pf) = std::env::var("ProgramFiles") {
+                let p = PathBuf::from(pf).join("Orot").join("model.orot");
                 if p.exists() {
                     return p;
                 }
@@ -344,11 +387,11 @@ fn main() {
         let _ = decoder.load_personal(p);
     }
     let dec = Arc::new(Mutex::new(decoder));
-    let mut state = DaemonState::new(dec, personal_path);
+    let state = Arc::new(Mutex::new(DaemonState::new(dec, personal_path)));
 
     #[cfg(windows)]
     {
-        serve_windows_pipe(&mut state);
+        serve_windows_pipe(state);
     }
 
     #[cfg(not(windows))]
@@ -357,9 +400,11 @@ fn main() {
         let mut stdout = io::stdout();
         for line in stdin.lock().lines().flatten() {
             if let Some(req) = decode_request(&line) {
-                let out = state.dispatch(req);
-                let _ = stdout.write_all(encode_output(&out).as_bytes());
-                let _ = stdout.flush();
+                if let Ok(mut guard) = state.lock() {
+                    let out = guard.dispatch(req);
+                    let _ = stdout.write_all(encode_output(&out).as_bytes());
+                    let _ = stdout.flush();
+                }
             }
         }
     }
