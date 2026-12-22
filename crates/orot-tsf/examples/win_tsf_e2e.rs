@@ -13,7 +13,7 @@ fn main() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{SetKeyboardState, HKL, VK_CONTROL, VK_LWIN, VK_RWIN};
     use windows::Win32::UI::TextServices::{
         CLSID_TF_InputProcessorProfiles, CLSID_TF_ThreadMgr, ITfInputProcessorProfileMgr,
-        ITfCompartmentMgr, ITfKeystrokeMgr, ITfTextInputProcessor, ITfThreadMgr,
+        ITfCompartmentMgr, ITfKeyEventSink, ITfTextInputProcessor, ITfThreadMgr,
         GUID_COMPARTMENT_EMPTYCONTEXT, GUID_COMPARTMENT_KEYBOARD_DISABLED,
         GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
         TF_IPPMF_FORSESSION, TF_PROFILETYPE_INPUTPROCESSOR,
@@ -65,9 +65,12 @@ fn main() {
         dm.CreateContext(tid, 0, None, &mut ctx, &mut ec).expect("CreateContext");
         let ctx = ctx.expect("context");
         dm.Push(&ctx).expect("Push");
-        tm.SetFocus(&dm).expect("SetFocus");
-        let keys: ITfKeystrokeMgr = tm.cast().expect("ITfKeystrokeMgr");
-        let eats_i = || keys.TestKeyDown(WPARAM(0x49), LPARAM(0x17 << 16 | 1)).expect("TestKeyDown").as_bool();
+        // CI의 콘솔에는 키보드 포커스가 없어 TSF가 키를 전달하지 않으므로 입력기를 직접 부른다
+        let keys: ITfKeyEventSink = CoCreateInstance::<_, ITfTextInputProcessor>(&CLSID_OROT_TSF, None, CLSCTX_INPROC_SERVER)
+            .and_then(|t| t.cast())
+            .expect("ITfKeyEventSink");
+        let eats_i = || keys.OnTestKeyDown(&ctx, WPARAM(0x49), LPARAM(0x17 << 16 | 1)).expect("OnTestKeyDown").as_bool();
+        println!("context status: {:?}", ctx.GetStatus().map(|s| (s.dwDynamicFlags, s.dwStaticFlags)));
         assert!(eats_i(), "보통 입력칸에서는 I를 가져간다");
         for vk in [VK_LWIN, VK_RWIN, VK_CONTROL] {
             let mut state = [0u8; 256];

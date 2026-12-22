@@ -294,7 +294,10 @@ final class UpdateChecker: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func showUpdated() {
-        showAlert(title: "업데이트했습니다", message: "오롯 v\(currentAppVersion)이 실행 중입니다.")
+        // 서명이 버전마다 달라 macOS가 권한을 거둔다. 없으면 한/영 키가 앱을 거쳐 오므로 늦거나 씹힌다
+        let permission = AXIsProcessTrusted() ? "" :
+            "\n\n한/영 키가 늦게 반응하면 시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 오롯을 지우고 다시 추가하세요."
+        showAlert(title: "업데이트했습니다", message: "오롯 v\(currentAppVersion)이 실행 중입니다.\(permission)")
     }
 
     private func showProgress(_ text: String) {
