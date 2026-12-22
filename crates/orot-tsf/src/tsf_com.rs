@@ -6,31 +6,31 @@
 //!   - `OrotClassFactory`: `IClassFactory`
 //!   - `DllGetClassObject` / `DllCanUnloadNow` / `DllRegisterServer` / `DllUnregisterServer`
 //!
-//! 모든 키 이벤트는 `keymap::map_windows_key`로 변환 후 Named Pipe(`\\.\pipe\orot-ime-v6`)를 통해
-//! 사용자당 1개만 떠 있는 `orot-daemon.exe`의 `V6Decoder`로 전달된다.
+//! 키는 앱 프로세스 안의 `client::Client`가 처리하고, 단어 끝의 모델 조언만 `pipe`로 데몬에 묻는다.
+//! 이 DLL은 모든 앱에 로드되므로 여기서 난 패닉이 앱을 죽이지 않도록 콜백마다 `guarded`로 감싼다.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::fs::OpenOptions;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::windows::process::CommandExt;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use orot_core::{EngineOutput, KeyEvent, Mode, OrotEngine};
+use orot_core::{EngineOutput, KeyEvent, Mode};
 use windows::core::{implement, w, Interface, BSTR, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     BOOL, CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_INVALIDARG, HMODULE, LPARAM, MAX_PATH, S_FALSE,
     S_OK, WPARAM,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, IClassFactory, IClassFactory_Impl, CLSCTX_INPROC_SERVER,
+    CoCreateInstance, CoTaskMemFree, IClassFactory, IClassFactory_Impl, CLSCTX_INPROC_SERVER,
 };
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
-use windows::Win32::System::Pipes::WaitNamedPipeW;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CLASSES_ROOT,
     KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
@@ -49,10 +49,24 @@ use windows::Win32::UI::TextServices::{
     ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfTextInputProcessor_Impl,
     ITfThreadMgr, TF_AE_NONE, TF_ES_ASYNCDONTCARE, TF_ES_READWRITE, TF_ES_SYNC, TF_IAS_QUERYONLY,
     TF_SELECTION, TF_SELECTIONSTYLE,
+    ITfCompartmentMgr,
+    ITfInputScope,
+    ITfLangBarItemButton,
+    ITfLangBarItemMgr,
+    InputScope,
+    GUID_COMPARTMENT_EMPTYCONTEXT,
+    GUID_COMPARTMENT_KEYBOARD_DISABLED,
+    GUID_PROP_INPUTSCOPE,
+    IS_PASSWORD,
+    TF_DEFAULT_SELECTION,
+    TF_ES_READ,
+    TF_TMAE_SECUREMODE,
 };
 
-use crate::keymap::map_windows_key;
-use crate::protocol::{decode_output, encode_request, Request, PIPE_NAME};
+use crate::client::Client;
+use crate::keymap::{is_modifier, map_windows_key};
+use crate::lang_bar::{Indicator, ModeButton};
+use crate::pipe::{self, CallError};
 
 fn diag_log(msg: &str) {
     if let Ok(tmp) = std::env::var("TEMP") {
@@ -70,12 +84,19 @@ pub const GUID_OROT_PROFILE_KO: GUID = GUID::from_u128(0x6f8b3c12_9e4a_4b1d_8a2e
 const LANGID_KO_KR: u16 = 0x0412;
 
 static DLL_HMODULE: AtomicUsize = AtomicUsize::new(0);
-static NEXT_SESSION_ID: AtomicU32 = AtomicU32::new(1);
 static LAST_RESPAWN_MS: AtomicU64 = AtomicU64::new(0);
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const ERROR_FILE_NOT_FOUND: i32 = 2;
-const ERROR_PIPE_BUSY: i32 = 231;
+/// 커서 앞에서 문맥으로 읽는 최대 글자 수 (macOS와 같다)
+const CONTEXT_CHARS: i32 = 64;
+
+/// 패닉을 앱으로 내보내지 않고 `fallback`으로 바꾼다.
+pub(crate) fn guarded<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        diag_log("panic contained");
+        fallback
+    })
+}
 
 /// `orot_tsf.dll`과 같은 폴더에 있는 `orot-daemon.exe`를 백그라운드로 자동 재시작(3초 쿨다운).
 fn maybe_respawn_daemon() {
@@ -103,48 +124,97 @@ fn maybe_respawn_daemon() {
     let Some(dir) = dll_path.parent() else {
         return;
     };
-    let daemon_exe = dir.join("orot-daemon.exe");
-    if daemon_exe.exists() {
+    // 32비트 DLL은 x86 하위 폴더에 있고 데몬은 그 위에 있다
+    let daemon_exe = [Some(dir), dir.parent()]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("orot-daemon.exe"))
+        .find(|p| p.exists());
+    if let Some(daemon_exe) = daemon_exe {
         let _ = Command::new(daemon_exe)
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
 }
 
-/// Named Pipe(`\\.\pipe\orot-ime-v6`)로 데몬에 요청 1건을 보내고 응답을 받는다.
-/// - `ERROR_PIPE_BUSY`: `WaitNamedPipeW`로 최대 2회 짧게 대기 후 재시도 (상태 찢어짐 방지)
-/// - `ERROR_FILE_NOT_FOUND`: 데몬 사망 시 백그라운드 자동 재시작 트리거 후 폴백 반환
-fn send_to_daemon(req: &Request) -> Option<EngineOutput> {
-    let mut pipe = None;
-    for attempt in 0..3 {
-        match OpenOptions::new().read(true).write(true).open(PIPE_NAME) {
-            Ok(f) => {
-                pipe = Some(f);
-                break;
-            }
-            Err(e) => match e.raw_os_error() {
-                Some(ERROR_PIPE_BUSY) if attempt < 2 => {
-                    let wide: Vec<u16> = PIPE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
-                    unsafe {
-                        let _ = WaitNamedPipeW(PCWSTR(wide.as_ptr()), 80);
-                    }
-                }
-                Some(ERROR_FILE_NOT_FOUND) => {
-                    maybe_respawn_daemon();
-                    return None;
-                }
-                _ => return None,
-            },
+fn call_daemon(line: &str) -> Option<String> {
+    match pipe::call(line) {
+        Ok(reply) => Some(reply),
+        Err(CallError::NoDaemon) => {
+            maybe_respawn_daemon();
+            None
         }
+        Err(CallError::Failed) => None,
     }
-    let mut pipe = pipe?;
-    let wire = encode_request(req);
-    pipe.write_all(wire.as_bytes()).ok()?;
-    pipe.flush().ok()?;
-    let mut reader = BufReader::new(pipe);
-    let mut line = String::new();
-    reader.read_line(&mut line).ok()?;
-    decode_output(&line)
+}
+
+/// 조합을 시작하기 전에 입력칸에서 읽어 오는 정보
+#[derive(Default)]
+struct Probe {
+    password: bool,
+    text_before: String,
+}
+
+#[implement(ITfEditSession)]
+struct ProbeSession {
+    context: ITfContext,
+    out: Rc<RefCell<Probe>>,
+}
+
+impl ITfEditSession_Impl for ProbeSession_Impl {
+    fn DoEditSession(&self, ec: u32) -> windows::core::Result<()> {
+        guarded(Ok(()), || unsafe {
+            let mut sel = [TF_SELECTION::default()];
+            let mut n = 0;
+            self.context.GetSelection(ec, TF_DEFAULT_SELECTION, &mut sel, &mut n)?;
+            let Some(range) = std::mem::ManuallyDrop::take(&mut sel[0].range) else {
+                return Ok(());
+            };
+            let mut out = self.out.borrow_mut();
+            out.password = is_password(&self.context, ec, &range);
+            if out.password {
+                return Ok(());
+            }
+            range.Collapse(ec, windows::Win32::UI::TextServices::TF_ANCHOR_START)?;
+            let mut moved = 0;
+            range.ShiftStart(ec, -CONTEXT_CHARS, &mut moved, std::ptr::null())?;
+            let mut buf = [0u16; CONTEXT_CHARS as usize];
+            let mut len = 0;
+            range.GetText(ec, 0, &mut buf, &mut len)?;
+            out.text_before = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+            Ok(())
+        })
+    }
+}
+
+unsafe fn is_password(ctx: &ITfContext, ec: u32, range: &ITfRange) -> bool {
+    let scope = || -> windows::core::Result<ITfInputScope> {
+        let value = ctx.GetAppProperty(&GUID_PROP_INPUTSCOPE)?.GetValue(ec, range)?;
+        windows::core::IUnknown::try_from(&value)?.cast()
+    };
+    let Ok(scope) = scope() else {
+        return false;
+    };
+    let mut list: *mut InputScope = std::ptr::null_mut();
+    let mut n = 0;
+    if scope.GetInputScopes(&mut list, &mut n).is_err() || list.is_null() {
+        return false;
+    }
+    let found = std::slice::from_raw_parts(list, n as usize).contains(&IS_PASSWORD);
+    CoTaskMemFree(Some(list as *const c_void));
+    found
+}
+
+/// 앱이 이 입력칸의 입력기를 꺼 두었는가 (브라우저의 비밀번호 칸 등)
+fn is_disabled(ctx: &ITfContext) -> bool {
+    [GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_EMPTYCONTEXT]
+        .iter()
+        .any(|id| unsafe {
+            ctx.cast::<ITfCompartmentMgr>()
+                .and_then(|m| m.GetCompartment(id))
+                .and_then(|c| c.GetValue())
+                .is_ok_and(|v| i32::try_from(&v).is_ok_and(|v| v != 0))
+        })
 }
 
 #[implement(ITfEditSession)]
@@ -157,7 +227,7 @@ struct OrotEditSession {
 
 impl ITfEditSession_Impl for OrotEditSession_Impl {
     fn DoEditSession(&self, ec: u32) -> windows::core::Result<()> {
-        unsafe {
+        guarded(Err(E_FAIL.into()), || unsafe {
             let mut comp = self.composition.borrow_mut().take();
 
             // 1) 확정 문자열(commit)이 있으면 현재 composition 범위에 쓰고 종료
@@ -174,7 +244,7 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
                             fInterimChar: BOOL(0),
                         },
                     };
-                    let _ = self.context.SetSelection(ec, &[sel.clone()]);
+                    let _ = self.context.SetSelection(ec, std::slice::from_ref(&sel));
                     std::mem::ManuallyDrop::drop(&mut sel.range);
                     let _ = c.EndComposition(ec);
                     comp = None;
@@ -209,7 +279,7 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
                         fInterimChar: BOOL(0),
                     },
                 };
-                let _ = self.context.SetSelection(ec, &[sel.clone()]);
+                let _ = self.context.SetSelection(ec, std::slice::from_ref(&sel));
                 std::mem::ManuallyDrop::drop(&mut sel.range);
                 *self.composition.borrow_mut() = Some(active_comp);
             } else if let Some(c) = comp.take() {
@@ -217,61 +287,87 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
                 let _ = range.SetText(ec, 0, &[]);
                 let _ = c.EndComposition(ec);
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 
 #[implement(ITfTextInputProcessor, ITfTextInputProcessorEx, ITfKeyEventSink, ITfCompositionSink)]
 pub struct OrotTextService {
-    session_id: u32,
     client_id: Cell<u32>,
-    is_korean: Cell<bool>,
     thread_mgr: RefCell<Option<ITfThreadMgr>>,
     composition: Rc<RefCell<Option<ITfComposition>>>,
-    /// 데몬 미연결 시에도 기본 두벌식 한글 입력이 끊기지 않도록 인프로세스 폴백 엔진 유지
-    fallback_engine: RefCell<OrotEngine>,
-    /// 직전 키가 폴백 엔진으로 처리되었는지 (데몬 복구 시 모드 재동기화용)
-    using_fallback: Cell<bool>,
+    client: Rc<RefCell<Client>>,
+    indicator: Rc<Indicator>,
+    button: RefCell<Option<ITfLangBarItemButton>>,
+    /// 커서가 옮겨졌을 수 있어 다음 단어 전에 앞 문맥을 다시 읽어야 하는가
+    needs_context: Cell<bool>,
+    /// `OnTestKeyDown`에서 읽은 비밀번호 칸 여부. 바로 뒤따르는 `OnKeyDown`이 한 번만 쓴다.
+    probed_password: Cell<Option<bool>>,
 }
 
 impl OrotTextService {
     fn new() -> Self {
-        let pid = std::process::id();
-        let seq = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
         Self {
-            session_id: (pid << 12) ^ (seq & 0x0FFF),
             client_id: Cell::new(0),
-            is_korean: Cell::new(true),
             thread_mgr: RefCell::new(None),
             composition: Rc::new(RefCell::new(None)),
-            fallback_engine: RefCell::new(OrotEngine::new()),
-            using_fallback: Cell::new(false),
+            client: Rc::new(RefCell::new(Client::new(call_daemon))),
+            indicator: Rc::default(),
+            button: RefCell::new(None),
+            needs_context: Cell::new(true),
+            probed_password: Cell::new(None),
         }
     }
 
-    /// 조합 중이 아닐 때 비-알파벳 특수키(Enter/Tab/BS/ESC/방향키/Space/기호)는
-    /// TSF가 가로채지 않고 Windows Terminal 등 TUI 앱으로 직접 통과시켜야 한다.
-    fn should_handle_event(&self, event: &KeyEvent) -> bool {
-        if self.composition.borrow().is_some() {
+    fn is_composing(&self) -> bool {
+        self.client.borrow_mut().engine().is_composing()
+    }
+
+    /// 조합을 버리고 앱 쪽 상태에 맞춘다 (글자는 앱에 이미 남아 있다).
+    fn drop_composition(&self) {
+        let old = self.composition.borrow_mut().take();
+        drop(old);
+        self.needs_context.set(true);
+        if let Ok(mut c) = self.client.try_borrow_mut() {
+            c.engine().abandon();
+        }
+    }
+
+    /// 비밀번호 칸이면 true. 처음 조합할 때 커서 앞 문맥도 함께 읽어 둔다.
+    fn probe(&self, ctx: &ITfContext) -> bool {
+        if is_disabled(ctx) {
             return true;
         }
-        matches!(
-            event,
-            KeyEvent::LangSwitch | KeyEvent::Letter(_) | KeyEvent::ForcedPunct(_)
-        )
+        let out = Rc::new(RefCell::new(Probe::default()));
+        let session: ITfEditSession = ProbeSession {
+            context: ctx.clone(),
+            out: Rc::clone(&out),
+        }
+        .into();
+        let _ = unsafe {
+            ctx.RequestEditSession(self.client_id.get(), &session, TF_ES_SYNC | TF_ES_READ)
+        };
+        let probe = out.take();
+        if !probe.password && self.needs_context.replace(false) && !probe.text_before.is_empty() {
+            self.client
+                .borrow_mut()
+                .engine()
+                .sync_context_before_cursor(&probe.text_before);
+        }
+        probe.password
     }
 
     fn key_event_from_win(&self, wparam: WPARAM, lparam: LPARAM) -> Option<KeyEvent> {
         unsafe {
-            let ctrl = (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
-            let alt = (GetKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
-            if ctrl || alt {
-                return None;
-            }
-            let shift = (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
-            let caps = (GetKeyState(VK_CAPITAL.0 as i32) as u16 & 0x0001) != 0;
+            let down = |vk: u16| (GetKeyState(vk as i32) as u16 & 0x8000) != 0;
             let vk = (wparam.0 & 0xFFFF) as u16;
+            if down(VK_CONTROL.0) || down(VK_MENU.0) {
+                // 단축키는 조합을 확정한 뒤 앱으로 보낸다
+                return (!is_modifier(vk)).then_some(KeyEvent::NavOrBoundary);
+            }
+            let shift = down(VK_SHIFT.0);
+            let caps = (GetKeyState(VK_CAPITAL.0 as i32) as u16 & 0x0001) != 0;
             let sc = ((lparam.0 >> 16) & 0xFF) as u32;
             let mut kbd = [0u8; 256];
             if shift {
@@ -283,8 +379,93 @@ impl OrotTextService {
             } else {
                 None
             };
-            map_windows_key(vk, lparam.0, shift, caps, self.is_korean.get(), translated)
+            let korean = self.client.borrow_mut().engine().mode() == Mode::Korean;
+            map_windows_key(vk, lparam.0, shift, caps, korean, translated)
         }
+    }
+
+    /// 앱이 키를 먼저 물어볼 때. 우리가 가져갈 키면 true.
+    fn test_key(&self, ctx: Option<&ITfContext>, wparam: WPARAM, lparam: LPARAM) -> bool {
+        self.probed_password.set(None);
+        let Some(event) = self.key_event_from_win(wparam, lparam) else {
+            return false;
+        };
+        if self.is_composing() || event == KeyEvent::LangSwitch {
+            return true;
+        }
+        if matches!(event, KeyEvent::Letter(_) | KeyEvent::ForcedPunct(_)) {
+            let password = ctx.is_some_and(|c| self.probe(c));
+            self.probed_password.set(Some(password));
+            return !password;
+        }
+        // 조합 밖의 경계 키는 앱이 직접 받지만(터미널 호환), 엔진도 알아야 한다: ESC 영문 전환, 줄바꿈, `/`
+        self.boundary_moved(event);
+        let mode = self.client.borrow_mut().handle_key(event).mode;
+        self.indicator.show(mode);
+        false
+    }
+
+    fn boundary_moved(&self, event: KeyEvent) {
+        if event == KeyEvent::NavOrBoundary {
+            self.needs_context.set(true);
+        }
+    }
+
+    fn key_down(
+        &self,
+        sink: ITfCompositionSink,
+        ctx: &ITfContext,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> bool {
+        let Some(event) = self.key_event_from_win(wparam, lparam) else {
+            return false;
+        };
+        if !self.is_composing() && event != KeyEvent::LangSwitch {
+            let password = self.probed_password.take().unwrap_or_else(|| self.probe(ctx));
+            if password {
+                return false;
+            }
+        }
+        self.boundary_moved(event);
+        let out = self.client.borrow_mut().handle_key(event);
+        self.indicator.show(out.mode);
+        let consumed = out.consume_key;
+        if out.commit.is_none() && out.preedit.is_empty() && self.composition.borrow().is_none() {
+            return consumed;
+        }
+        let session: ITfEditSession = OrotEditSession {
+            context: ctx.clone(),
+            composition: Rc::clone(&self.composition),
+            sink,
+            output: out,
+        }
+        .into();
+        // 바깥 Err = 요청 거절, 안쪽 Err = 편집 세션 실패
+        let request = |flags| unsafe {
+            ctx.RequestEditSession(self.client_id.get(), &session, flags)
+                .and_then(|hr| hr.ok())
+        };
+        if request(TF_ES_SYNC | TF_ES_READWRITE).is_err() {
+            if let Err(e) = request(TF_ES_ASYNCDONTCARE | TF_ES_READWRITE) {
+                // 화면에 넣지 못한 글자를 삼키지 말고 키를 앱에 넘긴다
+                diag_log(&format!("RequestEditSession err={e:?}"));
+                self.drop_composition();
+                return false;
+            }
+        }
+        consumed
+    }
+
+    fn add_mode_button(&self, tm: &ITfThreadMgr) -> windows::core::Result<()> {
+        let button: ITfLangBarItemButton = ModeButton {
+            indicator: Rc::clone(&self.indicator),
+            client: Rc::clone(&self.client),
+        }
+        .into();
+        unsafe { tm.cast::<ITfLangBarItemMgr>()?.AddItem(&button)? };
+        *self.button.borrow_mut() = Some(button);
+        Ok(())
     }
 }
 
@@ -303,18 +484,27 @@ impl ITfTextInputProcessor_Impl for OrotTextService_Impl {
             diag_log(&format!("AdviseKeyEventSink res={:?}", res));
             res?;
         }
+        // 표시가 안 되더라도 입력은 되어야 하므로 실패해도 활성화한다
+        if let Err(e) = self.add_mode_button(tm) {
+            diag_log(&format!("AddItem err={e:?}"));
+        }
         Ok(())
     }
 
     fn Deactivate(&self) -> windows::core::Result<()> {
-        if let Some(tm) = self.thread_mgr.borrow_mut().take() {
+        let tm = self.thread_mgr.borrow_mut().take();
+        let button = self.button.borrow_mut().take();
+        if let Some(tm) = tm {
             unsafe {
+                if let (Some(b), Ok(m)) = (button, tm.cast::<ITfLangBarItemMgr>()) {
+                    let _ = m.RemoveItem(&b);
+                }
                 if let Ok(ks) = tm.cast::<ITfKeystrokeMgr>() {
                     let _ = ks.UnadviseKeyEventSink(self.client_id.get());
                 }
             }
         }
-        *self.composition.borrow_mut() = None;
+        guarded((), || self.drop_composition());
         Ok(())
     }
 }
@@ -324,34 +514,37 @@ impl ITfTextInputProcessorEx_Impl for OrotTextService_Impl {
         &self,
         ptim: Option<&ITfThreadMgr>,
         tid: u32,
-        _dwflags: u32,
+        dwflags: u32,
     ) -> windows::core::Result<()> {
+        // 로그인·UAC 화면에서는 SYSTEM 권한으로 돈다. 데몬을 찾거나 띄우지 않고 두벌식만 쓴다.
+        if dwflags & TF_TMAE_SECUREMODE != 0 {
+            *self.client.borrow_mut() = Client::new(|_| None);
+        }
         self.Activate(ptim, tid)
     }
 }
 
 impl ITfKeyEventSink_Impl for OrotTextService_Impl {
     fn OnSetFocus(&self, fforeground: BOOL) -> windows::core::Result<()> {
-        if fforeground.0 == 0 && self.composition.borrow().is_some() {
-            *self.composition.borrow_mut() = None;
-            let _ = send_to_daemon(&Request::ForceCommit {
-                session: self.session_id,
-            });
-            let _ = self.fallback_engine.borrow_mut().force_commit();
-        }
+        guarded((), || {
+            if self.is_composing() {
+                self.drop_composition();
+            }
+            self.needs_context.set(true);
+            if fforeground.as_bool() {
+                self.client.borrow_mut().refresh_opts();
+            }
+        });
         Ok(())
     }
 
     fn OnTestKeyDown(
         &self,
-        _pic: Option<&ITfContext>,
+        pic: Option<&ITfContext>,
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> windows::core::Result<BOOL> {
-        let Some(event) = self.key_event_from_win(wparam, lparam) else {
-            return Ok(BOOL(0));
-        };
-        Ok(BOOL(if self.should_handle_event(&event) { 1 } else { 0 }))
+        Ok(guarded(false, || self.test_key(pic, wparam, lparam)).into())
     }
 
     fn OnTestKeyUp(
@@ -372,80 +565,8 @@ impl ITfKeyEventSink_Impl for OrotTextService_Impl {
         let Some(ctx) = pic else {
             return Ok(BOOL(0));
         };
-        let Some(event) = self.key_event_from_win(wparam, lparam) else {
-            return Ok(BOOL(0));
-        };
-        if !self.should_handle_event(&event) {
-            return Ok(BOOL(0));
-        }
-        let cur_mode = if self.is_korean.get() {
-            Mode::Korean
-        } else {
-            Mode::English
-        };
-        let out = if self.using_fallback.get() {
-            // 데몬 복구 시도: 연결되면 현재 모드를 맞춘 뒤 데몬으로 복귀
-            if send_to_daemon(&Request::SetMode {
-                session: self.session_id,
-                mode: cur_mode,
-            })
-            .is_some()
-            {
-                self.using_fallback.set(false);
-                let _ = self.fallback_engine.borrow_mut().force_commit();
-                send_to_daemon(&Request::Key {
-                    session: self.session_id,
-                    event,
-                })
-                .unwrap_or_else(|| {
-                    self.using_fallback.set(true);
-                    self.fallback_engine.borrow_mut().handle_key(event)
-                })
-            } else {
-                self.fallback_engine.borrow_mut().handle_key(event)
-            }
-        } else if let Some(resp) = send_to_daemon(&Request::Key {
-            session: self.session_id,
-            event,
-        }) {
-            resp
-        } else {
-            self.using_fallback.set(true);
-            let mut fb = self.fallback_engine.borrow_mut();
-            let _ = fb.set_mode(cur_mode);
-            fb.handle_key(event)
-        };
-        self.is_korean.set(out.mode == Mode::Korean);
-        let consumed = out.consume_key;
-
-        if out.commit.is_some() || !out.preedit.is_empty() || self.composition.borrow().is_some() {
-            let sink: ITfCompositionSink = unsafe { self.cast()? };
-            let session_obj = OrotEditSession {
-                context: ctx.clone(),
-                composition: Rc::clone(&self.composition),
-                sink,
-                output: out,
-            };
-            let es: ITfEditSession = session_obj.into();
-            unsafe {
-                let res = ctx.RequestEditSession(
-                    self.client_id.get(),
-                    &es,
-                    TF_ES_SYNC | TF_ES_READWRITE,
-                );
-                if res.is_err() {
-                    let res_async = ctx.RequestEditSession(
-                        self.client_id.get(),
-                        &es,
-                        TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
-                    );
-                    if res_async.is_err() {
-                        diag_log(&format!("RequestEditSession err={:?}", res_async));
-                    }
-                }
-            }
-        }
-        Ok(BOOL(if consumed { 1 } else { 0 }))
+        let sink: ITfCompositionSink = unsafe { self.cast()? };
+        Ok(guarded(false, || self.key_down(sink, ctx, wparam, lparam)).into())
     }
 
     fn OnKeyUp(
@@ -472,10 +593,7 @@ impl ITfCompositionSink_Impl for OrotTextService_Impl {
         _ecwrite: u32,
         _pcomposition: Option<&ITfComposition>,
     ) -> windows::core::Result<()> {
-        *self.composition.borrow_mut() = None;
-        let _ = send_to_daemon(&Request::ForceCommit {
-            session: self.session_id,
-        });
+        guarded((), || self.drop_composition());
         Ok(())
     }
 }
@@ -595,6 +713,18 @@ pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
     else {
         return E_FAIL;
     };
+    // 입력기 목록(Win+Space)에 보일 아이콘. DLL에는 아이콘 리소스가 없다.
+    let dll = PathBuf::from(String::from_utf16_lossy(&path_buf[..len]));
+    let icon: Vec<u16> = dll
+        .ancestors()
+        .skip(1)
+        .take(2)
+        .map(|d| d.join("Orot.ico"))
+        .find(|p| p.exists())
+        .unwrap_or(dll.clone())
+        .to_string_lossy()
+        .encode_utf16()
+        .collect();
     let desc: Vec<u16> = "오롯 (Orot)".encode_utf16().collect();
     if profiles
         .RegisterProfile(
@@ -602,7 +732,7 @@ pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
             LANGID_KO_KR,
             &GUID_OROT_PROFILE_KO,
             &desc,
-            &path_buf[..len],
+            &icon,
             0,
             None,
             0,

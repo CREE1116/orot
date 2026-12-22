@@ -18,6 +18,7 @@ if errorlevel 1 (
 )
 
 taskkill /F /IM orot-daemon.exe >nul 2>&1
+if exist "%~dp0Orot.ico" copy /Y "%~dp0Orot.ico" "%DST%\Orot.ico" >nul
 
 if exist "%~dp0model.orot" (
     copy /Y "%~dp0model.orot" "%DST%\model.orot" >nul
@@ -47,6 +48,13 @@ if errorlevel 1 (
     echo   [ERROR] regsvr32 failed (code %errorlevel%).
     pause
     exit /b 1
+)
+
+if exist "%~dp0x86\orot_tsf.dll" (
+    if not exist "%DST%\x86" mkdir "%DST%\x86" >nul 2>&1
+    copy /Y "%~dp0x86\orot_tsf.dll" "%DST%\x86\orot_tsf.dll" >nul
+    "%SystemRoot%\SysWOW64\regsvr32.exe" /s "%DST%\x86\orot_tsf.dll"
+    if errorlevel 1 echo   [WARN] 32-bit DLL registration failed. 32-bit apps will not see Orot.
 )
 
 echo   Starting orot-daemon.exe...

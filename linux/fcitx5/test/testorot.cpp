@@ -1,0 +1,121 @@
+// 실제 Fcitx5 인스턴스에 키를 넣고, 앱이 받는 확정 글자를 확인한다.
+#include <cstdlib>
+#include <string>
+
+#include <fcitx-utils/eventdispatcher.h>
+#include <fcitx-utils/log.h>
+#include <fcitx-utils/testing.h>
+#include <fcitx/addonmanager.h>
+#include <fcitx/inputcontextmanager.h>
+#include <fcitx/inputmethodmanager.h>
+#include <fcitx/inputpanel.h>
+#include <fcitx/instance.h>
+#include <testfrontend_public.h>
+
+using namespace fcitx;
+
+static void run(Instance *instance, bool model) {
+    auto &imm = instance->inputMethodManager();
+    auto group = imm.currentGroup();
+    group.inputMethodList().clear();
+    // 둘 이상 등록하면 Fcitx5가 한/영 키를 가로채 입력기를 바꾼다 (README의 권장 구성은 오롯 하나)
+    group.inputMethodList().push_back(InputMethodGroupItem("orot"));
+    group.setDefaultInputMethod("");
+    imm.setGroup(group);
+
+    auto *front = instance->addonManager().addon("testfrontend");
+    const auto uuid = front->call<ITestFrontend::createInputContext>("testapp");
+    auto *ic = instance->inputContextManager().findByUUID(uuid);
+    auto send = [&](const Key &key) {
+        return front->call<ITestFrontend::sendKeyEvent>(uuid, key, false);
+    };
+    auto type = [&](const std::string &letters) {
+        for (char c : letters) {
+            FCITX_ASSERT(send(Key(std::string(1, c)))) << c;
+        }
+    };
+    auto expect = [&](const char *text) {
+        front->call<ITestFrontend::pushCommitExpectation>(text);
+    };
+    const Key space(FcitxKey_space), lang(FcitxKey_Hangul), enter(FcitxKey_Return);
+
+    FCITX_ASSERT(instance->inputMethod(ic) == "orot");
+
+    expect("안녕 ");
+    type("dkssud");
+    FCITX_ASSERT(send(space));
+
+    // 엔터는 확정한 뒤 앱으로도 가야 한다
+    expect("가");
+    type("rk");
+    FCITX_ASSERT(!send(enter));
+
+    // 조합 중 단축키는 글자를 확정하고 앱으로 통과한다
+    expect("나");
+    type("sk");
+    FCITX_ASSERT(!send(Key("Control+c")));
+
+    // 백스페이스는 자모 단위
+    expect("가 ");
+    type("rks");
+    FCITX_ASSERT(send(Key(FcitxKey_BackSpace)));
+    FCITX_ASSERT(send(space));
+
+    // 비밀번호 칸은 건드리지 않는다
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Password);
+    FCITX_ASSERT(!send(Key("r")));
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::Password));
+
+    // 포커스 이동: 남은 조합이 다음 단어에 섞이지 않는다
+    type("rk");
+    ic->reset();
+    expect("나 ");
+    type("sk");
+    FCITX_ASSERT(send(space));
+
+    if (model) {
+        expect("pr을 ");
+        type("prdmf");
+        FCITX_ASSERT(send(space));
+    }
+
+    // 한/영 전환은 모델이 없어도 된다
+    FCITX_ASSERT(send(lang));
+    if (model) {
+        expect("hello ");
+        type("hello");
+        FCITX_ASSERT(send(space));
+    } else {
+        FCITX_ASSERT(!send(Key("h")));
+    }
+    FCITX_ASSERT(send(Key(FcitxKey_Alt_R)));
+    expect("다 ");
+    type("ek");
+    FCITX_ASSERT(send(space));
+
+    // ESC는 영문으로 바꾸고 앱(vim)에도 전달된다
+    FCITX_ASSERT(!send(Key(FcitxKey_Escape)));
+    FCITX_ASSERT(send(Key("j")) == model);
+    if (model) {
+        expect("j");
+        FCITX_ASSERT(!send(enter));
+    }
+}
+
+int main(int argc, char **argv) {
+    const bool model = argc > 1 && std::string(argv[1]) == "model";
+    setupTestingEnvironment(BINARY_DIR, {BINARY_DIR}, {BINARY_DIR "/data"});
+    setenv("XDG_DATA_HOME", model ? BINARY_DIR "/home-model" : BINARY_DIR "/home-broken", 1);
+    char a0[] = "testorot", a1[] = "--disable=all", a2[] = "--enable=testim,testfrontend,orot";
+    char *args[] = {a0, a1, a2};
+    Instance instance(3, args);
+    instance.addonManager().registerDefaultLoader(nullptr);
+    EventDispatcher dispatcher;
+    dispatcher.attach(&instance.eventLoop());
+    dispatcher.schedule([&] {
+        run(&instance, model);
+        instance.exit();
+    });
+    instance.exec();
+    return 0;
+}

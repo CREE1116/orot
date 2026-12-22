@@ -21,6 +21,11 @@ pub const VK_DOWN: u16 = 0x28;
 pub const VK_DELETE: u16 = 0x2E;
 pub const VK_HANGUL: u16 = 0x15; // 한/영 키 (VK_KANA 동일)
 
+/// Shift/Ctrl/Alt/Win/Caps처럼 혼자 눌러서는 아무 일도 없어야 하는 키
+pub fn is_modifier(vk: u16) -> bool {
+    matches!(vk, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0xA0..=0xA5)
+}
+
 /// Set 1 물리 스캔코드 -> QWERTY 소문자 ASCII.
 /// Windows 현재 키보드 레이아웃에 흔들리지 않고 물리 키 위치를 그대로 얻는다.
 #[inline]

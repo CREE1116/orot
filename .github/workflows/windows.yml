@@ -6,6 +6,7 @@ on:
     paths:
       - "crates/orot-core/**"
       - "crates/orot-ml/**"
+      - "crates/orot-advisor/**"
       - "crates/orot-tsf/**"
       - "windows/**"
       - ".github/workflows/windows.yml"
@@ -13,6 +14,7 @@ on:
     paths:
       - "crates/orot-core/**"
       - "crates/orot-ml/**"
+      - "crates/orot-advisor/**"
       - "crates/orot-tsf/**"
   workflow_dispatch:
 
@@ -24,14 +26,19 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: i686-pc-windows-msvc
 
-      - name: Run unit tests (orot-core + orot-tsf)
-        run: cargo test -p orot-core -p orot-tsf
+      - name: Run unit tests
+        run: cargo test -p orot-core -p orot-advisor -p orot-tsf
 
       - name: Build Windows TSF COM DLL & Daemon (release, static CRT)
         env:
           RUSTFLAGS: "-C target-feature=+crt-static"
-        run: cargo build --release -p orot-tsf
+        run: |
+          cargo build --release -p orot-tsf
+          if ($LASTEXITCODE -ne 0) { throw "x64 build failed" }
+          cargo build --release -p orot-tsf --lib --target i686-pc-windows-msvc
 
       - name: Verify DLL load, regsvr32, and Named Pipe daemon E2E on Windows
         shell: pwsh
@@ -46,29 +53,24 @@ jobs:
           cargo run --release -p orot-tsf --example win_tsf_e2e
           if ($LASTEXITCODE -ne 0) { throw "win_tsf_e2e failed with $LASTEXITCODE" }
 
-          # 실제 Named Pipe 데몬 E2E 테스트 (prdmf + Space -> pr을 )
+          # 32비트 앱용 DLL 등록 검증
+          $dll32 = (Resolve-Path target\i686-pc-windows-msvc\release\orot_tsf.dll).Path
+          $p = Start-Process "$env:SystemRoot\SysWOW64\regsvr32.exe" -ArgumentList "/s `"$dll32`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "x86 regsvr32 failed with exit code $($p.ExitCode)" }
+          Start-Process "$env:SystemRoot\SysWOW64\regsvr32.exe" -ArgumentList "/u /s `"$dll32`"" -Wait
+
+          # 실제 Named Pipe 데몬 E2E (prdmf 단어 끝 -> pr을)
+          Get-Process orot-daemon -ErrorAction SilentlyContinue | Stop-Process -Force
           $daemon = Start-Process (Resolve-Path target\release\orot-daemon.exe).Path -ArgumentList "`"$((Resolve-Path models\model.orot).Path)`"" -PassThru -WindowStyle Hidden
           Start-Sleep -Seconds 2
           try {
-            $keys = @(
-              "K`t1`t0`t112`t0",
-              "K`t1`t0`t114`t0",
-              "K`t1`t0`t100`t0",
-              "K`t1`t0`t109`t0",
-              "K`t1`t0`t102`t0",
-              "K`t1`t1`t0`t0"
-            )
-            $last = ""
-            foreach ($k in $keys) {
-              $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", "orot-ime-v6", [System.IO.Pipes.PipeDirection]::InOut)
-              $pipe.Connect(3000)
-              $sw = New-Object System.IO.StreamWriter($pipe)
-              $sw.AutoFlush = $true
-              $sr = New-Object System.IO.StreamReader($pipe)
-              $sw.WriteLine($k)
-              $last = $sr.ReadLine()
-              $pipe.Dispose()
-            }
+            $sid = (Get-Process -Id $PID).SessionId
+            $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", "orot-ime-7-$sid", [System.IO.Pipes.PipeDirection]::InOut)
+            $pipe.Connect(3000)
+            $msg = [Text.Encoding]::UTF8.GetBytes("W`t0p0r0d0m0f`t0`t0`t0`n")
+            $pipe.Write($msg, 0, $msg.Length)
+            $last = (New-Object System.IO.StreamReader($pipe)).ReadLine()
+            $pipe.Dispose()
             Write-Host "Named Pipe E2E final response: $last"
             if (-not $last.Contains("pr을")) { throw "Expected 'pr을' in daemon response, got: $last" }
           } finally {
@@ -96,6 +98,8 @@ jobs:
         with:
           name: orot-windows-x64
           path: |
+            windows/Orot.ico
             target/installer/OrotIM-*-windows-x64-setup.exe
             target/release/orot_tsf.dll
+            target/i686-pc-windows-msvc/release/orot_tsf.dll
             target/release/orot-daemon.exe

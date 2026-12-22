@@ -70,7 +70,7 @@
 | :--- | :---: | :--- | :--- | :--- |
 | **macOS** | ✅ 지원 | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / 소스 빌드 | 단일 입력 소스, 메뉴바 `한`/`A`, 키 디테일, 일렉트론 깨짐 완화 |
 | **Windows** | ✅ 지원 | TSF (`orot_tsf.dll` + `orot-daemon`) | 설치 파일 (`.exe`) / 수동 ZIP | `Win + Space` 전환, 로그인 시 데몬 자동 시작 |
-| **Linux** | 🚧 예정 | IBus / Fcitx5 브리지 | 준비 중 | 동일한 `orot-core` · `model.orot` 공유 예정 |
+| **Linux** | 🧪 시험판 | Fcitx5 애드온 | 소스 빌드 (`.deb`) | Wayland · X11, [설치 안내](linux/README.md) |
 
 ---
 
@@ -117,15 +117,16 @@ brew install --cask orot
 1. [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 **`OrotIM-0.6.1-windows-x64-setup.exe`**를 내려받아 실행합니다.  
    *(TSF 입력기 등록과 `orot-daemon` 백그라운드 자동 시작이 함께 설정됩니다.)*
 2. 작업 표시줄 언어 표시기 또는 **`Win + Space`**로 **`오롯 (Orot)`**을 선택합니다.
+3. 설정은 트레이의 오롯 아이콘을 클릭하거나 작업 표시줄의 **가/A**를 우클릭하면 열립니다. 트레이 아이콘이 안 보이면 `^`(숨겨진 아이콘)를 눌러 보세요.
 
 #### 수동 ZIP 설치
 [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)의 `OrotIM-*-windows-x64.zip` 압축을 푼 뒤 `install.bat`을 **관리자 권한으로 실행**합니다. 제거는 `uninstall.bat`을 실행하세요.
 
 ---
 
-### Linux (예정)
+### Linux (시험판)
 
-동일한 Rust 코어(`orot-core` · `orot-ml`)와 `.orot` 모델을 사용하는 **IBus / Fcitx5** 브리지를 준비 중입니다. 포팅 구조는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에서 확인할 수 있습니다.
+Fcitx5 애드온을 소스에서 빌드해 설치합니다. 방법은 [linux/README.md](linux/README.md)를 참고하세요. 설정에서 **오롯 하나만** 등록해야 한/영 키가 제대로 동작합니다.
 
 ---
 
