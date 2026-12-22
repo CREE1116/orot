@@ -9,7 +9,7 @@
 <br />
 
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
-[![Release](https://img.shields.io/badge/Release-v0.6.5-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.6.6-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
 [![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(Experimental)-242422?style=for-the-badge)](#platforms)
 [![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot-fonts/)
 
@@ -97,7 +97,7 @@ brew install --cask orot
 ```
 
 #### DMG / Build from source
-- **DMG**: Download `OrotIM-0.6.5-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest), open it, and double-click `OrotIM` to install. Later updates install from the menu bar → 업데이트 확인… (Check for updates).
+- **DMG**: Download `OrotIM-0.6.6-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest), open it, and double-click `OrotIM` to install. Later updates install from the menu bar → 업데이트 확인… (Check for updates).
 - **From source**:
   ```sh
   git clone https://github.com/CREE1116/orot.git && cd orot
@@ -126,7 +126,7 @@ brew install --cask orot
 ### Windows
 
 #### Installer (recommended)
-1. Download and run **`OrotIM-0.6.5-windows-x64-setup.exe`** from the [latest release](https://github.com/CREE1116/orot/releases/latest).  
+1. Download and run **`OrotIM-0.6.6-windows-x64-setup.exe`** from the [latest release](https://github.com/CREE1116/orot/releases/latest).  
    *(Registers the TSF input method and sets `orot-daemon` to start automatically on login.)*
 2. Select **`오롯 (Orot)`** from the taskbar language indicator or press **`Win + Space`**.
 
@@ -147,7 +147,7 @@ Build and install the Fcitx5 addon from source; see [linux/README.md](linux/READ
   - Windows: `%APPDATA%\Orot\model.orot`
   - On restart, both use whichever is newer: this file or the model inside the app.
 - **Small, fast model file**: values are packed into bits and frequent entries are placed first, so the 13.9 MB file is read directly through `mmap`. See the [format document](docs/OROT_FORMAT.md) (Korean).
-- **Learns the words you use (next release)**: Names and terms you have typed at least twice inform conversion and typo correction. Words you delete right away are not learned, and unused ones fade. Nothing typed in a terminal is learned. Review or delete the words on macOS and Windows, or turn learning off in Settings on any platform.
+- **Learns the words you use**: Names and terms you have typed at least twice inform conversion and typo correction. Words you delete right away are not learned, and unused ones fade. Nothing typed in a terminal is learned. Review or delete the words on macOS and Windows, or turn learning off in Settings on any platform.
 - **Remembers what you undo**: Undoing an auto-edit with `⌫` or the language key records the original key sequence locally (`personal.tsv`) so Orot won't touch that word again.
 - **Privacy (0 byte)**: Keystrokes, learned words, and diagnostic logs never leave your machine. (The update check only queries GitHub Releases. You can turn it off on macOS; Windows checks once at login.)
 
