@@ -2,9 +2,9 @@ import Cocoa
 import UserNotifications
 
 /// GitHub Releases API를 조회해 본체(`v*`)와 호환 모델(`model-v16.*`) 업데이트를 독립적으로 처리한다.
-/// - 본체 업데이트: 알림/메뉴에 표시 후 다운로드 페이지 연결
+/// - 본체 업데이트: 알림/메뉴에 표시하고, 누르면 내려받아 교체한 뒤 다시 시작
 /// - 모델 업데이트: `autoModelUpdate`가 켜져 있으면 백그라운드에서 자동 다운로드 후 무중단 핫스왑
-final class UpdateChecker {
+final class UpdateChecker: NSObject, UNUserNotificationCenterDelegate {
     static let shared = UpdateChecker()
 
     private let repo = "CREE1116/orot"
@@ -16,13 +16,16 @@ final class UpdateChecker {
     private var isDownloadingModel = false
     private var lastNotifiedTag: String?
 
-    private init() {}
+    private var progressPanel: NSPanel?
+
+    private override init() {}
 
     var currentAppVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.4"
     }
 
     func start() {
+        UNUserNotificationCenter.current().delegate = self
         timer?.invalidate()
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             if SettingsStore.shared.autoUpdateCheck || SettingsStore.shared.autoModelUpdate {
@@ -41,6 +44,7 @@ final class UpdateChecker {
         let version: String
         let htmlURL: URL?
         let dmgURL: URL?
+        let dmgSHA256: String?
         let modelURL: URL?
     }
 
@@ -82,6 +86,7 @@ final class UpdateChecker {
                 let htmlURL = (rel["html_url"] as? String).flatMap(URL.init(string:))
                 var modelURL: URL?
                 var dmgURL: URL?
+                var dmgSHA256: String?
                 if let assets = rel["assets"] as? [[String: Any]] {
                     for asset in assets {
                         guard let name = asset["name"] as? String,
@@ -90,6 +95,7 @@ final class UpdateChecker {
                             modelURL = dl
                         } else if name.hasSuffix(".dmg") {
                             dmgURL = dl
+                            dmgSHA256 = (asset["digest"] as? String)?.replacingOccurrences(of: "sha256:", with: "")
                         }
                     }
                 }
@@ -97,7 +103,7 @@ final class UpdateChecker {
                 // 1) 모델 전용 릴리즈: `model-v16.*` (호환 포맷만 수신)
                 if tagName.hasPrefix(self.compatibleModelPrefix), let mURL = modelURL {
                     let ver = String(tagName.dropFirst("model-".count))
-                    let cand = ReleaseCandidate(tag: tagName, version: ver, htmlURL: htmlURL, dmgURL: nil, modelURL: mURL)
+                    let cand = ReleaseCandidate(tag: tagName, version: ver, htmlURL: htmlURL, dmgURL: nil, dmgSHA256: nil, modelURL: mURL)
                     if bestModel == nil || Self.compareVersions(cand.version, bestModel!.version) > 0 {
                         bestModel = cand
                     }
@@ -106,7 +112,7 @@ final class UpdateChecker {
 
                 // 2) 본체 릴리즈: `v*` (정식 릴리즈만)
                 if !isPrerelease && (tagName.hasPrefix("v") || tagName.hasPrefix("V")) {
-                    let cand = ReleaseCandidate(tag: tagName, version: tagName, htmlURL: htmlURL, dmgURL: dmgURL, modelURL: modelURL)
+                    let cand = ReleaseCandidate(tag: tagName, version: tagName, htmlURL: htmlURL, dmgURL: dmgURL, dmgSHA256: dmgSHA256, modelURL: modelURL)
                     if bestApp == nil || Self.compareVersions(cand.version, bestApp!.version) > 0 {
                         bestApp = cand
                     }
@@ -151,7 +157,7 @@ final class UpdateChecker {
             store.availableUpdateTag = app.tag
             store.availableUpdateURL = app.dmgURL ?? app.htmlURL
             if manual {
-                presentUpdatePrompt(tag: app.tag, releaseURL: app.htmlURL, dmgURL: app.dmgURL)
+                presentUpdatePrompt(app)
             } else if store.autoUpdateCheck && lastNotifiedTag != app.tag {
                 lastNotifiedTag = app.tag
                 sendNotification(tag: app.tag)
@@ -238,26 +244,84 @@ final class UpdateChecker {
             guard granted else { return }
             let content = UNMutableNotificationContent()
             content.title = "오롯 \(tag) 업데이트 가능"
-            content.body = "메뉴바 → 오롯에서 새 버전을 내려받을 수 있습니다."
+            content.body = "누르면 바로 업데이트할 수 있습니다."
             content.sound = .default
             let req = UNNotificationRequest(identifier: "orot-update-\(tag)", content: content, trigger: nil)
             center.add(req, withCompletionHandler: nil)
         }
     }
 
-    private func presentUpdatePrompt(tag: String, releaseURL: URL?, dmgURL: URL?) {
+    private func presentUpdatePrompt(_ app: ReleaseCandidate) {
         NSApp.activate(ignoringOtherApps: true)
+        let canInstall = app.dmgURL != nil && app.dmgSHA256 != nil
         let alert = NSAlert()
-        alert.messageText = "오롯 \(tag) 업데이트가 있습니다"
-        alert.informativeText = "현재 앱 버전: v\(currentAppVersion)\n새 버전의 설치 파일을 다운로드할 수 있습니다."
+        alert.messageText = "오롯 \(app.tag) 업데이트가 있습니다"
+        alert.informativeText = "현재 앱 버전: v\(currentAppVersion)"
+            + (canInstall ? "\n내려받아 설치한 뒤 오롯을 자동으로 다시 시작합니다." : "")
         alert.alertStyle = .informational
-        alert.addButton(withTitle: dmgURL != nil ? "DMG 다운로드" : "릴리즈 열기")
+        alert.addButton(withTitle: canInstall ? "지금 업데이트" : "릴리즈 열기")
         alert.addButton(withTitle: "나중에")
-
-        let resp = alert.runModal()
-        if resp == .alertFirstButtonReturn, let u = dmgURL ?? releaseURL {
-            NSWorkspace.shared.open(u)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if let dmg = app.dmgURL, let sha = app.dmgSHA256 {
+            installApp(from: dmg, sha256: sha, app: app)
+        } else if let page = app.htmlURL {
+            NSWorkspace.shared.open(page)
         }
+    }
+
+    private func installApp(from dmg: URL, sha256: String, app: ReleaseCandidate) {
+        guard progressPanel == nil else { return }
+        showProgress("오롯 \(app.tag) 업데이트 중…")
+        URLSession.shared.downloadTask(with: dmg) { [weak self] file, _, error in
+            // HTTP 오류 본문도 해시 검사에서 걸린다
+            let result = Result {
+                guard let file else { throw error ?? URLError(.unknown) }
+                try Installer.update(fromDMG: file, sha256: sha256, version: app.version)
+            }
+            DispatchQueue.main.async {
+                self?.progressPanel?.close()
+                self?.progressPanel = nil
+                switch result {
+                case .success:
+                    Installer.relaunch()
+                case .failure(let error):
+                    self?.showAlert(title: "업데이트하지 못했습니다",
+                                    message: "\(error.localizedDescription)\n지금 쓰는 버전은 그대로입니다. 릴리즈 페이지를 엽니다.")
+                    if let page = app.htmlURL { NSWorkspace.shared.open(page) }
+                }
+            }
+        }.resume()
+    }
+
+    func showUpdated() {
+        showAlert(title: "업데이트했습니다", message: "오롯 v\(currentAppVersion)이 실행 중입니다.")
+    }
+
+    private func showProgress(_ text: String) {
+        let bar = NSProgressIndicator()
+        bar.isIndeterminate = true
+        bar.startAnimation(nil)
+        let stack = NSStackView(views: [NSTextField(labelWithString: text), bar])
+        stack.orientation = .vertical
+        stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
+        bar.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        panel.title = "오롯"
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.contentView = stack
+        panel.setContentSize(stack.fittingSize)
+        panel.center()
+        panel.orderFrontRegardless()
+        progressPanel = panel
+    }
+
+    /// 업데이트 알림을 누르면 바로 설치 창을 띄운다.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        DispatchQueue.main.async { self.check(manual: true) }
+        completionHandler()
     }
 
     private func presentModelUpdatePrompt(version: String) {

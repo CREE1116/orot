@@ -97,7 +97,7 @@ brew install --cask orot
 ```
 
 #### DMG / Build from source
-- **DMG**: Download `OrotIM-0.6.4-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest) and run `install.command`, or copy `OrotIM.app` into `~/Library/Input Methods/`.
+- **DMG**: Download `OrotIM-0.6.4-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest), open it, and double-click `OrotIM` to install. Later updates install from the menu bar → 업데이트 확인… (Check for updates).
 - **From source**:
   ```sh
   git clone https://github.com/CREE1116/orot.git && cd orot

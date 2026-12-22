@@ -1,8 +1,9 @@
 #!/bin/sh
 set -euo pipefail
 
-VERSION="${1:-0.6.4}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# 업데이트할 때 앱 버전과 릴리즈 태그를 맞춰 보므로 Info.plist를 그대로 쓴다
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$ROOT/macos/OrotIM/Resources/Info.plist")"
 APP="$ROOT/build/OrotIM.app"
 STAGE="$ROOT/build/dmg-stage"
 DMG="$ROOT/build/OrotIM-${VERSION}-macos.dmg"
@@ -13,42 +14,21 @@ rm -rf "$STAGE" "$DMG"
 mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/OrotIM.app"
 
-cat > "$STAGE/설치 안내.txt" <<'EOF'
+cat > "$STAGE/OrotIM을 두 번 클릭하면 설치됩니다.txt" <<'EOF'
 오롯 (Orot) macOS 설치 안내
 
-1. 가장 간단한 방법 (권장):
-   터미널에서 아래 명령으로 설치하거나, 같은 폴더의 install.command 를 실행하세요.
-   brew install --cask CREE1116/orot/orot
+1. OrotIM을 두 번 클릭하고 [설치]를 누르세요.
+   입력기는 응용 프로그램 폴더가 아니라 ~/Library/Input Methods 에서만 동작하며,
+   설치하면 알아서 그 자리로 들어갑니다.
 
-2. 수동 설치:
-   OrotIM.app 을 아래 폴더로 복사하세요.
-   ~/Library/Input Methods/OrotIM.app
+2. "열 수 없음" 경고가 나오면 (Apple 공증을 받지 않은 앱이라 처음 한 번 나옵니다)
+   시스템 설정 → 개인정보 보호 및 보안 → 아래쪽의 [그래도 열기]를 누르세요.
 
-3. 시스템 설정 → 키보드 → 입력 소스 → '+' → 한국어 → '오롯' 추가.
-   (Caps Lock 전환 지연 없이 쓰려면 'Caps Lock 키로 ABC 입력 소스 전환'을 끄세요.)
+3. 입력 메뉴에 오롯이 없으면
+   시스템 설정 → 키보드 → 입력 소스 → 편집… → + → 한국어 → 오롯을 추가하세요.
 
-4. 새 모델(.orot) 핫스왑:
-   ~/Library/Application Support/orot/model.orot 에 덮어쓰거나
-   오롯 메뉴바 → 설정 → '교체…' 버튼을 누르면 재시작 없이 적용됩니다.
+다음 버전부터는 메뉴바의 오롯 → 업데이트 확인…에서 바로 업데이트됩니다.
 EOF
-
-cat > "$STAGE/install.command" <<'EOF'
-#!/bin/sh
-set -euo pipefail
-SRC="$(cd "$(dirname "$0")" && pwd)/OrotIM.app"
-DEST="$HOME/Library/Input Methods/OrotIM.app"
-mkdir -p "$HOME/Library/Input Methods"
-rm -rf "$DEST"
-cp -R "$SRC" "$DEST"
-xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
-killall OrotIM 2>/dev/null || true
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST"
-swift -e "import Carbon; _ = TISRegisterInputSource(URL(fileURLWithPath: \"$DEST\") as CFURL)"
-killall TextInputMenuAgent 2>/dev/null || true
-echo "설치 완료: $DEST"
-echo "시스템 설정 → 키보드 → 입력 소스에서 '오롯'을 추가하세요."
-EOF
-chmod +x "$STAGE/install.command"
 
 ICON="$ROOT/macos/OrotIM/Resources/AppIcon.icns"
 if [ -f "$ICON" ]; then

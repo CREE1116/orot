@@ -18,7 +18,7 @@
 | `macos/OrotIM/` | 얇은 Swift `InputMethodKit` 셸 (`main.swift`, `EngineBridge.swift`, `HID.swift`, `AppDetector.swift`, `SettingsStore.swift`, `StatusBar.swift`, `LearnedWordsWindow.swift`, `Onboarding.swift`, `UpdateChecker.swift`). |
 | `macos/build.sh` | `orot-ffi` 릴리즈 빌드 + `OrotIM.app` 번들 조립 + `swiftc` 링크 + ad-hoc 코드 서명. |
 | `macos/install.sh` | `~/Library/Input Methods/OrotIM.app` 설치 + `lsregister` + `TISRegisterInputSource` + `TextInputMenuAgent` 재시작. |
-| `macos/package_dmg.sh` | `OrotIM-<ver>-macos.dmg` 패키징 (`OrotIM.app`, `install.command`, `설치 안내.txt`) 및 SHA-256 출력. |
+| `macos/package_dmg.sh` | `OrotIM-<ver>-macos.dmg` 패키징 (`OrotIM.app`, 안내문) 및 SHA-256 출력. |
 | `Casks/orot.rb` | Homebrew Cask 정의 (`input_method "OrotIM.app"`). |
 | `models/model.orot` | 현재 배포용 통합 모델 (`.orot` 포맷 `orot/1`). |
 | `ml/scripts/` | 학습·리랭커·내보내기 파이프라인 (`train_model.py`, `train_reranker_v4.py`, `export_model.py`). |
@@ -86,7 +86,7 @@ OS 키 이벤트
 - **자동 업데이트 감지 (`UpdateChecker.swift`)**:
   - 시작 10초 뒤 + 6시간마다 `https://api.github.com/repos/CREE1116/orot/releases/latest` 조회.
   - `CFBundleShortVersionString`과 릴리즈 `tag_name`을 semver 비교.
-  - 새 릴리즈 에셋에 `model.orot`이 있으면 재시작 없이 핫스왑으로 즉시 교체할 수 있고, 앱 업데이트는 DMG 다운로드를 엽니다.
+  - 새 릴리즈 에셋에 `model.orot`이 있으면 재시작 없이 핫스왑으로 즉시 교체할 수 있고, 앱 업데이트는 DMG를 내려받아 SHA-256·버전·번들 무결성을 확인하고 교체한 뒤 다시 시작합니다 (`Installer.swift`). 앱을 Input Methods 밖에서 열면 같은 코드로 스스로 설치합니다.
 - **모델 자동 업데이트**: `model-v16.*` 태그의 릴리즈만 받는다. 통합 모델(`w.*` 가중치)을 읽지 못하는 0.6.3 이하는 `model-v6.*`를 보므로, **새 모델을 `model-v6.*`로 내면 안 된다.**
 - **로컬 핫스왑 드롭존**:
   - macOS: `~/Library/Application Support/orot/model.orot`
@@ -139,7 +139,7 @@ cp models/model.orot site/assets/model.orot
 ./macos/install.sh
 
 # DMG 패키징 (SHA-256 출력)
-./macos/package_dmg.sh 0.6.4
+./macos/package_dmg.sh
 ```
 
 새 릴리즈 발행 시 `macos/OrotIM/Resources/Info.plist`의 `CFBundleShortVersionString`, `windows/orot.iss`, `linux/fcitx5/CMakeLists.txt`, `Casks/orot.rb`의 `version`/`sha256`을 맞춥니다. `v<ver>` 릴리즈에는 `OrotIM-<ver>-macos.dmg`와 Windows CI 산출물 `OrotIM-<ver>-windows-x64-setup.exe`를, 모델만 바뀌면 `model-v16.<n>` 릴리즈에 `model.orot`을 첨부합니다. 웹 데모는 `site/index.html`의 `?v=` 번호도 올립니다.

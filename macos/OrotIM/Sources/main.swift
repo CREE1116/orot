@@ -69,6 +69,16 @@ final class OrotController: IMKInputController {
     }
 }
 
+/// 이미 실행 중인 오롯을 다시 열면 설정 창을 보여 준다. 창이 없는 앱이라 아니면 아무 반응이 없어 보인다.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        StatusBarController.shared.openSettings()
+        return false
+    }
+}
+
+if !Installer.isInstalled { Installer.installAndExit() }
+
 let server = IMKServer(
     name: Bundle.main.infoDictionary?["InputMethodConnectionName"] as? String,
     bundleIdentifier: Bundle.main.bundleIdentifier
@@ -90,8 +100,11 @@ DispatchQueue.main.async {
     }
     StatusBarController.shared.setup()
     UpdateChecker.shared.start()
+    if CommandLine.arguments.contains(Installer.updatedFlag) { UpdateChecker.shared.showUpdated() }
     if !SettingsStore.shared.onboarded {
         StatusBarController.shared.openOnboarding()
     }
 }
+let appDelegate = AppDelegate()
+NSApplication.shared.delegate = appDelegate
 NSApplication.shared.run()

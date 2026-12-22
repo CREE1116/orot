@@ -9,6 +9,8 @@
 
 #[cfg(windows)]
 mod settings_window;
+#[cfg(any(windows, test))]
+mod update;
 
 #[cfg(not(windows))]
 use std::io::{self, BufRead, Write};
@@ -292,103 +294,6 @@ fn is_newer_version(cand: &str, cur: &str) -> bool {
     false
 }
 
-/// Windows 10/11 내장 `curl.exe`로 `model-v16.*` 릴리즈를 확인해 무중단 핫스왑한다.
-#[cfg(windows)]
-fn check_and_hotswap_model(daemon: Arc<Daemon>) {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    let Ok(out) = Command::new("curl.exe")
-        .args([
-            "-fsSL",
-            "--max-time",
-            "15",
-            "-H",
-            "Accept: application/vnd.github+json",
-            "-H",
-            "User-Agent: OrotDaemon/0.6",
-            "https://api.github.com/repos/CREE1116/orot/releases?per_page=15",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-    else {
-        return;
-    };
-    if !out.status.success() {
-        return;
-    }
-    let body = String::from_utf8_lossy(&out.stdout);
-    let cur_ver = daemon
-        .advisor()
-        .model
-        .as_ref()
-        .map(|m| m.version().to_string())
-        .unwrap_or_default();
-
-    // JSON에서 `"tag_name":"model-v16.X"` 이후 나오는 `"browser_download_url":"...model.orot"` 추출
-    let mut best: Option<(String, String)> = None;
-    for chunk in body.split("\"tag_name\"") {
-        let Some(q1) = chunk.find("\"model-v16.") else {
-            continue;
-        };
-        let rest = &chunk[q1 + 1..];
-        let Some(q2) = rest.find('"') else { continue };
-        let tag = &rest[..q2];
-        let ver = tag.trim_start_matches("model-");
-        if !is_newer_version(ver, &cur_ver) {
-            continue;
-        }
-        let Some(u_pos) = rest.find("\"browser_download_url\"") else {
-            continue;
-        };
-        let u_rest = &rest[u_pos + "\"browser_download_url\"".len()..];
-        let Some(h_pos) = u_rest.find("https://") else {
-            continue;
-        };
-        let h_rest = &u_rest[h_pos..];
-        let Some(h_end) = h_rest.find('"') else { continue };
-        let dl_url = &h_rest[..h_end];
-        if !dl_url.ends_with(".orot") {
-            continue;
-        }
-        if best
-            .as_ref()
-            .is_none_or(|(bv, _)| is_newer_version(ver, bv))
-        {
-            best = Some((ver.to_string(), dl_url.to_string()));
-        }
-    }
-
-    let Some((_ver, dl_url)) = best else { return };
-    let Ok(appdata) = std::env::var("APPDATA") else {
-        return;
-    };
-    let dir = PathBuf::from(appdata).join("Orot");
-    let _ = std::fs::create_dir_all(&dir);
-    let tmp_path = dir.join(".model.orot.tmp");
-    let dst_path = dir.join("model.orot");
-
-    let dl_ok = Command::new("curl.exe")
-        .args(["-fsSL", "--max-time", "60", "-o"])
-        .arg(&tmp_path)
-        .arg(&dl_url)
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .is_ok_and(|s| s.success());
-    if !dl_ok {
-        let _ = std::fs::remove_file(&tmp_path);
-        return;
-    }
-
-    // 먼저 갈아 끼워야 기존 model.orot의 파일 매핑이 풀려 덮어쓸 수 있다
-    if daemon.advisor().reload(&tmp_path).is_err() {
-        let _ = std::fs::remove_file(&tmp_path);
-        return;
-    }
-    let _ = std::fs::rename(&tmp_path, &dst_path);
-}
-
 #[cfg(windows)]
 static TRAY: std::sync::OnceLock<Arc<Daemon>> = std::sync::OnceLock::new();
 /// 트레이 창 핸들. 0이면 아직 없다.
@@ -474,6 +379,28 @@ unsafe fn add_tray_icon(hwnd: windows::Win32::Foundation::HWND) {
     let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 }
 
+/// 트레이 아이콘에 알림을 띄운다. 누르면 설정 창이 열린다.
+#[cfg(windows)]
+fn notify(title: &str, body: &str) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_INFO, NIM_MODIFY, NOTIFYICONDATAW};
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: HWND(TRAY_HWND.load(Ordering::Relaxed) as *mut _),
+        uID: 1,
+        uFlags: NIF_INFO,
+        ..Default::default()
+    };
+    // 마지막 칸은 끝을 알리는 0으로 남긴다
+    for (d, s) in nid.szInfoTitle[..63].iter_mut().zip(title.encode_utf16()) {
+        *d = s;
+    }
+    for (d, s) in nid.szInfo[..255].iter_mut().zip(body.encode_utf16()) {
+        *d = s;
+    }
+    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+}
+
 #[cfg(windows)]
 fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
     let _ = TRAY.set(daemon);
@@ -483,7 +410,7 @@ fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
         use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows::Win32::UI::Shell::{
-            Shell_NotifyIconW, NIM_DELETE, NOTIFYICONDATAW,
+            Shell_NotifyIconW, NIM_DELETE, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
@@ -501,7 +428,7 @@ fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
         const ID_AUTO_SWITCH: usize = 1002;
         const ID_TYPO_FIX: usize = 1003;
         const ID_SETTINGS: usize = 1004;
-        const ID_MODEL_UPDATE: usize = 1005;
+        const ID_UPDATE: usize = 1005;
         const ID_QUIT: usize = 1006;
 
         unsafe extern "system" fn wnd_proc(
@@ -515,7 +442,7 @@ fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
                     add_tray_icon(hwnd);
                     LRESULT(0)
                 }
-                WM_TRAY if lparam.0 as u32 == WM_LBUTTONUP => {
+                WM_TRAY if matches!(lparam.0 as u32, WM_LBUTTONUP | NIN_BALLOONUSERCLICK) => {
                     settings_window::open();
                     LRESULT(0)
                 }
@@ -535,7 +462,7 @@ fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
                         item(ID_AUTO_SWITCH, o.auto_switch, w!("자동 한/영 전환"));
                         item(ID_TYPO_FIX, o.typo_fix, w!("두벌식 오타 교정"));
                         line();
-                        item(ID_MODEL_UPDATE, false, w!("최신 모델 업데이트 확인"));
+                        item(ID_UPDATE, false, w!("업데이트 확인…"));
                         item(ID_QUIT, false, w!("오롯 종료"));
 
                         let mut pt = POINT::default();
@@ -562,9 +489,11 @@ fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
                             ID_AUTO_MODE => d.update(|c| c.opts.manual_mode ^= true),
                             ID_AUTO_SWITCH => d.update(|c| c.opts.auto_switch ^= true),
                             ID_TYPO_FIX => d.update(|c| c.opts.typo_fix ^= true),
-                            ID_MODEL_UPDATE => {
-                                let d = Arc::clone(d);
-                                std::thread::spawn(move || check_and_hotswap_model(d));
+                            ID_UPDATE => {
+                                settings_window::open();
+                                if !matches!(*update::state(), update::State::Available(_)) {
+                                    update::advance(d);
+                                }
                             }
                             ID_QUIT => {
                                 let mut nid = NOTIFYICONDATAW {
@@ -774,11 +703,11 @@ fn main() {
     #[cfg(windows)]
     {
         spawn_tray_thread(Arc::clone(&daemon), open_settings);
-        // 시작 15초 후 백그라운드에서 최신 호환 모델(`model-v16.*`) 1회 확인 & 자동 핫스왑
+        // 시작 15초 후 백그라운드에서 새 모델과 새 앱을 한 번 확인한다
         let bg = Arc::clone(&daemon);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(15));
-            check_and_hotswap_model(bg);
+            update::check_in_background(&bg);
         });
         serve_windows_pipe(daemon);
     }

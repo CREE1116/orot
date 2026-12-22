@@ -7,6 +7,8 @@ cask "orot" do
   desc "오타 교정과 자연스러운 한/영 전환을 지원하는 로컬 macOS 한국어 입력기"
   homepage "https://cree1116.github.io/orot/"
 
+  auto_updates true
+
   input_method "OrotIM.app"
 
   postflight do

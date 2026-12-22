@@ -49,8 +49,8 @@ Name: "{autoprograms}\오롯 설정"; Filename: "{app}\orot-daemon.exe"; Paramet
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "OrotDaemon"; ValueData: """{app}\orot-daemon.exe"" ""{app}\model.orot"""; Flags: uninsdeletevalue
 
 [Run]
-; 설치 직후 데몬 백그라운드 실행
-Filename: "{app}\orot-daemon.exe"; Parameters: """{app}\model.orot"""; Flags: nowait runhidden postinstall skipifsilent; Description: "오롯 백그라운드 엔진 시작"
+; 설치가 끝난 것이 보이게 설정 창을 연다. 앱 안에서 업데이트할 때(/SILENT)도 새 엔진을 띄워야 하므로 skipifsilent를 쓰지 않는다
+Filename: "{app}\orot-daemon.exe"; Parameters: "--settings"; Flags: nowait postinstall; Description: "오롯 설정 열기"
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM orot-daemon.exe"; Flags: runhidden; RunOnceId: "KillOrotDaemon"
