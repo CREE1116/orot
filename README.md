@@ -9,7 +9,7 @@
 <br />
 
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
-[![Release](https://img.shields.io/badge/Release-v0.6.6-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.6.7-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
 [![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(시험판)-242422?style=for-the-badge)](#지원-플랫폼)
 [![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot-fonts/)
 
@@ -97,7 +97,7 @@ brew install --cask orot
 ```
 
 #### DMG / 소스 빌드
-- **DMG**: [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 `OrotIM-0.6.6-macos.dmg`를 받아 열고 `OrotIM`을 두 번 클릭하면 설치됩니다. 이후로는 메뉴바 → 업데이트 확인…에서 바로 업데이트됩니다.
+- **DMG**: [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 `OrotIM-0.6.7-macos.dmg`를 받아 열고 `OrotIM`을 두 번 클릭하면 설치됩니다. 이후로는 메뉴바 → 업데이트 확인…에서 바로 업데이트됩니다.
 - **소스 빌드**:
   ```sh
   git clone https://github.com/CREE1116/orot.git && cd orot
@@ -126,7 +126,7 @@ brew install --cask orot
 ### Windows
 
 #### 설치 파일 (권장)
-1. [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 **`OrotIM-0.6.6-windows-x64-setup.exe`**를 내려받아 실행합니다.  
+1. [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 **`OrotIM-0.6.7-windows-x64-setup.exe`**를 내려받아 실행합니다.  
    *(TSF 입력기 등록과 `orot-daemon` 백그라운드 자동 시작이 함께 설정됩니다.)*
 2. 작업 표시줄 언어 표시기 또는 **`Win + Space`**로 **`오롯 (Orot)`**을 선택합니다.
 3. 설정은 시작 메뉴의 **오롯 설정**이나 트레이의 오롯 아이콘을 클릭하면 열립니다. 배운 단어와 예외 앱도 여기서 관리합니다. 트레이 아이콘이 안 보이면 `^`(숨겨진 아이콘)를 눌러 보세요.

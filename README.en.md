@@ -9,7 +9,7 @@
 <br />
 
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
-[![Release](https://img.shields.io/badge/Release-v0.6.6-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.6.7-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
 [![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(Experimental)-242422?style=for-the-badge)](#platforms)
 [![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot-fonts/)
 
@@ -97,7 +97,7 @@ brew install --cask orot
 ```
 
 #### DMG / Build from source
-- **DMG**: Download `OrotIM-0.6.6-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest), open it, and double-click `OrotIM` to install. Later updates install from the menu bar → 업데이트 확인… (Check for updates).
+- **DMG**: Download `OrotIM-0.6.7-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest), open it, and double-click `OrotIM` to install. Later updates install from the menu bar → 업데이트 확인… (Check for updates).
 - **From source**:
   ```sh
   git clone https://github.com/CREE1116/orot.git && cd orot
@@ -126,7 +126,7 @@ brew install --cask orot
 ### Windows
 
 #### Installer (recommended)
-1. Download and run **`OrotIM-0.6.6-windows-x64-setup.exe`** from the [latest release](https://github.com/CREE1116/orot/releases/latest).  
+1. Download and run **`OrotIM-0.6.7-windows-x64-setup.exe`** from the [latest release](https://github.com/CREE1116/orot/releases/latest).  
    *(Registers the TSF input method and sets `orot-daemon` to start automatically on login.)*
 2. Select **`오롯 (Orot)`** from the taskbar language indicator or press **`Win + Space`**.
 
