@@ -88,6 +88,17 @@ jobs:
           if ($u.ExitCode -ne 0) { throw "regsvr32 unregister failed with exit code $($u.ExitCode)" }
           Write-Host "regsvr32 unregister succeeded (exit 0)!"
 
+      - name: Type into real windows and terminals
+        shell: pwsh
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          cargo build --release -p orot-tsf --example win_typing
+          if ($LASTEXITCODE -ne 0) { throw "x64 example build failed" }
+          cargo build --release -p orot-tsf --example win_typing --target i686-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "x86 example build failed" }
+          ./windows/test-typing.ps1
+
       - name: Drive the settings window
         shell: pwsh
         run: ./windows/test-settings.ps1 -Daemon (Resolve-Path target/release/orot-daemon.exe) -Model (Resolve-Path models/model.orot) -Shot "$PWD/settings.png"
@@ -111,6 +122,10 @@ jobs:
           }
           & $isccPath windows\orot.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+
+      - name: Update while an app is using the DLL
+        shell: pwsh
+        run: ./windows/test-install.ps1 -Setup (Resolve-Path target/installer/OrotIM-*-setup.exe).Path
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4

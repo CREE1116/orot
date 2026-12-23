@@ -36,7 +36,12 @@ use windows::Win32::System::Registry::{
     KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ToUnicode, VK_CAPITAL, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetKeyState, SendInput, ToUnicode, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_BACK, VK_CAPITAL,
+    VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_PACKET, VK_RBUTTON, VK_RWIN, VK_SHIFT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetGUIThreadInfo, GUITHREADINFO, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE,
 };
 use windows::Win32::UI::TextServices::{
     CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
@@ -67,6 +72,7 @@ use windows::Win32::UI::TextServices::{
 use crate::client::Client;
 use crate::keymap::{is_modifier, map_windows_key, VK_HANGUL};
 use crate::lang_bar::{Indicator, ModeButton};
+use crate::line::{Edit, Line};
 use crate::pipe::{self, CallError};
 use crate::protocol::ToggleKey;
 
@@ -226,6 +232,45 @@ fn empty() -> &'static [u16] {
     &NUL[..0]
 }
 
+/// 윈도우가 IMM32 앱에 대신 만들어 준 입력칸의 상태 값. 문서에 없고 실제 창에서 확인했다 (`examples/win_typing.rs`).
+const SD_IMM32: u32 = 0x4000_0000;
+
+/// 우리가 보낸 키라는 표시. 실제 키보드에 없는 스캔 코드를 쓴다.
+/// `dwExtraInfo`는 IMM32 앱에서 바로 앞 메시지의 값이 읽혀 쓸 수 없다.
+const OUR_SCAN: u16 = 0x6F;
+/// 보낸 키들의 끝을 알리는 키. 어떤 키보드에도 없고 앱에는 넘기지 않는다.
+const VK_DONE: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+
+fn is_ours(wparam: WPARAM, lparam: LPARAM) -> bool {
+    wparam.0 as u16 == VK_PACKET.0 || (lparam.0 >> 16 & 0xFF) as u16 == OUR_SCAN
+}
+
+/// 메뉴가 열려 있는가. 이때의 글자는 메뉴 항목을 고르는 키다 (Win+X 다음 I).
+fn in_menu() -> bool {
+    let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    unsafe { GetGUIThreadInfo(0, &mut info) }.is_ok()
+        && (info.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE)).0 != 0
+}
+
+/// 앞 글자를 지우고 `text`를 쓴 다음 `then`(가상 키, 플래그)을 누른다. 모두 못 보내면 false.
+fn send_keys(delete: usize, text: &str, then: Option<(VIRTUAL_KEY, KEYBD_EVENT_FLAGS)>) -> bool {
+    let none = KEYBD_EVENT_FLAGS(0);
+    let keys: Vec<INPUT> = std::iter::repeat((VK_BACK, OUR_SCAN, none))
+        .take(delete)
+        .chain(text.encode_utf16().map(|u| (VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE)))
+        .chain(then.map(|(vk, flags)| (vk, OUR_SCAN, flags)))
+        .chain([(VK_DONE, OUR_SCAN, none)])
+        .flat_map(|(vk, scan, flags)| [(vk, scan, flags), (vk, scan, flags | KEYEVENTF_KEYUP)])
+        .map(|(vk, scan, flags)| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 },
+            },
+        })
+        .collect();
+    unsafe { SendInput(&keys, std::mem::size_of::<INPUT>() as i32) as usize == keys.len() }
+}
+
 /// 글자를 넣을 자리. 일부 터미널은 첫 방법을 지원하지 않아 현재 선택 영역을 대신 쓴다.
 unsafe fn caret_range(ctx: &ITfContext, ec: u32) -> windows::core::Result<ITfRange> {
     let query = ctx
@@ -245,7 +290,10 @@ struct OrotEditSession {
     context: ITfContext,
     composition: Rc<RefCell<Option<ITfComposition>>>,
     sink: ITfCompositionSink,
-    output: EngineOutput,
+    commit: Option<String>,
+    preedit: String,
+    /// 조합이 한 글자이고 그 글자를 선택해 둔다. IMM32 앱에서는 이래야 조합이 유지된다.
+    single: bool,
 }
 
 impl ITfEditSession_Impl for OrotEditSession_Impl {
@@ -254,7 +302,7 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
             let mut comp = self.composition.borrow_mut().take();
 
             // 1) 확정 문자열(commit)이 있으면 현재 composition 범위에 쓰고 종료
-            if let Some(ref commit_str) = self.output.commit {
+            if let Some(ref commit_str) = self.commit {
                 let wide: Vec<u16> = commit_str.encode_utf16().collect();
                 if let Some(ref c) = comp {
                     let range = c.GetRange()?;
@@ -287,8 +335,8 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
             }
 
             // 2) preedit 갱신 또는 종료
-            if !self.output.preedit.is_empty() {
-                let wide: Vec<u16> = self.output.preedit.encode_utf16().collect();
+            if !self.preedit.is_empty() {
+                let wide: Vec<u16> = self.preedit.encode_utf16().collect();
                 let active_comp = if let Some(c) = comp.take() {
                     c
                 } else {
@@ -299,12 +347,14 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
                 let range = active_comp.GetRange()?;
                 range.SetText(ec, 0, &wide)?;
                 let end_range = range.Clone()?;
-                let _ = end_range.Collapse(ec, windows::Win32::UI::TextServices::TF_ANCHOR_END);
+                if !self.single {
+                    let _ = end_range.Collapse(ec, windows::Win32::UI::TextServices::TF_ANCHOR_END);
+                }
                 let mut sel = TF_SELECTION {
                     range: std::mem::ManuallyDrop::new(Some(end_range)),
                     style: TF_SELECTIONSTYLE {
                         ase: TF_AE_NONE,
-                        fInterimChar: BOOL(0),
+                        fInterimChar: self.single.into(),
                     },
                 };
                 let _ = self.context.SetSelection(ec, std::slice::from_ref(&sel));
@@ -332,6 +382,13 @@ pub struct OrotTextService {
     needs_context: Cell<bool>,
     /// `OnTestKeyDown`에서 읽은 비밀번호 칸 여부. 바로 뒤따르는 `OnKeyDown`이 한 번만 쓴다.
     probed_password: Cell<Option<bool>>,
+    /// 커서를 옮기지 않았는데 앱이 조합을 끝낸 횟수. 조합이 다음 키까지 살아 있으면 0으로 돌린다.
+    cut_off: Cell<u8>,
+    line: RefCell<Line>,
+    /// 보냈지만 아직 앱에 닿지 않은 키 묶음 수
+    in_flight: Cell<usize>,
+    /// 마지막 키를 처리할 때의 마우스 버튼 상태
+    buttons: Cell<[bool; 3]>,
 }
 
 impl OrotTextService {
@@ -345,6 +402,10 @@ impl OrotTextService {
             button: RefCell::new(None),
             needs_context: Cell::new(true),
             probed_password: Cell::new(None),
+            cut_off: Cell::new(0),
+            line: RefCell::default(),
+            in_flight: Cell::new(0),
+            buttons: Cell::default(),
         }
     }
 
@@ -356,9 +417,30 @@ impl OrotTextService {
     fn drop_composition(&self) {
         let old = self.composition.borrow_mut().take();
         drop(old);
+        self.line.take();
         self.needs_context.set(true);
         if let Ok(mut c) = self.client.try_borrow_mut() {
             c.engine().abandon();
+        }
+    }
+
+    /// 지난 키 뒤로 마우스를 눌렀는가
+    fn clicked(&self) -> bool {
+        let now = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(|b| unsafe { GetKeyState(b.0 as i32) } & 1 != 0);
+        self.buttons.replace(now) != now
+    }
+
+    /// 한 글자만 조합할 수 있는 입력칸인가. 윈도우의 표시가 없어도 두 번 이어서 끊기면 그렇게 본다.
+    fn is_single(&self, ctx: &ITfContext) -> bool {
+        self.cut_off.get() >= 2
+            || unsafe { ctx.GetStatus() }.is_ok_and(|s| s.dwDynamicFlags & SD_IMM32 != 0)
+    }
+
+    /// 써넣은 글자는 조합이 아니라서 마우스로 커서를 옮겨도 앱이 알려 주지 않는다. 엉뚱한 곳을 지우지 않게 손을 뗀다.
+    fn forget_if_clicked(&self) {
+        let written = !self.line.borrow().written.is_empty();
+        if self.clicked() && written {
+            self.drop_composition();
         }
     }
 
@@ -424,17 +506,24 @@ impl OrotTextService {
     /// 앱이 키를 먼저 물어볼 때. 우리가 가져갈 키면 true.
     fn test_key(&self, ctx: Option<&ITfContext>, wparam: WPARAM, lparam: LPARAM) -> bool {
         self.probed_password.set(None);
+        if is_ours(wparam, lparam) {
+            return wparam.0 as u16 == VK_DONE.0;
+        }
+        self.forget_if_clicked();
         if self.is_manual_toggle(wparam) {
             return true;
         }
         let Some(event) = self.key_event_from_win(wparam, lparam) else {
             return false;
         };
-        if self.is_composing() || event == KeyEvent::LangSwitch {
+        if self.is_composing() || event == KeyEvent::LangSwitch || self.in_flight.get() > 0 {
             return true;
         }
         if matches!(event, KeyEvent::Letter(_)) && self.client.borrow().passes_letters() {
             self.needs_context.set(true);
+            return false;
+        }
+        if in_menu() {
             return false;
         }
         if matches!(event, KeyEvent::Letter(_) | KeyEvent::ForcedPunct(_)) {
@@ -462,6 +551,18 @@ impl OrotTextService {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> bool {
+        if is_ours(wparam, lparam) {
+            if wparam.0 as u16 != VK_DONE.0 {
+                return false;
+            }
+            self.in_flight.set(self.in_flight.get().saturating_sub(1));
+            let tail = self.line.borrow().tail.clone();
+            if self.in_flight.get() == 0 && !tail.is_empty() {
+                self.edit(sink, ctx, None, tail, true);
+            }
+            return true;
+        }
+        self.forget_if_clicked();
         if self.is_manual_toggle(wparam) {
             // 누르고 있을 때의 반복 입력은 무시한다
             if lparam.0 & (1 << 30) == 0 {
@@ -482,14 +583,82 @@ impl OrotTextService {
         let out = self.client.borrow_mut().handle_key(event);
         self.indicator.show(out.mode);
         let consumed = out.consume_key;
+        if self.is_single(ctx) {
+            return self.key_down_single(sink, ctx, wparam, lparam, out);
+        }
         if out.commit.is_none() && out.preedit.is_empty() && self.composition.borrow().is_none() {
             return consumed;
         }
+        if self.composition.borrow().is_some() {
+            self.cut_off.set(0);
+        }
+        self.edit(sink, ctx, out.commit, out.preedit, false) && consumed
+    }
+
+    /// 한 글자만 조합할 수 있는 앱. 고칠 곳이 없으면 보통처럼 편집하고, 있으면 키를 보내 지우고 다시 쓴다.
+    fn key_down_single(
+        &self,
+        sink: ITfCompositionSink,
+        ctx: &ITfContext,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        out: EngineOutput,
+    ) -> bool {
+        let old_tail = self.line.borrow().tail.clone();
+        let mut edit = self.line.borrow_mut().update(out.commit.as_deref().unwrap_or(""), &out.preedit);
+        let tail = self.line.borrow().tail.clone();
+        let composing = self.composition.borrow().is_some();
+        // 물어볼 때 가져가겠다고 한 키는 이제 와서 넘겨도 앱에 닿지 않는다. 고친 글자 뒤에 다시 보낸다.
+        let then = (!out.consume_key).then(|| {
+            let extended = if lparam.0 & (1 << 24) != 0 { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+            (VIRTUAL_KEY(wparam.0 as u16), extended)
+        });
+        let shortcut = [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+            .iter()
+            .any(|k| unsafe { GetKeyState(k.0 as i32) } < 0);
+        if self.in_flight.get() == 0 && (edit.delete == 0 || shortcut) {
+            let (commit, tail) = if edit.delete == 0 {
+                (edit.text, tail)
+            } else {
+                // Ctrl을 누른 채 보낸 백스페이스는 낱말을 통째로 지운다. 친 그대로 둔다.
+                (old_tail, String::new())
+            };
+            edit = Edit::default();
+            let commit = (!commit.is_empty()).then_some(commit);
+            if (commit.is_some() || !tail.is_empty() || composing) && !self.edit(sink, ctx, commit, tail, true) {
+                return false;
+            }
+            if then.is_none() {
+                return true;
+            }
+        } else if composing {
+            self.edit(sink, ctx, None, String::new(), true);
+        }
+        if !send_keys(edit.delete, &edit.text, then) {
+            diag_log("SendInput failed");
+            self.drop_composition();
+            return out.consume_key;
+        }
+        self.in_flight.set(self.in_flight.get() + 1);
+        true
+    }
+
+    /// 앱의 글자를 고친다. 앱이 거절하면 조합을 버리고 false.
+    fn edit(
+        &self,
+        sink: ITfCompositionSink,
+        ctx: &ITfContext,
+        commit: Option<String>,
+        preedit: String,
+        single: bool,
+    ) -> bool {
         let session: ITfEditSession = OrotEditSession {
             context: ctx.clone(),
             composition: Rc::clone(&self.composition),
             sink,
-            output: out,
+            commit,
+            preedit,
+            single,
         }
         .into();
         // 바깥 Err = 요청 거절, 안쪽 Err = 편집 세션 실패
@@ -497,15 +666,15 @@ impl OrotTextService {
             ctx.RequestEditSession(self.client_id.get(), &session, flags)
                 .and_then(|hr| hr.ok())
         };
-        if request(TF_ES_SYNC | TF_ES_READWRITE).is_err() {
-            if let Err(e) = request(TF_ES_ASYNCDONTCARE | TF_ES_READWRITE) {
-                // 화면에 넣지 못한 글자를 삼키지 말고 키를 앱에 넘긴다
-                diag_log(&format!("RequestEditSession err={e:?}"));
-                self.drop_composition();
-                return false;
-            }
+        let result = request(TF_ES_SYNC | TF_ES_READWRITE)
+            .or_else(|_| request(TF_ES_ASYNCDONTCARE | TF_ES_READWRITE));
+        if let Err(e) = result {
+            // 화면에 넣지 못한 글자를 삼키지 말고 키를 앱에 넘긴다
+            diag_log(&format!("RequestEditSession err={e:?}"));
+            self.drop_composition();
+            return false;
         }
-        consumed
+        true
     }
 
     fn add_mode_button(&self, tm: &ITfThreadMgr) -> windows::core::Result<()> {
@@ -587,6 +756,9 @@ impl ITfKeyEventSink_Impl for OrotTextService_Impl {
                 self.drop_composition();
             }
             self.needs_context.set(true);
+            self.line.take();
+            self.in_flight.set(0);
+            self.cut_off.set(0);
             if fforeground.as_bool() {
                 self.client.borrow_mut().refresh_opts();
             }
@@ -649,7 +821,12 @@ impl ITfCompositionSink_Impl for OrotTextService_Impl {
         _ecwrite: u32,
         _pcomposition: Option<&ITfComposition>,
     ) -> windows::core::Result<()> {
-        guarded((), || self.drop_composition());
+        guarded((), || {
+            if !self.clicked() {
+                self.cut_off.set(self.cut_off.get().saturating_add(1));
+            }
+            self.drop_composition();
+        });
         Ok(())
     }
 }
