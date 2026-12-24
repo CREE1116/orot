@@ -173,7 +173,7 @@ const EDITS: [(usize, i32, i32, i32, &str); 3] = [
 
 /// 언어 목록의 너비
 const LANG_W: i32 = 190;
-const KOREAN: [&str; 2] = ["두벌식", "세벌식 최종"];
+const KOREAN: [&str; 2] = ["두벌식", "세벌식"];
 const ENGLISH: [&str; 1] = ["QWERTY"];
 const TOGGLE_KEYS: [(ToggleKey, &str); 3] = [
     (ToggleKey::DoubleTap, "한/영 2연타"),

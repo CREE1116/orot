@@ -56,7 +56,7 @@ FCITX_CONFIGURATION(
                             "수동 모드 (한/영 키 2연타로 전환)", false};
     Option<bool> autoSwitch{this, "AutoSwitch", "자동 한/영 전환", true};
     Option<bool> typoFix{this, "TypoFix", "두벌식 오타 교정", true};
-    Option<bool> sebeolsik{this, "Sebeolsik", "한국어 자판을 세벌식 최종으로", false};
+    Option<bool> sebeolsik{this, "Sebeolsik", "한국어 자판을 세벌식으로", false};
     Option<bool> learnWords{this, "LearnWords",
                             "자주 쓰는 말 배우기 (이 컴퓨터에만 저장)", true};
     Option<bool> escToEnglish{this, "EscToEnglish", "ESC로 영문 전환", true};

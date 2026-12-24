@@ -7,7 +7,7 @@ enum Language: String, CaseIterable {
 
     var title: String { self == .korean ? "한국어" : "영어" }
     var badge: String { self == .korean ? "한" : "A" }
-    var layouts: [String] { self == .korean ? ["두벌식", "세벌식 최종"] : ["QWERTY"] }
+    var layouts: [String] { self == .korean ? ["두벌식", "세벌식"] : ["QWERTY"] }
 }
 
 /// 설정 저장소 (`local.orot` UserDefaults) 및 SwiftUI 갱신 모델.
