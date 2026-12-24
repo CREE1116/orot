@@ -168,17 +168,23 @@ jobs:
           Get-ChildItem "$env:ProgramFiles\Orot" | Out-Host
           Start-Sleep 3
           if (-not (Get-Process orot-daemon)) { throw "daemon is not running" }
-          # 이 기계는 첫 로그인 안내가 전체 화면으로 떠 있어 다른 창이 글자를 받지 못한다
-          Start-Sleep 5
-          $exes = Get-ChildItem win-typing -Recurse -Filter win_typing.exe
-          # 뒤이어 뜨는 안내는 글자를 한참 쳐야 닫힌다. 연습으로 한 번 돌리고, 결과는 아래에서만 본다
-          $try = Start-Process $exes[0].FullName -PassThru -NoNewWindow -RedirectStandardOutput try.txt -RedirectStandardError try-err.txt
-          if (-not $try.WaitForExit(120000)) { Write-Host "practice run did not finish"; $try.Kill() }
-          Get-Content try.txt, try-err.txt -Tail 5
+          # 이 기계는 첫 로그인 안내, 검색, 시작 메뉴가 차례로 앞에 떠 있어 다른 창이 글자를 받지 못한다. 모두 닫는다
+          Add-Type 'using System;using System.Runtime.InteropServices;public static class F{[DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);public static uint Pid(){uint p;GetWindowThreadProcessId(GetForegroundWindow(),out p);return p;}}'
+          for ($i = 0; $i -lt 10; $i++) {
+            $front = Get-Process -Id ([F]::Pid())
+            Write-Host "front: $($front.Name)"
+            if ($front.Name -in "WWAHost", "SearchHost", "StartMenuExperienceHost") { Stop-Process -Id $front.Id -Force }
+            Start-Sleep 2
+          }
           $failed = @()
-          foreach ($exe in $exes) {
+          foreach ($exe in Get-ChildItem win-typing -Recurse -Filter win_typing.exe) {
             Write-Host "=== $($exe.FullName)"
-            & $exe.FullName 2>&1 | Out-Host
-            if ($LASTEXITCODE -ne 0) { $failed += $exe.FullName }
+            $t = Start-Process $exe.FullName -PassThru -NoNewWindow -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+            $null = $t.Handle
+            # 창을 빼앗기면 메뉴 시험이 끝나지 않는다
+            $done = $t.WaitForExit(120000)
+            if (-not $done) { $t.Kill() }
+            Get-Content out.txt, err.txt | Out-Host
+            if (-not $done -or $t.ExitCode -ne 0) { $failed += $exe.FullName }
           }
           if ($failed) { throw "typing failed: $($failed -join ', ')" }
