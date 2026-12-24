@@ -97,8 +97,14 @@ fn exe_name(input: &str) -> Option<String> {
     Some(if name.ends_with(".exe") { name } else { name + ".exe" })
 }
 
+/// 목록에서 상용구를 배운 단어와 가르는 표시
+const SNIPPET_MARK: &str = "→ ";
+
 /// `WORD\t낱말\t횟수`는 `낱말\t몇 번`으로, `키\t한글\t영문` 횟수는 `키\t무엇을 유지하는지`로 바꾼다.
 fn learned_row(line: &str) -> Option<String> {
+    if let Some((key, text)) = line.strip_prefix("SNIP\t").and_then(|l| l.split_once('\t')) {
+        return Some(format!("{key}\t{SNIPPET_MARK}{text}"));
+    }
     if let Some((word, n)) = line.strip_prefix("WORD\t").and_then(|l| l.split_once('\t')) {
         return Some(format!("{word}\t{n}번"));
     }
@@ -178,6 +184,71 @@ impl Daemon {
         self.save_personal(&adv);
     }
 
+    /// 풀어 쓸 글이 비면 단어로, 아니면 상용구로 넣는다. 한 낱말이 아니면 false.
+    #[cfg(any(windows, test))]
+    fn add_word(&self, word: &str, expansion: &str) -> bool {
+        let mut adv = self.advisor();
+        let ok = adv.model.as_mut().is_some_and(|m| match expansion {
+            "" => m.add_word(word),
+            text => m.set_snippet(word, text),
+        });
+        self.save_personal(&adv);
+        ok
+    }
+
+    #[cfg(any(windows, test))]
+    fn remove_snippet(&self, key: &str) {
+        let mut adv = self.advisor();
+        if let Some(m) = adv.model.as_mut() {
+            m.set_snippet(key, "");
+        }
+        self.save_personal(&adv);
+    }
+
+    /// 배운 말과 상용구 뒤에 설정을 `SET\t이름\t값`으로 붙인다. 맥에서 내보낸 파일과 모양이 같다.
+    #[cfg(any(windows, test))]
+    fn export(&self, path: &Path) -> std::io::Result<()> {
+        use std::io::Write;
+        match self.advisor().model.as_ref() {
+            Some(m) => m.save_personal(path)?,
+            None => std::fs::write(path, "")?,
+        }
+        let mut f = std::fs::OpenOptions::new().append(true).open(path)?;
+        for (k, v) in self.config().to_ini().lines().filter_map(|l| l.split_once('=')) {
+            writeln!(f, "SET\t{k}\t{v}")?;
+        }
+        Ok(())
+    }
+
+    /// 말과 예외 앱은 지금 것에 더하고, 설정은 파일의 것으로 바꾼다. 오롯이 내보낸 파일이 아니면 false.
+    #[cfg(any(windows, test))]
+    fn import(&self, path: &Path) -> bool {
+        const TAGS: [&str; 5] = ["WORD\t", "GUARD\t", "PAIR\t", "SNIP\t", "SET\t"];
+        let Ok(text) = std::fs::read_to_string(path) else { return false };
+        if !text.lines().any(|l| TAGS.iter().any(|t| l.starts_with(t))) {
+            return false;
+        }
+        let mut adv = self.advisor();
+        if adv.model.as_mut().is_some_and(|m| m.merge_personal(path).is_err()) {
+            return false;
+        }
+        self.save_personal(&adv);
+        drop(adv);
+        let set: String = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("SET\t")?.split_once('\t'))
+            .map(|(k, v)| format!("{k}={v}\n"))
+            .collect();
+        self.update(|c| {
+            let mut new = Config::parse(&(c.to_ini() + &set));
+            new.excluded.append(&mut c.excluded);
+            new.excluded.sort();
+            new.excluded.dedup();
+            *c = new;
+        });
+        true
+    }
+
     fn respond(&self, line: &str) -> Option<String> {
         let mut excluded = false;
         let mut reply = Response::default();
@@ -223,6 +294,10 @@ impl Daemon {
                     reason: SuggestionReason::MixedLang,
                     score: 1.0,
                 });
+            }
+            Request::Candidates { text } => {
+                let found = self.ready_advisor().candidates(&text);
+                reply.candidates = found.into_iter().map(|c| (c.text, c.note)).collect();
             }
             Request::Reverted {
                 keys,
@@ -790,6 +865,30 @@ mod tests {
         assert_eq!(opts(&d, "W\t0d0k\t0\t0\t0\n"), Opts::default());
         assert!(opts(&d, "T\n").manual_mode);
         assert_eq!(d.respond("garbage"), None);
+    }
+
+    #[test]
+    fn words_snippets_and_settings_move_to_another_computer() {
+        let load = |c| daemon(Some(Model::load_from_path(SHIPPED).unwrap()), c);
+        let file = std::env::temp_dir().join(format!("orot_export_{}.tsv", std::process::id()));
+        let a = load(Config::parse("sebeolsik=1\nexcluded=vim.exe\n"));
+        assert!(a.add_word("오롯이", "") && a.add_word("ㅈㅅ", "죄송합니다") && !a.add_word("두 말", ""));
+        a.export(&file).unwrap();
+
+        let b = load(Config::parse("excluded=code.exe\n"));
+        assert!(b.import(&file) && b.import(&file));
+        assert_eq!(b.learned_words().len(), 2);
+        assert!(b.learned_words().contains(&format!("ㅈㅅ\t{SNIPPET_MARK}죄송합니다")));
+        assert!(b.config().opts.sebeolsik);
+        assert_eq!(b.config().excluded, ["code.exe", "vim.exe"]);
+        b.remove_snippet("ㅈㅅ");
+        assert_eq!(b.learned_words().len(), 1);
+
+        std::fs::write(&file, "아무 글\n").unwrap();
+        assert!(!b.import(&file));
+        let _ = std::fs::remove_file(&file);
+        let r = orot_tsf::protocol::decode_response(&b.respond("C\t학교\n").unwrap()).unwrap();
+        assert!(r.candidates.iter().any(|c| c.0 == "學校"));
     }
 
     /// DLL과 데몬을 실제 모델로 이어 본다. 여러 어절을 함께 보고 정한다.

@@ -12,6 +12,8 @@ pub mod protocol;
 #[cfg(windows)]
 pub mod lang_bar;
 #[cfg(windows)]
+pub mod menu;
+#[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]
 pub mod tsf_com;

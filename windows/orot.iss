@@ -34,11 +34,16 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Files]
 ; DLL 등록(regserver)이 아이콘 경로를 확인하므로 가장 먼저 복사한다
 Source: "Orot.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\target\release\orot_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit restartreplace
+Source: "..\target\release\orot_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit restartreplace; Check: not IsArm64
+; ARM 윈도우: ARM 앱과 x64 앱이 함께 읽는 orot_tsf.dll이 나머지 둘로 넘긴다
+Source: "..\target\arm64\orot_arm64.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace; Check: IsArm64
+Source: "..\target\arm64\orot_x64.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace; Check: IsArm64
+Source: "..\target\arm64\orot_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit restartreplace; Check: IsArm64
 ; 32비트 앱(카카오톡, 한글 구버전 등)은 32비트 DLL만 로드할 수 있다
 Source: "..\target\i686-pc-windows-msvc\release\orot_tsf.dll"; DestDir: "{app}\x86"; Flags: ignoreversion regserver 32bit restartreplace
 ; 설치 중에 열린 앱이 데몬을 다시 띄워 파일이 잠길 수 있다
-Source: "..\target\release\orot-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
+Source: "..\target\release\orot-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace; Check: not IsArm64
+Source: "..\target\arm64\orot-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace; Check: IsArm64
 Source: "..\models\model.orot"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -83,6 +88,8 @@ begin
   Exec('taskkill.exe', '/F /IM orot-daemon.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(200);
   MoveAside(ExpandConstant('{app}\orot_tsf.dll'));
+  MoveAside(ExpandConstant('{app}\orot_arm64.dll'));
+  MoveAside(ExpandConstant('{app}\orot_x64.dll'));
   MoveAside(ExpandConstant('{app}\x86\orot_tsf.dll'));
   Result := '';
 end;

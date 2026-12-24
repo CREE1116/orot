@@ -181,6 +181,34 @@ fn main() {
             println!("  {} menu -> {picked}", if picked == 7 { "ok" } else { "WRONG" });
             failed |= picked != 7;
             pump(600);
+            // 한자 키: 조합 중이거나 글자를 선택했을 때 메뉴가 열린다
+            for (typed, selected, pick, want) in [
+                ("gkrry", "", b'3', "學校"),
+                ("gkrry", "", VK_ESCAPE.0 as u8, "학교"),
+                ("", "ㅗ디ㅣㅐ", b'1', "hello"),
+            ] {
+                let _ = SetWindowTextW(edit, w!(""));
+                pump(30);
+                key(VK_SPACE.0, 100); // 앞 시험의 조합과 모드를 끊는다
+                let _ = SetWindowTextW(edit, &windows::core::HSTRING::from(selected));
+                if !selected.is_empty() {
+                    SendMessageW(edit, windows::Win32::UI::Controls::EM_SETSEL, WPARAM(0), LPARAM(-1));
+                }
+                pump(100);
+                for ch in typed.bytes() {
+                    key(ch.to_ascii_uppercase() as u16, 60);
+                }
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(700));
+                    key(pick as u16, 0);
+                    std::thread::sleep(Duration::from_millis(400));
+                    key(VK_ESCAPE.0, 0);
+                });
+                key(VK_KANJI.0, 1600);
+                let got = text(edit);
+                println!("  {} hanja {typed:?}{selected:?} -> {got:?}", if got == want { "ok" } else { "WRONG" });
+                failed |= got != want;
+            }
             let _ = DestroyWindow(top);
             pump(100);
         }

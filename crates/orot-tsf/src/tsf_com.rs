@@ -22,10 +22,10 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orot_core::{EngineOutput, KeyEvent, Mode};
-use windows::core::{implement, w, Interface, BSTR, GUID, HRESULT, PCWSTR, PWSTR};
+use windows::core::{implement, w, AsImpl, Interface, BSTR, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    BOOL, CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_INVALIDARG, HMODULE, LPARAM, MAX_PATH, S_FALSE,
-    S_OK, WPARAM,
+    BOOL, CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_INVALIDARG, HMODULE, HWND, LPARAM, MAX_PATH, POINT, RECT,
+    S_FALSE, S_OK, WPARAM,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoTaskMemFree, IClassFactory, IClassFactory_Impl, CLSCTX_INPROC_SERVER,
@@ -70,9 +70,10 @@ use windows::Win32::UI::TextServices::{
 };
 
 use crate::client::Client;
-use crate::keymap::{is_modifier, map_windows_key, VK_HANGUL};
+use crate::keymap::{is_modifier, map_windows_key, VK_HANGUL, VK_HANJA};
 use crate::lang_bar::{Indicator, ModeButton};
 use crate::line::{Edit, Line};
+use crate::menu;
 use crate::pipe::{self, CallError};
 use crate::protocol::ToggleKey;
 
@@ -97,6 +98,8 @@ static LAST_RESPAWN_MS: AtomicU64 = AtomicU64::new(0);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// 커서 앞에서 문맥으로 읽는 최대 글자 수 (macOS와 같다)
 const CONTEXT_CHARS: i32 = 64;
+/// 한 번에 다시 바꿀 수 있는 선택 영역의 길이
+const SELECTION_UNITS: usize = 201;
 
 /// 패닉을 앱으로 내보내지 않고 `fallback`으로 바꾼다.
 pub(crate) fn guarded<T>(fallback: T, f: impl FnOnce() -> T) -> T {
@@ -161,11 +164,17 @@ fn call_daemon(line: &str) -> Option<String> {
 struct Probe {
     password: bool,
     text_before: String,
+    /// 선택한 글자. `ProbeSession::selection`일 때만 읽는다
+    selected: String,
+    /// 커서 바로 아래의 화면 좌표와 앱의 창
+    below: Option<POINT>,
+    window: Option<HWND>,
 }
 
 #[implement(ITfEditSession)]
 struct ProbeSession {
     context: ITfContext,
+    selection: bool,
     out: Rc<RefCell<Probe>>,
 }
 
@@ -181,6 +190,23 @@ impl ITfEditSession_Impl for ProbeSession_Impl {
             let mut out = self.out.borrow_mut();
             out.password = is_password(&self.context, ec, &range);
             if out.password {
+                return Ok(());
+            }
+            if self.selection {
+                if let Ok(view) = self.context.GetActiveView() {
+                    let (mut r, mut clipped) = (RECT::default(), BOOL(0));
+                    if view.GetTextExt(ec, &range, &mut r, &mut clipped).is_ok() && r.bottom > r.top {
+                        out.below = Some(POINT { x: r.left, y: r.bottom });
+                    }
+                    out.window = view.GetWnd().ok().filter(|w| !w.is_invalid());
+                }
+                let mut buf = [0u16; SELECTION_UNITS];
+                let mut len = 0;
+                range.GetText(ec, 0, &mut buf, &mut len)?;
+                // 버퍼가 찼으면 더 길게 고른 것이다. 잘린 글을 바꾸면 나머지가 사라진다
+                if (len as usize) < buf.len() {
+                    out.selected = String::from_utf16_lossy(&buf[..len as usize]);
+                }
                 return Ok(());
             }
             range.Collapse(ec, windows::Win32::UI::TextServices::TF_ANCHOR_START)?;
@@ -387,6 +413,8 @@ pub struct OrotTextService {
     line: RefCell<Line>,
     /// 보냈지만 아직 앱에 닿지 않은 키 묶음 수
     in_flight: Cell<usize>,
+    /// 후보 메뉴가 열려 있는가. 그동안의 키는 메뉴의 것이다
+    picking: Cell<bool>,
     /// 마지막 키를 처리할 때의 마우스 버튼 상태
     buttons: Cell<[bool; 3]>,
 }
@@ -405,6 +433,7 @@ impl OrotTextService {
             cut_off: Cell::new(0),
             line: RefCell::default(),
             in_flight: Cell::new(0),
+            picking: Cell::new(false),
             buttons: Cell::default(),
         }
     }
@@ -444,21 +473,54 @@ impl OrotTextService {
         }
     }
 
+    fn read(&self, ctx: &ITfContext, selection: bool) -> Probe {
+        let out = Rc::new(RefCell::new(Probe::default()));
+        let session: ITfEditSession = ProbeSession { context: ctx.clone(), selection, out: Rc::clone(&out) }.into();
+        let _ = unsafe { ctx.RequestEditSession(self.client_id.get(), &session, TF_ES_SYNC | TF_ES_READ) };
+        out.take()
+    }
+
+    /// 한자 키로 바꿀 글자가 있는가: 조합 중이거나 글자를 선택했을 때
+    fn has_source(&self, ctx: Option<&ITfContext>) -> bool {
+        self.is_composing() || ctx.is_some_and(|c| !is_disabled(c) && !self.read(c, true).selected.is_empty())
+    }
+
+    /// 후보를 보여 주고 고른 것으로 바꾼다.
+    fn pick(&self, sink: ITfCompositionSink, ctx: &ITfContext) {
+        let probe = self.read(ctx, true);
+        let composing = self.client.borrow_mut().engine().current_preedit();
+        let source = if composing.is_empty() { probe.selected } else { composing.clone() };
+        let items = if probe.password || source.is_empty() { Vec::new() } else { self.client.borrow_mut().candidates(&source) };
+        if items.is_empty() {
+            return;
+        }
+        self.picking.set(true);
+        let picked = menu::choose(&items, probe.below, probe.window);
+        self.picking.set(false);
+        let Some((text, _)) = picked.map(|i| items[i].clone()) else { return };
+        // 메뉴가 열린 사이에 앱이 조합을 끝냈으면 바꿀 자리를 알 수 없다
+        if self.client.borrow_mut().engine().current_preedit() != composing {
+            return;
+        }
+        if !composing.is_empty() {
+            self.client.borrow_mut().engine().replace_composition(&text);
+            let mode = self.client.borrow_mut().engine().mode();
+            self.indicator.show(mode);
+            if self.is_single(ctx) {
+                let out = EngineOutput { commit: Some(text), preedit: String::new(), mode, consume_key: true, sync_mode_icon: true };
+                self.key_down_single(sink, ctx, WPARAM(0), LPARAM(0), out);
+                return;
+            }
+        }
+        self.edit(sink, ctx, Some(text), String::new(), false);
+    }
+
     /// 비밀번호 칸이면 true. 처음 조합할 때 커서 앞 문맥도 함께 읽어 둔다.
     fn probe(&self, ctx: &ITfContext) -> bool {
         if is_disabled(ctx) {
             return true;
         }
-        let out = Rc::new(RefCell::new(Probe::default()));
-        let session: ITfEditSession = ProbeSession {
-            context: ctx.clone(),
-            out: Rc::clone(&out),
-        }
-        .into();
-        let _ = unsafe {
-            ctx.RequestEditSession(self.client_id.get(), &session, TF_ES_SYNC | TF_ES_READ)
-        };
-        let probe = out.take();
+        let probe = self.read(ctx, false);
         if !probe.password && self.needs_context.replace(false) && !probe.text_before.is_empty() {
             self.client
                 .borrow_mut()
@@ -510,7 +572,13 @@ impl OrotTextService {
         if is_ours(wparam, lparam) {
             return wparam.0 as u16 == VK_DONE.0;
         }
+        if self.picking.get() {
+            return false;
+        }
         self.forget_if_clicked();
+        if wparam.0 as u16 == VK_HANJA {
+            return self.has_source(ctx);
+        }
         if self.is_manual_toggle(wparam) {
             return true;
         }
@@ -563,7 +631,22 @@ impl OrotTextService {
             }
             return true;
         }
+        if self.picking.get() {
+            return false;
+        }
         self.forget_if_clicked();
+        if wparam.0 as u16 == VK_HANJA {
+            let found = self.has_source(Some(ctx));
+            if found && lparam.0 & (1 << 30) == 0 {
+                let ctx = ctx.clone();
+                // 앱이 입력기를 끄더라도 `sink`가 서비스를 붙들고 있다
+                menu::later(move || {
+                    let service: &OrotTextService = unsafe { sink.as_impl() };
+                    service.pick(sink.clone(), &ctx);
+                });
+            }
+            return found;
+        }
         if self.is_manual_toggle(wparam) {
             // 누르고 있을 때의 반복 입력은 무시한다
             if lparam.0 & (1 << 30) == 0 {
@@ -907,7 +990,10 @@ pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
     if len == 0 {
         return E_FAIL;
     }
-    let dll_path = &path_buf[..=len];
+    // ARM용 orot_arm64.dll로 불려도 두 구조를 다 받는 orot_tsf.dll을 등록한다 (windows/build-arm64x.ps1)
+    let own = PathBuf::from(String::from_utf16_lossy(&path_buf[..len]));
+    let dll_path: Vec<u16> =
+        own.with_file_name("orot_tsf.dll").to_string_lossy().encode_utf16().chain([0]).collect();
 
     // 1) HKCR\CLSID\{...}\InprocServer32 등록
     let mut hkey = HKEY::default();

@@ -77,6 +77,16 @@ try {
 
   Click 111
   Check ((Ini) -match "excluded=\r?\n") "예외 앱이 지워진다"
+  $edits = @{ 121 = "ㅈㅅ"; 122 = "죄송합니다" }
+  foreach ($id in $edits.Keys) { [void][W]::SetText([W]::GetDlgItem($win, $id), 0xC, [IntPtr]::Zero, $edits[$id]) }
+  Click 123
+  Check ((Msg 112 0x18B) -eq 3) "상용구가 추가된다"
+  Check ((Get-Content "$env:APPDATA\Orot\personal.tsv" -Raw -Encoding utf8) -match "SNIP\tㅈㅅ\t죄송합니다") "상용구가 파일에 저장된다"
+  Shoot ($Shot -replace "\.png$", "-words.png")
+  [void](Msg 112 0x186 2)
+  Click 113
+  Check ((Msg 112 0x18B) -eq 2) "상용구가 지워진다"
+  [void](Msg 112 0x186 0)
   Click 113
   Check ((Msg 112 0x18B) -eq 1) "배운 단어 하나가 지워진다"
   Check ((Get-Content "$env:APPDATA\Orot\personal.tsv").Count -eq 1) "지운 단어가 파일에서도 빠진다"

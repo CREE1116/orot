@@ -122,6 +122,8 @@ pub enum Request {
     },
     /// `main.o에`처럼 점·빗금 뒤 영문 조각에 조사가 붙었는지
     Tail { keys: String },
+    /// 한자 키로 고를 후보
+    Candidates { text: String },
     /// 자동 변환을 사용자가 되돌림
     Reverted {
         keys: Vec<KeyStroke>,
@@ -147,6 +149,8 @@ pub struct Response {
     pub ambiguous: bool,
     /// `Words { settle: true }`의 답
     pub words: Vec<Option<Suggestion>>,
+    /// `Candidates`의 답 (글자, 설명)
+    pub candidates: Vec<(String, String)>,
 }
 
 fn escape(s: &str) -> String {
@@ -261,6 +265,7 @@ pub fn encode_request(req: &Request) -> String {
             encode_prev(prev)
         ),
         Request::Tail { keys } => format!("I\t{}\n", escape(keys)),
+        Request::Candidates { text } => format!("C\t{}\n", escape(text)),
         Request::Reverted {
             keys,
             intended,
@@ -308,6 +313,7 @@ pub fn decode_request(line: &str) -> Option<Request> {
                 prev: decode_prev(prev)?,
             })
         }
+        ["C", text] => Some(Request::Candidates { text: unescape(text) }),
         ["I", keys] => Some(Request::Tail { keys: unescape(keys) }),
         ["F", keys, m, by_lang_key, r] => Some(Request::Reverted {
             keys: decode_keys(keys)?,
@@ -337,6 +343,16 @@ fn decode_suggestion(m: &str, r: &str, text: &str) -> Option<Suggestion> {
 /// `R`은 이전 버전 DLL도 읽는 형식이므로 바꾸지 않는다. 여러 어절의 답은 `S`로 보낸다.
 pub fn encode_response(r: &Response) -> String {
     let opts = r.opts.to_bits();
+    if !r.candidates.is_empty() {
+        let mut out = format!("C\t{opts}");
+        for (text, note) in &r.candidates {
+            let row = format!("\t{}\t{}", escape(text), escape(note));
+            if out.len() + row.len() < MAX_MSG {
+                out += &row;
+            }
+        }
+        return out + "\n";
+    }
     if r.ambiguous || !r.words.is_empty() {
         let words: String =
             r.words.iter().map(|w| w.as_ref().map_or("\t\t\t".into(), encode_suggestion)).collect();
@@ -352,6 +368,10 @@ pub fn decode_response(line: &str) -> Option<Response> {
         ["R", o] => o,
         ["R", o, m, r, text] => {
             out.suggestion = Some(decode_suggestion(m, r, text)?);
+            o
+        }
+        ["C", o, rows @ ..] if rows.len() % 2 == 0 => {
+            out.candidates = rows.chunks(2).map(|c| (unescape(c[0]), unescape(c[1]))).collect();
             o
         }
         ["S", o, ambiguous, words @ ..] if words.len() % 3 == 0 => {
@@ -403,6 +423,7 @@ mod tests {
                 prev: vec![PrevWord { text: "앞말".into(), mode: Mode::Korean }],
             },
             Request::Tail { keys: "odp".into() },
+            Request::Candidates { text: "ㅗ디ㅣㅐ\n둘".into() },
             Request::Accepted { keys: keys.clone(), mode: Mode::Korean, text: "탭\t끝".into(), prev: Some("앞말".into()), auto: true },
             Request::Accepted { keys: keys.clone(), mode: Mode::English, text: "a".into(), prev: None, auto: false },
             Request::Reverted {
@@ -438,6 +459,7 @@ mod tests {
             };
             assert_eq!(decode_response(&encode_response(&r)), Some(r));
             for r in [
+                Response { candidates: vec![("가\t나".into(), "".into()), ("家".into(), "집 가".into())], ..Response::default() },
                 Response { ambiguous: true, ..Response::default() },
                 Response { words: vec![None, suggestion.clone(), None], ..Response::default() },
             ] {
@@ -448,5 +470,12 @@ mod tests {
         assert_eq!(decode_request("S\t1\t0\t0\t0\t3\t0a\n"), None);
         // 잘린 메시지는 버린다
         assert_eq!(decode_response("R\t2\t0\t1\t안"), None);
+    }
+
+    #[test]
+    fn long_candidate_lists_still_fit_in_one_message() {
+        let r = Response { candidates: vec![("가".repeat(60), "뜻".into()); 90], ..Response::default() };
+        let line = encode_response(&r);
+        assert!(line.len() <= MAX_MSG && decode_response(&line).unwrap().candidates.len() > 10);
     }
 }

@@ -3,7 +3,9 @@
 //! 윈도우 기본 컨트롤만 쓰고, 카드·토글·목록 줄만 직접 그린다. 이 창이 잘못돼 데몬이 죽어도 입력은 각 앱의 DLL에서 계속된다.
 
 use std::collections::BTreeSet;
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
@@ -22,15 +24,20 @@ use windows::Win32::Graphics::GdiPlus::{
     GdipDeletePen, GdipDrawPath, GdipFillPath, GdipSetSmoothingMode, GdiplusStartup,
     GdiplusStartupInput, SmoothingModeAntiAlias, UnitPixel,
 };
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Controls::{
     InitCommonControlsEx, BST_CHECKED, CB_SETCUEBANNER, CDDS_PREPAINT, CDIS_FOCUS,
-    CDIS_SHOWKEYBOARDCUES, CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT,
+    CDIS_SHOWKEYBOARDCUES, CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, EM_SETCUEBANNER,
     ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX, NMCUSTOMDRAW, NMHDR, NM_CUSTOMDRAW,
     ODS_SELECTED,
+};
+use windows::Win32::UI::Controls::Dialogs::{
+    GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
+    OPENFILENAMEW,
 };
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForSystem, SystemParametersInfoForDpi,
@@ -39,7 +46,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled}
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::update::{self, State};
-use crate::{exe_name, tray_icon, TRAY};
+use crate::{exe_name, tray_icon, SNIPPET_MARK, TRAY};
 use orot_tsf::protocol::ToggleKey;
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -78,6 +85,11 @@ const APPS_EMPTY: i32 = 117;
 const WORDS_EMPTY: i32 = 118;
 const LEARN_WORDS: i32 = 119;
 const SEBEOLSIK: i32 = 120;
+const NEW_WORD: i32 = 121;
+const NEW_TEXT: i32 = 122;
+const WORD_ADD: i32 = 123;
+const IMPORT: i32 = 124;
+const EXPORT: i32 = 125;
 // 글자만 있는 칸: 카드 위 본문, 카드 위 설명, 카드 밖
 const LABEL: i32 = -1;
 const NOTE: i32 = -2;
@@ -104,7 +116,7 @@ const CARDS: [(i32, i32, i32, i32); 6] = [
     (RIGHT, 100, COL, 204),
     (RIGHT, 344, COL, 268),
     (RIGHT + 14, 136, COL - 28, 112),
-    (RIGHT + 14, 380, COL - 28, 180),
+    (RIGHT + 14, 380, COL - 28, 144),
 ];
 /// 카드 안에서 줄을 나누는 선의 y
 const DIVIDERS: [i32; 7] = [152, 204, 256, 308, 360, 508, 560];
@@ -236,6 +248,7 @@ unsafe fn build(hwnd: HWND, dpi: u32) {
     const STATIC: PCWSTR = w!("STATIC");
     const COMBO: PCWSTR = w!("COMBOBOX");
     const LIST: PCWSTR = w!("LISTBOX");
+    const EDIT: PCWSTR = w!("EDIT");
     let add = |class: PCWSTR, text: &str, style: i32, id: i32, x: i32, y: i32, w: i32, h: i32, f: usize| {
         if let Ok(c) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -295,11 +308,17 @@ unsafe fn build(hwnd: HWND, dpi: u32) {
     add(BUTTON, "추가", tab, APP_ADD, x + 192, 259, 64, 30, BODY);
     add(BUTTON, "삭제", tab, APP_REMOVE, x + 264, 259, 64, 30, BODY);
 
-    add(STATIC, "배운 단어", 0, OUTSIDE, RIGHT, 318, COL, 20, SECTION);
-    add(STATIC, "자주 쓰는 말과, 변환을 되돌려 그대로 둘 말입니다.", 0, NOTE, x, 356, w, 18, SMALL);
-    add(LIST, "", list, WORDS, x + 4, 384, w - 8, 172, BODY);
-    add(STATIC, "아직 없습니다", middle, WORDS_EMPTY, x + 4, 384, w - 8, 172, SMALL);
-    add(BUTTON, "모두 지우기", tab, WORD_CLEAR, x + 156, 571, 100, 30, BODY);
+    add(STATIC, "단어와 상용구", 0, OUTSIDE, RIGHT, 318, COL, 20, SECTION);
+    add(STATIC, "배운 말과 직접 넣은 말입니다. (ㅈㅅ → 죄송합니다)", 0, NOTE, x, 356, w, 18, SMALL);
+    add(LIST, "", list, WORDS, x + 4, 384, w - 8, 136, BODY);
+    add(STATIC, "아직 없습니다", middle, WORDS_EMPTY, x + 4, 384, w - 8, 136, SMALL);
+    let edit = tab | WS_BORDER.0 as i32 | ES_AUTOHSCROLL;
+    add(EDIT, "", edit, NEW_WORD, x, 533, 96, 28, BODY);
+    add(EDIT, "", edit, NEW_TEXT, x + 104, 533, 152, 28, BODY);
+    add(BUTTON, "추가", tab, WORD_ADD, x + 264, 532, 64, 30, BODY);
+    add(BUTTON, "가져오기", tab, IMPORT, x, 571, 76, 30, BODY);
+    add(BUTTON, "내보내기", tab, EXPORT, x + 80, 571, 76, 30, BODY);
+    add(BUTTON, "모두 지우기", tab, WORD_CLEAR, x + 160, 571, 100, 30, BODY);
     add(BUTTON, "삭제", tab, WORD_REMOVE, x + 264, 571, 64, 30, BODY);
 
     add(STATIC, "", right, MODEL, LEFT + 200, 28, 368, 18, SMALL);
@@ -310,6 +329,10 @@ unsafe fn build(hwnd: HWND, dpi: u32) {
     }
     let hint = HSTRING::from("앱 이름 (code.exe)");
     send(hwnd, APP_NAME, CB_SETCUEBANNER, 0, hint.as_ptr() as isize);
+    for (id, hint) in [(NEW_WORD, "단어·줄임말"), (NEW_TEXT, "풀어 쓸 글 (없어도 됨)")] {
+        let hint = HSTRING::from(hint);
+        send(hwnd, id, EM_SETCUEBANNER, 1, hint.as_ptr() as isize);
+    }
     for (_, label) in TOGGLE_KEYS {
         add_string(hwnd, TOGGLE_KEY, CB_ADDSTRING, label);
     }
@@ -449,7 +472,7 @@ unsafe fn draw_row(d: &DRAWITEMSTRUCT) {
     let inner = RECT { left: r.left + px(10, dpi), right: r.right - px(10, dpi), ..r };
     let (name, note) = row.split_once('\t').unwrap_or((&row, ""));
     text(dc, name, RECT { right: inner.right - px(110, dpi), ..inner }, BODY, TEXT, DT_LEFT);
-    text(dc, note, inner, SMALL, MUTED, DT_RIGHT);
+    text(dc, note, RECT { left: inner.right - px(106, dpi), ..inner }, SMALL, MUTED, DT_RIGHT);
 }
 
 unsafe fn send(hwnd: HWND, id: i32, msg: u32, wparam: usize, lparam: isize) -> isize {
@@ -497,11 +520,44 @@ unsafe fn row_text(list: HWND, i: usize) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len as usize]))
 }
 
-/// 선택한 줄의 첫 칸 (탭 앞)
+/// 선택한 줄
 unsafe fn selected(hwnd: HWND, id: i32) -> Option<String> {
     let i = usize::try_from(send(hwnd, id, LB_GETCURSEL, 0, 0)).ok()?;
-    let row = row_text(GetDlgItem(hwnd, id).ok()?, i)?;
-    row.split('\t').next().map(str::to_string)
+    row_text(GetDlgItem(hwnd, id).ok()?, i)
+}
+
+unsafe fn edit_text(hwnd: HWND, id: i32) -> String {
+    let mut buf = [0u16; 1001];
+    let n = GetDlgItemTextW(hwnd, id, &mut buf) as usize;
+    String::from_utf16_lossy(&buf[..n]).trim().to_string()
+}
+
+unsafe fn tell(hwnd: HWND, text: &str) {
+    MessageBoxW(hwnd, &HSTRING::from(text), w!("오롯 설정"), MB_OK | MB_ICONINFORMATION);
+}
+
+/// 저장하거나 열 파일을 고르게 한다
+unsafe fn ask_file(hwnd: HWND, save: bool) -> Option<PathBuf> {
+    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let mut path = [0u16; 1024];
+    if save {
+        for (d, s) in path.iter_mut().zip("오롯 단어와 설정.tsv".encode_utf16()) {
+            *d = s;
+        }
+    }
+    let mut ask = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd,
+        lpstrFilter: w!("오롯 파일 (*.tsv)\0*.tsv\0모든 파일\0*.*\0"),
+        lpstrFile: PWSTR(path.as_mut_ptr()),
+        nMaxFile: path.len() as u32,
+        lpstrDefExt: w!("tsv"),
+        Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | if save { OFN_OVERWRITEPROMPT } else { OFN_FILEMUSTEXIST },
+        ..Default::default()
+    };
+    let ok = if save { GetSaveFileNameW(&mut ask) } else { GetOpenFileNameW(&mut ask) };
+    let len = path.iter().position(|&c| c == 0)?;
+    ok.as_bool().then(|| OsString::from_wide(&path[..len]).into())
 }
 
 /// 현재 설정을 화면에 옮긴다. 트레이나 단축키로 바뀌었을 수 있어 창이 앞으로 올 때마다 부른다.
@@ -634,13 +690,40 @@ unsafe fn on_command(hwnd: HWND, id: i32, code: u32) {
             d.update(|c| c.excluded.retain(|a| *a != app));
         }
         (WORD_REMOVE, BN_CLICKED) => {
-            let Some(word) = selected(hwnd, WORDS) else { return };
-            d.forget(Some(&word));
+            let Some(row) = selected(hwnd, WORDS) else { return };
+            match row.split_once('\t') {
+                Some((key, note)) if note.starts_with(SNIPPET_MARK) => d.remove_snippet(key),
+                Some((word, _)) => d.forget(Some(word)),
+                None => return,
+            }
+        }
+        (WORD_ADD, BN_CLICKED) => {
+            if !d.add_word(&edit_text(hwnd, NEW_WORD), &edit_text(hwnd, NEW_TEXT)) {
+                tell(hwnd, "띄어쓰기와 숫자, 기호 없이 글자로만 된 낱말을 넣어 주세요.");
+                return;
+            }
+            for id in [NEW_WORD, NEW_TEXT] {
+                let _ = SetDlgItemTextW(hwnd, id, w!(""));
+            }
+        }
+        (EXPORT, BN_CLICKED) => {
+            let Some(path) = ask_file(hwnd, true) else { return };
+            tell(hwnd, match d.export(&path) {
+                Ok(()) => "내보냈습니다. 자주 쓴 말이 들어 있으니 다른 사람에게 주지 마세요.",
+                Err(_) => "파일을 쓰지 못했습니다.",
+            });
+        }
+        (IMPORT, BN_CLICKED) => {
+            let Some(path) = ask_file(hwnd, false) else { return };
+            let ok = d.import(&path);
+            refresh(hwnd);
+            tell(hwnd, if ok { "단어와 상용구를 더하고 설정을 바꿨습니다." } else { "오롯에서 내보낸 파일이 아닙니다." });
+            return;
         }
         (WORD_CLEAR, BN_CLICKED) => {
             let answer = MessageBoxW(
                 hwnd,
-                w!("배운 단어를 모두 지울까요? 되돌릴 수 없습니다."),
+                w!("배운 단어와 직접 넣은 단어를 모두 지울까요? 되돌릴 수 없습니다. 상용구는 남습니다."),
                 w!("오롯 설정"),
                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
             );

@@ -29,7 +29,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: i686-pc-windows-msvc
+          targets: i686-pc-windows-msvc, aarch64-pc-windows-msvc
 
       - name: Run unit tests
         run: cargo test -p orot-core -p orot-advisor -p orot-tsf
@@ -41,6 +41,10 @@ jobs:
           cargo build --release -p orot-tsf
           if ($LASTEXITCODE -ne 0) { throw "x64 build failed" }
           cargo build --release -p orot-tsf --lib --target i686-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "x86 build failed" }
+          cargo build --release -p orot-tsf --lib --bins --example win_typing --target aarch64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "ARM64 build failed" }
+          ./windows/build-arm64x.ps1
 
       - name: Verify DLL load, regsvr32, and Named Pipe daemon E2E on Windows
         shell: pwsh
@@ -137,3 +141,36 @@ jobs:
             target/release/orot_tsf.dll
             target/i686-pc-windows-msvc/release/orot_tsf.dll
             target/release/orot-daemon.exe
+
+      - name: Upload typing tests for ARM
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-typing
+          path: |
+            target/release/examples/win_typing.exe
+            target/i686-pc-windows-msvc/release/examples/win_typing.exe
+            target/aarch64-pc-windows-msvc/release/examples/win_typing.exe
+
+  # ARM 윈도우에 설치해 ARM, x64, x86 앱에서 모두 쳐 본다
+  arm64:
+    needs: build-windows
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: Install and type
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem orot-windows-x64 -Recurse -Filter *-setup.exe).FullName
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw "setup failed: $($p.ExitCode)" }
+          Get-ChildItem "$env:ProgramFiles\Orot" | Out-Host
+          Start-Sleep 3
+          if (-not (Get-Process orot-daemon)) { throw "daemon is not running" }
+          $failed = @()
+          foreach ($exe in Get-ChildItem win-typing -Recurse -Filter win_typing.exe) {
+            Write-Host "=== $($exe.FullName)"
+            & $exe.FullName 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { $failed += $exe.FullName }
+          }
+          if ($failed) { throw "typing failed: $($failed -join ', ')" }

@@ -190,6 +190,10 @@ impl Client {
         self.engine.advisor_mut().ask(&Request::OpenMenu);
     }
 
+    pub fn candidates(&mut self, text: &str) -> Vec<(String, String)> {
+        self.engine.advisor_mut().ask(&Request::Candidates { text: text.into() }).map_or(Vec::new(), |r| r.candidates)
+    }
+
     pub fn opts(&self) -> Opts {
         self.engine.advisor().opts
     }

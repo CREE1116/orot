@@ -92,7 +92,7 @@ bridge.activate(client: field)
 check("\(store.modelLoaded)", "true", "모델을 읽는다")
 
 run("두벌식", "안녕 pr을 ") { type("dkssud prdmf ") }
-run("조합 중 한자", "學校 ") { type("gkrry"); _ = open(); type("2"); type(" ") }
+run("조합 중 한자", "學校 ") { type("gkrry"); _ = open(); type("3"); type(" ") }
 run("조사는 남는다", "學校에서 ") { type("gkrrydptj"); _ = open(); _ = key(KeyCode.downArrow, ""); _ = key(KeyCode.returnKey, "\r"); type(" ") }
 run("ESC는 닫기만 한다", "학교 ") { type("gkrry"); _ = open(); _ = key(KeyCode.escape, "\u{1b}"); type(" ") }
 run("다른 키는 창을 닫고 이어 친다", "학교가 ") { type("gkrry"); _ = open(); type("rk ") }

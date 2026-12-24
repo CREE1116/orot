@@ -19,6 +19,7 @@ pub const VK_UP: u16 = 0x26;
 pub const VK_RIGHT: u16 = 0x27;
 pub const VK_DOWN: u16 = 0x28;
 pub const VK_DELETE: u16 = 0x2E;
+pub const VK_HANJA: u16 = 0x19;
 pub const VK_HANGUL: u16 = 0x15; // 한/영 키 (VK_KANA 동일)
 
 /// Shift/Ctrl/Alt/Win/Caps처럼 혼자 눌러서는 아무 일도 없어야 하는 키
