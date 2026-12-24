@@ -112,15 +112,15 @@ struct OrotSettingsView: View {
 
     @ViewBuilder private var inputPage: some View {
         HStack(spacing: 18) {
-            Text(store.sourceLabel)
+            Text(store.isKorean ? "한" : "A")
                 .font(Theme.orot(56))
-                .offset(y: Theme.orotDrop(store.sourceLabel, 56))
+                .offset(y: Theme.orotDrop(store.isKorean ? "한" : "A", 56))
                 .foregroundStyle(Theme.paper)
                 .frame(width: 76, height: 76)
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.ink))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Theme.orotText(store.source == .english ? "영문" : store.layouts & 3 == 3 ? store.source.title : "한글", 27)
+                Theme.orotText(store.isKorean ? "한국어" : "영어", 27)
                 Text(status).font(.system(size: 12.5)).foregroundStyle(store.modelLoaded ? Theme.soft : Theme.ribbon)
             }
             Spacer(minLength: 0)
@@ -142,7 +142,7 @@ struct OrotSettingsView: View {
             SwitchRow(title: "자동 한/영 전환", enabled: !store.manualMode,
                       isOn: binding({ store.autoLangSwitch }, { store.autoLangSwitch = $0 }))
             Rule()
-            SwitchRow(title: "두벌식 오타 교정", enabled: !store.manualMode && store.layouts & 1 != 0,
+            SwitchRow(title: "두벌식 오타 교정", enabled: !store.manualMode && !store.sebeolsik,
                       isOn: binding({ store.typoCorrection }, { store.typoCorrection = $0 }))
             Rule()
             SwitchRow(title: "자주 쓰는 단어 학습",
@@ -179,49 +179,16 @@ struct OrotSettingsView: View {
 
     @ViewBuilder private var keysPage: some View {
         PageTitle(title: "키보드")
-        let missing = InputSource.allCases.filter { !store.sources.contains($0) }
-        Card(title: "입력 소스") {
-            ForEach(store.sources, id: \.self) { source in
-                if source != store.sources.first { Rule() }
-                HStack(spacing: 12) {
-                    Text(source.badge).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
-                        .frame(width: 24, height: 24)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.wash))
-                        .accessibilityHidden(true)
-                    Text(source.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink)
-                    Spacer()
-                    // 영문과 마지막 한글 자판은 뺄 수 없다
-                    if source != .english, store.sources.count > 2 {
-                        RemoveButton(label: "\(source.title) 제거") { setLayout(source, false) }
-                    }
+        Card(title: "언어별 자판") {
+            Row(title: "한국어") {
+                Picker("한국어 자판", selection: binding({ store.sebeolsik }, { store.sebeolsik = $0 })) {
+                    Text("두벌식").tag(false)
+                    Text("세벌식 최종").tag(true)
                 }
-                .padding(.horizontal, 14).frame(minHeight: 44)
+                .labelsHidden().fixedSize()
             }
-            if !missing.isEmpty {
-                Rule()
-                HStack {
-                    Spacer()
-                    ForEach(missing, id: \.self) { source in
-                        Button("\(source.title) 추가") { setLayout(source, true) }.buttonStyle(InkButton())
-                    }
-                }
-                .padding(.horizontal, 14).padding(.vertical, 8)
-            }
-        }
-        Card(title: "전환") {
-            Row(title: "한/영 키") {
-                Text(store.sources.map(\.title).joined(separator: " → ")).font(.system(size: 12.5)).foregroundStyle(Theme.soft)
-            }
-            if store.layouts & 3 == 3 {
-                Rule()
-                Row(title: "자동 전환 한글 자판") {
-                    Picker("자동 전환 한글 자판", selection: binding({ store.layouts & 4 != 0 }, { store.setLayout(4, $0) })) {
-                        Text("두벌식").tag(false)
-                        Text("세벌식 최종").tag(true)
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                }
-            }
+            Rule()
+            Row(title: "영어") { Text("QWERTY").font(.system(size: 13)).foregroundStyle(Theme.soft) }
         }
         Card {
             SwitchRow(title: "⌥Return으로 한자·기호 변환",
@@ -234,16 +201,11 @@ struct OrotSettingsView: View {
         Card(title: "Caps Lock") {
             SwitchRow(title: "길게 눌러 대문자 고정", isOn: binding({ store.capsLockLongPress }, { store.capsLockLongPress = $0 }))
             Rule()
-            SwitchRow(title: "쌍자음 입력", enabled: store.layouts & 1 != 0,
+            SwitchRow(title: "쌍자음 입력", enabled: !store.sebeolsik,
                       isOn: binding({ store.capsLockDoubleJamo }, { store.capsLockDoubleJamo = $0 }))
             Rule()
             Row(title: "macOS 키보드 설정") { Button("열기") { openKeyboardSettings() }.buttonStyle(InkButton()) }
         }
-    }
-
-    private func setLayout(_ source: InputSource, _ on: Bool) {
-        store.setLayout(source.bit, on)
-        StatusBarController.shared.updateIcon(korean: store.isKorean)
     }
 
     // MARK: 앱

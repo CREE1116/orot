@@ -95,8 +95,7 @@ final class EngineBridge {
             settings.electronOneSyllableSafe
         )
         orot_engine_set_learning(handle, settings.learnWords)
-        orot_engine_set_layouts(handle, UInt8(settings.layouts & 7))
-        syncModeUI(mode: orot_engine_get_mode(handle))
+        orot_engine_set_layout(handle, settings.sebeolsik ? 1 : 0)
     }
 
     deinit {
@@ -333,12 +332,6 @@ final class EngineBridge {
         savePersonal(force: true)
     }
 
-    func select(_ source: InputSource) {
-        lastLangSwitchTime = nil
-        let res = orot_engine_select_source(handle, source.rawValue)
-        _ = apply(res, to: nil)
-    }
-
     func setMode(_ modeID: String, client: IMKTextInput?) {
         lastLangSwitchTime = nil
         let mode: UInt8 = (modeID == OrotModeID.roman) ? UInt8(OROT_MODE_ENGLISH) : UInt8(OROT_MODE_KOREAN)
@@ -433,8 +426,7 @@ final class EngineBridge {
         // Caps Lock 켜짐 시: 영어는 대문자, 한글은 옵션에 따라 쌍자음·쌍모음
         let capsOn = event.modifierFlags.contains(.capsLock)
         let isKorean = orot_engine_get_mode(handle) == UInt8(OROT_MODE_KOREAN)
-        let sebeolsik = orot_engine_get_layout(handle) == InputSource.sebeolsik.rawValue
-        let upperOrDouble = shift || (capsOn && (!isKorean || (settings.capsLockDoubleJamo && !sebeolsik)))
+        let upperOrDouble = shift || (capsOn && (!isKorean || (settings.capsLockDoubleJamo && !settings.sebeolsik)))
         let kc = event.keyCode
 
         // 1. QWERTY 알파벳 키
@@ -497,7 +489,7 @@ final class EngineBridge {
         // 3. 숫자·문장부호 등 출력 가능한 단일 문자
         if let chars = event.characters, chars.unicodeScalars.count == 1,
            let scalar = chars.unicodeScalars.first, scalar.value >= 0x21 && scalar.value != 0x7F {
-            if sebeolsik {
+            if settings.sebeolsik {
                 if settings.isActiveAppPassthrough && !isKorean && lastMarkedText.isEmpty {
                     return false
                 }
@@ -602,8 +594,8 @@ final class EngineBridge {
         let isDoubleTap = useDoubleTap && (lastLangSwitchTime.map { now - $0 <= doubleTapWindow } ?? false)
 
         // 짧은 누름은 즉시 한/영 전환 (체감 지연 0)
-        // 빠르게 2번 누르면 직전 전환을 되돌리면서 자동/수동 모드가 전환된다.
-        let res = isDoubleTap ? orot_engine_revert_lang_switch(handle) : orot_engine_handle_key(handle, UInt8(OROT_KEY_LANG_SWITCH), 0, false)
+        // 빠르게 2번 누르면 직전 전환이 원래 언어로 되돌아오면서 자동/수동 모드가 전환된다.
+        let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_LANG_SWITCH), 0, false)
         let consumed = apply(res, to: client, src: isDoubleTap ? "caps_double" : "caps", key: "F19")
 
         if isDoubleTap {
@@ -716,9 +708,6 @@ final class EngineBridge {
         let korean = (mode == UInt8(OROT_MODE_KOREAN))
         if settings.isKorean != korean {
             settings.isKorean = korean
-        }
-        if let layout = InputSource(rawValue: orot_engine_get_layout(handle)), settings.layout != layout {
-            settings.layout = layout
         }
         StatusBarController.shared.updateIcon(korean: korean)
     }

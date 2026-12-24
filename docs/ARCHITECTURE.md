@@ -79,6 +79,8 @@ OS 키 이벤트
 1. **단일 입력 소스 고정 (`local.inputmethod.orot.hangul`)**:
    - 시스템의 영문 입력 소스(`roman`)는 `tsInputModeIsVisibleKey = false`로 숨깁니다.
    - `OrotController.setValue(_:forTag:client:)`는 반드시 **no-op**으로 유지해야 합니다. 그렇지 않으면 Spotlight 등이 포커스를 바꿀 때 영문 모드를 한글로 덮어씁니다.
+   - 한/영 키를 직접 받는 것은 맥의 전환이 늦거나 빠지는 것을 막기 위해서입니다. 전환을 시스템 입력 소스에 맡기지 않습니다.
+   - 한/영은 언어만 바꿉니다. 자판은 언어마다 설정에서 정해 두며(한국어는 두벌식·세벌식 최종, 영어는 QWERTY) 키로 오가지 않습니다.
 2. **IMK `replacementRange`**:
    - 항상 `NSRange(location: NSNotFound, length: NSNotFound)`를 사용합니다.
 3. **포커스 전환 시 `nil` 클라이언트 방어**:

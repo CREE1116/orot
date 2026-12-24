@@ -21,7 +21,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use orot_core::{EngineOutput, KeyEvent, Layout, Mode};
+use orot_core::{EngineOutput, KeyEvent, Mode};
 use windows::core::{implement, w, AsImpl, Interface, BSTR, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     BOOL, CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_INVALIDARG, HMODULE, HWND, LPARAM, MAX_PATH, POINT, RECT,
@@ -543,7 +543,8 @@ impl OrotTextService {
         }
         if !composing.is_empty() {
             self.client.borrow_mut().engine().replace_composition(&text);
-            self.indicator.show(self.client.borrow().label());
+            let mode = self.client.borrow_mut().engine().mode();
+            self.indicator.show(mode);
         }
         if self.is_single(ctx) {
             let mode = self.client.borrow_mut().engine().mode();
@@ -593,7 +594,7 @@ impl OrotTextService {
             let mut client = self.client.borrow_mut();
             let opts = client.opts();
             let korean = client.engine().mode() == Mode::Korean;
-            map_windows_key(vk, lparam.0, shift, caps, korean, opts.caps_double, translated, client.engine().layout() == Layout::Sebeolsik)
+            map_windows_key(vk, lparam.0, shift, caps, korean, opts.caps_double, translated, opts.sebeolsik)
                 .map(|e| client.engine().resolve(e))
         }
     }
@@ -641,8 +642,8 @@ impl OrotTextService {
         }
         // 조합 밖의 경계 키는 앱이 직접 받지만(터미널 호환), 엔진도 알아야 한다: ESC 영문 전환, 줄바꿈, `/`
         self.boundary_moved(event);
-        self.client.borrow_mut().handle_key(event);
-        self.indicator.show(self.client.borrow().label());
+        let mode = self.client.borrow_mut().handle_key(event).mode;
+        self.indicator.show(mode);
         false
     }
 
@@ -704,7 +705,7 @@ impl OrotTextService {
         }
         self.boundary_moved(event);
         let out = self.client.borrow_mut().handle_key(event);
-        self.indicator.show(self.client.borrow().label());
+        self.indicator.show(out.mode);
         let consumed = out.consume_key;
         if self.is_single(ctx) {
             return self.key_down_single(sink, ctx, wparam, lparam, out);

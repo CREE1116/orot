@@ -1,6 +1,6 @@
 //! 앱 프로세스 안에서 도는 입력 엔진. 데몬이 없어도 두벌식과 한/영 전환은 여기서 끝난다.
 
-use crate::protocol::{decode_response, encode_request, with_layout, Opts, Request, Response, ToggleKey, MAX_MSG};
+use crate::protocol::{decode_response, encode_request, Opts, Request, Response, ToggleKey, MAX_MSG};
 use orot_core::{
     Advisor, AdvisorContext, AppProfile, EngineOutput, Feedback, KeyEvent, KeyStroke, Layout, Mode, OrotEngine, Suggestion,
 };
@@ -39,7 +39,6 @@ pub struct RemoteAdvisor {
     /// 연달아 답을 받지 못한 횟수
     fails: u32,
     asked_at: Option<Instant>,
-    layout: Layout,
 }
 
 impl RemoteAdvisor {
@@ -51,7 +50,7 @@ impl RemoteAdvisor {
         if !self.reachable() {
             return None;
         }
-        let line = with_layout(self.layout, &encode_request(req));
+        let line = encode_request(req);
         if line.len() > MAX_MSG {
             return None;
         }
@@ -95,10 +94,6 @@ impl RemoteAdvisor {
 }
 
 impl Advisor for RemoteAdvisor {
-    fn set_layout(&mut self, layout: Layout) {
-        self.layout = layout;
-    }
-
     fn wants_english_preedit(&self) -> bool {
         self.active() && !self.opts.excluded
     }
@@ -185,7 +180,6 @@ impl Client {
                 down_since: None,
                 fails: 0,
                 asked_at: None,
-                layout: Layout::default(),
             }),
             last_lang_switch: None,
         }
@@ -214,17 +208,6 @@ impl Client {
         self.engine.advisor_mut().ask(&Request::Candidates { text: text.into() }).map_or(Vec::new(), |r| r.candidates)
     }
 
-    /// 작업 표시줄에 보일 글자. 한글 자판을 둘 다 쓰면 어느 쪽인지 알린다.
-    pub fn label(&self) -> &'static str {
-        let l = self.opts().layouts;
-        match (self.engine.mode(), self.engine.layout()) {
-            (Mode::English, _) => "A",
-            _ if !(l.dubeolsik && l.sebeolsik) => "가",
-            (_, Layout::Dubeolsik) => "두",
-            (_, Layout::Sebeolsik) => "세",
-        }
-    }
-
     pub fn opts(&self) -> Opts {
         self.engine.advisor().opts
     }
@@ -247,7 +230,7 @@ impl Client {
         self.engine.set_esc_to_english(esc);
         // 조합 중이면 다음 낱말부터 바꾼다
         if !self.engine.is_composing() {
-            self.engine.set_layouts(self.opts().layouts);
+            self.engine.set_layout(Layout::from_u8(self.opts().sebeolsik as u8));
         }
     }
 
@@ -267,12 +250,10 @@ impl Client {
             (event == KeyEvent::LangSwitch && !double_tap).then(Instant::now);
 
         // 모드부터 바꾸고 나서 데몬에 알린다
-        let mut out = if double_tap {
+        let mut out = self.engine.handle_key(event);
+        if double_tap {
             self.toggle_manual();
-            self.engine.revert_lang_switch() // 첫 번째 누름이 바꾼 입력 소스를 되돌린다
-        } else {
-            self.engine.handle_key(event)
-        };
+        }
         // 확정은 이미 동기적으로 끝났으므로 Tab은 앱으로 보낸다 (macOS만 재전송이 필요하다)
         if event == KeyEvent::Tab {
             out.consume_key = false;
@@ -286,7 +267,7 @@ impl Client {
 mod tests {
     use super::*;
     use crate::protocol::{decode_request, encode_response};
-    use orot_core::{Layouts, SuggestionReason};
+    use orot_core::SuggestionReason;
     use std::cell::Cell;
 
     fn letters(c: &mut Client, s: &str) {
@@ -454,7 +435,7 @@ mod tests {
     #[test]
     fn a_word_after_a_pause_starts_with_current_settings() {
         fn call(_: &str) -> Option<String> {
-            let opts = Opts { layouts: Layouts::only(Layout::Sebeolsik), ..Opts::default() };
+            let opts = Opts { sebeolsik: true, ..Opts::default() };
             Some(crate::protocol::encode_response(&Response { opts, ..Response::default() }))
         }
         let mut c = Client::new(call);

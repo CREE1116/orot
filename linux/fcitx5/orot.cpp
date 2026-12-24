@@ -56,9 +56,7 @@ FCITX_CONFIGURATION(
                             "수동 모드 (한/영 키 2연타로 전환)", false};
     Option<bool> autoSwitch{this, "AutoSwitch", "자동 한/영 전환", true};
     Option<bool> typoFix{this, "TypoFix", "두벌식 오타 교정", true};
-    Option<bool> dubeolsik{this, "Dubeolsik", "입력 소스: 두벌식", true};
-    Option<bool> sebeolsik{this, "Sebeolsik", "입력 소스: 세벌식 최종", false};
-    Option<bool> autoSebeolsik{this, "AutoSebeolsik", "자동 전환 한글 자판: 세벌식 최종", false};
+    Option<bool> sebeolsik{this, "Sebeolsik", "한국어 자판을 세벌식 최종으로", false};
     Option<bool> learnWords{this, "LearnWords",
                             "자주 쓰는 말 배우기 (이 컴퓨터에만 저장)", true};
     Option<bool> escToEnglish{this, "EscToEnglish", "ESC로 영문 전환", true};
@@ -205,10 +203,7 @@ public:
 
     // 전환할 때 뜨는 알림에 "오롯 (한글)"처럼 붙는다
     std::string subMode(const InputMethodEntry &, InputContext &) override {
-        return std::string(!korean()       ? "영문"
-                           : !bothLayouts() ? "한글"
-                           : sebeolsik()    ? "세벌식"
-                                            : "두벌식") + (*config_.manualMode ? " · 수동" : "");
+        return std::string(korean() ? "한글" : "영문") + (*config_.manualMode ? " · 수동" : "");
     }
 
 private:
@@ -217,19 +212,14 @@ private:
     };
 
     bool korean() const { return orot_engine_get_mode(engine_.get()) == OROT_MODE_KOREAN; }
-    bool sebeolsik() const { return orot_engine_get_layout(engine_.get()) == 1; }
-    bool bothLayouts() const { return *config_.dubeolsik && *config_.sebeolsik; }
-    std::string modeLabel() const {
-        return !korean() ? "A" : !bothLayouts() ? "한" : sebeolsik() ? "세" : "두";
-    }
+    std::string modeLabel() const { return korean() ? "한" : "A"; }
 
     void applyConfig() {
         const bool manual = *config_.manualMode;
         orot_engine_set_ml_options(engine_.get(), !manual && *config_.autoSwitch,
                                    !manual && *config_.typoFix, false);
         orot_engine_set_learning(engine_.get(), *config_.learnWords);
-        orot_engine_set_layouts(engine_.get(), *config_.dubeolsik | *config_.sebeolsik << 1 |
-                                                   *config_.autoSebeolsik << 2);
+        orot_engine_set_layout(engine_.get(), *config_.sebeolsik ? 1 : 0);
         orot_engine_set_esc_to_english(engine_.get(), *config_.escToEnglish);
     }
 
@@ -241,10 +231,8 @@ private:
         const auto now = Clock::now();
         const bool doubleTap = now - lastSwitch_ <= kDoubleTap;
         lastSwitch_ = doubleTap ? Clock::time_point{} : now;
-        if (!doubleTap) {
-            press(ic, OROT_KEY_LANG_SWITCH);
-        } else {
-            apply(ic, orot_engine_revert_lang_switch(engine_.get()));
+        press(ic, OROT_KEY_LANG_SWITCH);
+        if (doubleTap) {
             config_.manualMode.setValue(!*config_.manualMode);
             safeSaveAsIni(config_, "conf/orot.conf");
             applyConfig();
@@ -264,7 +252,7 @@ private:
             const uint32_t lower = Key::keySymToUnicode(sym) | 0x20;
             return press(ic, OROT_KEY_LETTER, lower,
                          shift || (key.states().test(KeyState::CapsLock) &&
-                                  !(sebeolsik() && korean())));
+                                  !(*config_.sebeolsik && korean())));
         }
         if (*config_.backtickInKorean && korean() &&
             (sym == FcitxKey_grave || sym == FcitxKey_asciitilde)) {
@@ -291,7 +279,7 @@ private:
         const uint32_t ch = Key::keySymToUnicode(sym);
         if (ch >= 0x21 && ch != 0x7f) {
             // 숫자 키패드는 세벌식에서도 숫자다
-            const bool pad = sebeolsik() && key.isKeyPad();
+            const bool pad = *config_.sebeolsik && key.isKeyPad();
             return press(ic, pad ? OROT_KEY_FORCED_PUNCT : OROT_KEY_PUNCT, ch);
         }
         needsContext_ = true;

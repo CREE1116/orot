@@ -63,17 +63,6 @@ try {
   Click 119
   Check ((Ini) -match "learn_words=1") "다시 켤 수 있다"
   Click 131
-  Check (-not [W]::IsWindowEnabled([W]::GetDlgItem($win, 127))) "하나뿐인 한글 자판은 뺄 수 없다"
-  Click 120
-  Check ((Ini) -match "(?m)^dubeolsik=1\s+sebeolsik=1") "세벌식을 두벌식 옆에 추가한다"
-  Check ([W]::IsWindowEnabled([W]::GetDlgItem($win, 128))) "둘 다 쓰면 자동 전환 자판을 고를 수 있다"
-  Shoot ($Shot -replace "\.png$", "-layouts.png")
-  Click 127
-  Check ((Ini) -match "(?m)^dubeolsik=0\s+sebeolsik=1") "두벌식을 뺀다"
-  Check (-not [W]::IsWindowEnabled([W]::GetDlgItem($win, 103))) "세벌식에서는 두벌식 오타 교정이 비활성"
-  Click 127
-  Click 120
-  Check ((Ini) -match "(?m)^dubeolsik=1\s+sebeolsik=0") "두벌식으로 돌아온다"
 
   Click 133
   [void][W]::SetText([W]::GetDlgItem($win, 109), 0xC, [IntPtr]::Zero, "C:\Apps\Code.exe")

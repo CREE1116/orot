@@ -32,7 +32,7 @@ function Daemon($ini) {
 $realAppData = $env:APPDATA
 $env:APPDATA = "$work\appdata" # 쓰던 설정을 건드리지 않는다
 try {
-  Daemon "dubeolsik=0`nsebeolsik=1`n"
+  Daemon "sebeolsik=1`n"
   if (-not (Run "$x64\examples\win_typing.exe" "sebeolsik")) { $failed += "sebeolsik" }
   Daemon ""
   foreach ($dir in $x64, $x86) {

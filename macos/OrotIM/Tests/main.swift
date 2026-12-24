@@ -120,16 +120,25 @@ run("가져온 상용구", "죄송합니다 ") { type("wt ") }
 try! "아무 글".write(to: file, atomically: true, encoding: .utf8)
 check("\(bridge.importPersonal(from: file))", "false", "다른 파일은 받지 않는다")
 
-store.layouts = 2
+store.sebeolsik = true
 run("세벌식", "안녕 카 github에서 ") { type("jfshea 0f githubjcnt ") }
-store.layouts = 3
-bridge.select(.dubeolsik)
-check(store.sources.map(\.badge).joined(), "두세A", "입력 소스 목록")
-for (source, keys) in [(InputSource.sebeolsik, "jfshea "), (.english, "hello "), (.dubeolsik, "dkssud ")] {
+store.sebeolsik = false
+// 한/영은 언어만 바꾸고 자판은 그대로다. 연타해도 빠지지 않는다
+store.sebeolsik = true
+var before = store.isKorean, missed = 0
+for _ in 0..<201 {
     _ = key(KeyCode.f19, "")
-    check("\(store.source) \(store.sourceLabel)", "\(source) \(source.badge)", "한/영 키로 다음 입력 소스")
-    run("\(source.title)로 친다", source == .english ? "hello " : "안녕 ", korean: source != .english) { type(keys) }
+    if store.isKorean == before { missed += 1 }
+    before = store.isKorean
 }
+check("\(missed) \(store.sebeolsik)", "0 true", "연타에서 빠진 한/영")
+store.manualMode = false
+for korean in [true, false, true] {
+    if store.isKorean != korean { _ = key(KeyCode.f19, "") }
+    run(korean ? "한국어는 세벌식" : "영어는 QWERTY", korean ? "안녕 " : "hello ", korean: korean) { type(korean ? "jfshea " : "hello ") }
+}
+store.sebeolsik = false
+run("두벌식으로 돌린다", "안녕 ") { type("dkssud ") }
 CTFontManagerRegisterFontsForURL(Bundle.main.url(forResource: "OrotSebeol-Serif", withExtension: "ttf")! as CFURL, .process, nil)
 let nav = SettingsNav()
 let words = LearnedWordsState()

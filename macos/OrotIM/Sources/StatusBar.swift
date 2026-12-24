@@ -38,7 +38,7 @@ final class StatusBarController: NSObject {
     func updateIcon(korean: Bool) {
         DispatchQueue.main.async { [weak self] in
             guard let self, let btn = self.statusItem?.button else { return }
-            let label = self.store.sourceLabel
+            let label = korean ? "한" : "A"
             switch self.store.menuBarStyle {
             case "outline":
                 btn.title = ""
@@ -142,9 +142,9 @@ final class StatusBarController: NSObject {
         guard let item = statusItem else { return }
         let menu = NSMenu(title: "오롯")
 
-        for source in store.sources {
-            let item = makeToggle(source.title, on: store.source == source, action: #selector(selectSource(_:)))
-            item.tag = Int(source.rawValue)
+        for (title, korean) in [("한국어", true), ("영어", false)] {
+            let item = makeToggle(title, on: store.isKorean == korean, action: #selector(selectLanguage(_:)))
+            item.representedObject = korean ? OrotModeID.hangul : OrotModeID.roman
             menu.addItem(item)
         }
         menu.addItem(.separator())
@@ -246,8 +246,8 @@ final class StatusBarController: NSObject {
         UpdateChecker.shared.applyModelUpdateAndNotify()
     }
 
-    @objc private func selectSource(_ item: NSMenuItem) {
-        InputSource(rawValue: UInt8(item.tag)).map(EngineBridge.shared.select)
+    @objc private func selectLanguage(_ item: NSMenuItem) {
+        (item.representedObject as? String).map { EngineBridge.shared.setMode($0, client: nil) }
     }
 
     @objc private func toggleAutoMode() {

@@ -51,7 +51,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::update::{self, State};
 use crate::{exe_name, tray_icon, SNIPPET_MARK, TRAY};
-use orot_core::Layout;
 use orot_tsf::protocol::ToggleKey;
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -117,8 +116,6 @@ const WORD_ADD: i32 = 123;
 const IMPORT: i32 = 124;
 const EXPORT: i32 = 125;
 const APP_PICK: i32 = 126;
-const DUBEOLSIK: i32 = 127;
-const AUTO_LAYOUT: i32 = 128;
 /// 왼쪽 목록의 첫 번호. 쪽 번호를 더한다.
 const NAV: i32 = 130;
 // 글자만 있는 칸: 카드 위, 카드 밖
@@ -140,8 +137,8 @@ const TOGGLES: [(i32, usize, i32, &str); 6] = [
     (AUTO_SWITCH, INPUT, 126, "자동 한/영 전환"),
     (TYPO_FIX, INPUT, 172, "두벌식 오타 교정"),
     (LEARN_WORDS, INPUT, 218, "자주 쓰는 단어 학습"),
-    (ESC_ENGLISH, KEYS, 296, "ESC로 영문 전환"),
-    (CAPS_DOUBLE, KEYS, 342, "Caps Lock으로 쌍자음 입력"),
+    (ESC_ENGLISH, KEYS, 126, "ESC로 영문 전환"),
+    (CAPS_DOUBLE, KEYS, 172, "Caps Lock으로 쌍자음 입력"),
 ];
 const WIDTH: i32 = 740;
 const HEIGHT: i32 = 540;
@@ -150,12 +147,10 @@ const LEFT: i32 = SIDE_W + 28;
 const COL: i32 = WIDTH - LEFT - 28;
 const ROW: i32 = 46;
 /// 카드 (쪽, y, 높이)
-const CARDS: [(usize, i32, i32); 10] = [
+const CARDS: [(usize, i32, i32); 8] = [
     (INPUT, 80, ROW * 4),
     (INPUT, 316, ROW * 2),
     (KEYS, 80, ROW * 3),
-    (KEYS, 234, ROW),
-    (KEYS, 296, ROW * 2),
     (WORD, 80, 58),
     (WORD, 152, 312),
     (APP, 80, 58),
@@ -163,9 +158,7 @@ const CARDS: [(usize, i32, i32); 10] = [
     (GENERAL, 80, 58),
 ];
 /// 카드 안에서 줄을 나누는 선 (쪽, y)
-const DIVIDERS: [(usize, i32); 7] =
-    [(INPUT, 126), (INPUT, 172), (INPUT, 218), (INPUT, 362), (KEYS, 126), (KEYS, 172), (KEYS, 342)];
-const LAYOUTS: [&str; 2] = ["두벌식", "세벌식 최종"];
+const DIVIDERS: [(usize, i32); 6] = [(INPUT, 126), (INPUT, 172), (INPUT, 218), (INPUT, 362), (KEYS, 126), (KEYS, 172)];
 /// 글자를 치는 칸 (쪽, 번호, x, 너비, 안내)
 const EDITS: [(usize, i32, i32, i32, &str); 3] = [
     (WORD, NEW_WORD, LEFT + 14, 150, "단어"),
@@ -173,6 +166,7 @@ const EDITS: [(usize, i32, i32, i32, &str); 3] = [
     (APP, APP_NAME, LEFT + 14, 276, "code.exe"),
 ];
 
+const LAYOUTS: [&str; 2] = ["두벌식", "세벌식 최종"];
 const TOGGLE_KEYS: [(ToggleKey, &str); 3] = [
     (ToggleKey::DoubleTap, "한/영 2연타"),
     (ToggleKey::Ctrl, "Ctrl + 한/영"),
@@ -373,15 +367,8 @@ unsafe fn build(hwnd: HWND, dpi: u32) {
         add(INPUT, BUTTON, "", tab, id, (end - 150, y + 8, 150, 30), BODY);
     }
 
-    for (i, (id, title)) in [(DUBEOLSIK, LAYOUTS[0]), (SEBEOLSIK, LAYOUTS[1]), (LABEL, "영문 QWERTY")].into_iter().enumerate() {
-        let y = 80 + ROW * i as i32;
-        add(KEYS, STATIC, title, 0, LABEL, (LEFT + 16, y + 13, 200, 20), BODY);
-        if id != LABEL {
-            add(KEYS, BUTTON, "", tab, id, (end - 64, y + 8, 64, 30), BODY);
-        }
-    }
-    add(KEYS, STATIC, "자동 전환 한글 자판", 0, LABEL, (LEFT + 16, 247, 200, 20), BODY);
-    add(KEYS, BUTTON, "", tab, AUTO_LAYOUT, (end - 150, 242, 150, 30), BODY);
+    add(KEYS, STATIC, "한국어 자판", 0, LABEL, (LEFT + 16, 93, 200, 20), BODY);
+    add(KEYS, BUTTON, "", tab, SEBEOLSIK, (end - 150, 88, 150, 30), BODY);
 
     for (page, id, x, w, hint) in EDITS {
         add(page, EDIT, "", tab | ES_AUTOHSCROLL, id, (x + 10, 99, w - 20, 20), BODY);
@@ -554,7 +541,7 @@ unsafe fn draw_button(n: &NMCUSTOMDRAW) {
         text(dc, &label, r, SECTION, c(PAPER), DT_CENTER);
     } else {
         round_rect(dc, r, px(7, dpi), Some(if hot { c(WASH) } else { c(FIELD) }), Some((c(LINE), px(1, dpi))));
-        if matches!(id, TOGGLE_KEY | DOUBLE_TAP | APP_PICK | AUTO_LAYOUT) {
+        if matches!(id, TOGGLE_KEY | DOUBLE_TAP | APP_PICK | SEBEOLSIK) {
             text(dc, &label, inset(12), BODY, ink(c(INK)), DT_LEFT);
             text(dc, "▾", inset(10), BODY, ink(c(FAINT)), DT_RIGHT);
         } else {
@@ -708,14 +695,8 @@ unsafe fn refresh(hwnd: HWND) {
         send(hwnd, id, BM_SETCHECK, on as usize, 0);
     }
     enable(hwnd, AUTO_SWITCH, !o.manual_mode);
-    enable(hwnd, TYPO_FIX, !o.manual_mode && o.layouts.has(Layout::Dubeolsik));
-    enable(hwnd, CAPS_DOUBLE, o.layouts.has(Layout::Dubeolsik));
-    // 마지막 한글 자판은 뺄 수 없다
-    let both = o.layouts.has(Layout::Dubeolsik) && o.layouts.has(Layout::Sebeolsik);
-    enable(hwnd, DUBEOLSIK, both || !o.layouts.has(Layout::Dubeolsik));
-    enable(hwnd, SEBEOLSIK, both || !o.layouts.has(Layout::Sebeolsik));
-    enable(hwnd, AUTO_LAYOUT, both);
-    let add = |l| if o.layouts.has(l) { "제거" } else { "추가" }.to_string();
+    enable(hwnd, TYPO_FIX, !o.manual_mode && !o.sebeolsik);
+    enable(hwnd, CAPS_DOUBLE, !o.sebeolsik);
     enable(hwnd, DOUBLE_TAP, o.toggle_key == ToggleKey::DoubleTap);
     let key = TOGGLE_KEYS.iter().find(|(k, _)| *k == o.toggle_key).unwrap_or(&TOGGLE_KEYS[0]).1;
     let speed = format!("{}ms", o.double_tap_ms);
@@ -740,15 +721,7 @@ unsafe fn refresh(hwnd: HWND) {
         State::Installing => (version, "내려받는 중…".into(), false),
         State::Failed(why) => (why.to_string(), "다시 시도".into(), true),
     };
-    for (id, label) in [
-        (MODEL, status),
-        (UPDATE, action),
-        (TOGGLE_KEY, key.into()),
-        (DOUBLE_TAP, speed),
-        (DUBEOLSIK, add(Layout::Dubeolsik)),
-        (SEBEOLSIK, add(Layout::Sebeolsik)),
-        (AUTO_LAYOUT, LAYOUTS[o.layouts.auto() as usize].into()),
-    ] {
+    for (id, label) in [(MODEL, status), (UPDATE, action), (TOGGLE_KEY, key.into()), (DOUBLE_TAP, speed), (SEBEOLSIK, LAYOUTS[o.sebeolsik as usize].into())] {
         if let Ok(c) = GetDlgItem(hwnd, id) {
             let _ = SetWindowTextW(c, &HSTRING::from(label));
         }
@@ -798,11 +771,9 @@ unsafe fn on_command(hwnd: HWND, id: i32, code: u32) {
         (LEARN_WORDS, BN_CLICKED) => d.update(|c| c.opts.learn_words = checked()),
         (ESC_ENGLISH, BN_CLICKED) => d.update(|c| c.opts.esc_to_english = checked()),
         (CAPS_DOUBLE, BN_CLICKED) => d.update(|c| c.opts.caps_double = checked()),
-        (DUBEOLSIK, BN_CLICKED) => d.update(|c| c.opts.layouts.dubeolsik ^= true),
-        (SEBEOLSIK, BN_CLICKED) => d.update(|c| c.opts.layouts.sebeolsik ^= true),
-        (AUTO_LAYOUT, BN_CLICKED) => {
+        (SEBEOLSIK, BN_CLICKED) => {
             let Some(i) = pick(hwnd, id, LAYOUTS) else { return };
-            d.update(|c| c.opts.layouts.auto_sebeolsik = i == 1);
+            d.update(|c| c.opts.sebeolsik = i == 1);
         }
         (TOGGLE_KEY, BN_CLICKED) => {
             let Some(i) = pick(hwnd, id, TOGGLE_KEYS.map(|k| k.1)) else { return };

@@ -4,7 +4,7 @@ use crate::advisor::{
 use crate::composer::{compose_hangul_keys, HangulComposer};
 use crate::diag::DiagRing;
 use crate::key::{AppProfile, KeyEvent, KeyStroke, Mode};
-use crate::layout::{Layout, Layouts};
+use crate::layout::Layout;
 use std::collections::VecDeque;
 
 const MAX_PREV_WORDS: usize = 4;
@@ -56,8 +56,7 @@ pub struct OrotEngine<A: Advisor = NoopAdvisor> {
     /// 확정한 말을 지우는 중이면, 그 말과 띄어쓰기를 다 지우기까지 남은 글자 수
     erase_left: Option<isize>,
     /// Caps Lock 길게 누르기(0.5초) 시 직전 한/영 전환을 되돌리기 위한 스냅샷
-    lang_switch_undo: Option<(Mode, Layout, bool, Option<String>, Option<(SuggestionReason, Mode)>)>,
-    layouts: Layouts,
+    lang_switch_undo: Option<(Mode, bool, Option<String>, Option<(SuggestionReason, Mode)>)>,
     /// ESC 누르면 영문 전환 여부
     esc_to_english: bool,
     advisor: A,
@@ -96,7 +95,6 @@ impl<A: Advisor> OrotEngine<A> {
             glued: false,
             erase_left: None,
             lang_switch_undo: None,
-            layouts: Layouts::default(),
             esc_to_english: true,
             advisor,
             diag: DiagRing::new(),
@@ -115,44 +113,15 @@ impl<A: Advisor> OrotEngine<A> {
         self.app_profile = profile;
     }
 
-    /// 지금 한글 자판. 영문이면 자동 전환이 쓸 자판이다.
-    pub fn layout(&self) -> Layout {
-        self.composer.layout()
-    }
-
-    /// 한글 자판을 이것 하나만 쓴다.
+    /// 한글 자판을 바꾼다. 조합 중이던 글자는 옛 자판으로 확정해 돌려준다.
     pub fn set_layout(&mut self, layout: Layout) -> Option<EngineOutput> {
-        self.set_layouts(Layouts::only(layout))
-    }
-
-    /// 한/영 키로 오갈 한글 자판들을 정한다. 지금 자판이 빠지면 조합 중이던 글자를 확정해 돌려준다.
-    pub fn set_layouts(&mut self, layouts: Layouts) -> Option<EngineOutput> {
-        if self.layouts == layouts {
-            return None;
-        }
-        self.layouts = layouts;
-        let now = self.layout();
-        if layouts.auto() == now || self.mode == Mode::Korean && layouts.has(now) {
+        if self.composer.layout() == layout {
             return None;
         }
         let out = self.force_commit();
-        self.change_layout(layouts.auto());
+        self.composer = HangulComposer::with_layout(layout);
+        self.advisor.set_layout(layout);
         Some(out)
-    }
-
-    /// 입력 메뉴에서 자판을 직접 고른다. `None`은 영문이다.
-    pub fn select(&mut self, layout: Option<Layout>) -> EngineOutput {
-        let out = self.set_mode(if layout.is_some() { Mode::Korean } else { Mode::English });
-        self.change_layout(layout.unwrap_or(self.layouts.auto()));
-        out
-    }
-
-    /// 조합 중이 아닐 때만 부른다.
-    fn change_layout(&mut self, layout: Layout) {
-        if self.layout() != layout {
-            self.composer = HangulComposer::with_layout(layout);
-            self.advisor.set_layout(layout);
-        }
     }
 
     /// 숫자와 기호 글쇠도 자판에 맞게 읽는다. 자모면 낱말을 이루고, 빈자리의 다른 기호면 그 기호를 바로 넣는다.
@@ -502,10 +471,9 @@ impl<A: Advisor> OrotEngine<A> {
 
     /// Caps Lock 0.5초 길게 누르기로 판정됐을 때, 방금 수행한 LangSwitch를 원래대로 되돌린다.
     pub fn revert_lang_switch(&mut self) -> EngineOutput {
-        if let Some((prev_mode, prev_layout, prev_manual, prev_override, prev_auto)) =
+        if let Some((prev_mode, prev_manual, prev_override, prev_auto)) =
             self.lang_switch_undo.take()
         {
-            self.change_layout(prev_layout);
             self.mode = prev_mode;
             self.manual_switch = prev_manual;
             self.override_preedit = prev_override;
@@ -892,20 +860,15 @@ impl<A: Advisor> OrotEngine<A> {
     fn handle_lang_switch(&mut self) -> EngineOutput {
         self.raw_passthrough_token = false;
         // 0.5초 길게 누르기 시 되돌릴 수 있게 직전 상태 저장
-        let undo = Some((
+        self.lang_switch_undo = Some((
             self.mode,
-            self.layout(),
             self.manual_switch,
             self.override_preedit.clone(),
             self.auto_changed,
         ));
-        self.lang_switch_undo = undo.clone();
-        let next = self.layouts.after((self.mode == Mode::Korean).then(|| self.layout()));
-        let new_mode = if next.is_some() { Mode::Korean } else { Mode::English };
-        let layout = next.unwrap_or(self.layouts.auto());
+        let new_mode = self.mode.toggle();
 
         if !self.word_active() {
-            self.change_layout(layout);
             self.mode = new_mode;
             self.manual_switch = true;
             return EngineOutput {
@@ -919,7 +882,6 @@ impl<A: Advisor> OrotEngine<A> {
 
         // 자동 변환된 단어인 경우에만 단어 전체를 반대로 뒤집는다
         if let Some((reason, _orig)) = self.auto_changed.take() {
-            let new_mode = self.mode.toggle();
             self.mode = new_mode;
             self.manual_switch = true;
             self.override_preedit = None;
@@ -946,9 +908,7 @@ impl<A: Advisor> OrotEngine<A> {
 
         // 일반 입력 중 한영 키: 앞부분을 그대로 확정하고 여기부터 반대 언어로 전환
         let committed = self.commit_internal(false);
-        self.lang_switch_undo = undo;
         self.glued = true;
-        self.change_layout(layout);
         self.mode = new_mode;
         self.manual_switch = true;
         EngineOutput {
@@ -1605,38 +1565,6 @@ mod tests {
         assert_eq!(e.set_layout(Layout::Sebeolsik).and_then(|o| o.commit).as_deref(), Some("가"));
         assert_eq!(e.set_layout(Layout::Sebeolsik), None);
         assert_eq!(type_letters(&mut e, "kf").preedit, "가");
-    }
-
-    #[test]
-    fn lang_key_goes_around_the_chosen_layouts() {
-        use Layout::*;
-        let (ko, en) = (Mode::Korean, Mode::English);
-        let mut e = OrotEngine::new();
-        let press = |e: &mut OrotEngine<NoopAdvisor>| {
-            let out = e.handle_key(KeyEvent::LangSwitch);
-            (out.commit, e.mode(), e.layout())
-        };
-        e.set_layouts(Layouts { sebeolsik: true, ..Layouts::default() });
-        type_letters(&mut e, "rk");
-        assert_eq!(press(&mut e), (Some("가".into()), ko, Sebeolsik));
-        // 길게 누르거나 두 번 눌러 되돌리면 자판도 돌아간다
-        e.revert_lang_switch();
-        assert_eq!((e.mode(), e.layout()), (ko, Dubeolsik));
-        assert_eq!(press(&mut e), (None, ko, Sebeolsik));
-        assert_eq!(type_letters(&mut e, "kf").preedit, "가");
-        assert_eq!(press(&mut e), (Some("가".into()), en, Dubeolsik));
-        assert_eq!(press(&mut e), (None, ko, Dubeolsik));
-        // 영문에서 자동으로 바꿀 자판을 따로 고른다
-        press(&mut e);
-        e.set_layouts(Layouts { sebeolsik: true, auto_sebeolsik: true, ..Layouts::default() });
-        assert_eq!((press(&mut e).1, e.layout()), (en, Sebeolsik));
-        assert_eq!(press(&mut e), (None, ko, Dubeolsik));
-        // 메뉴에서 바로 고르고, 쓰던 자판을 빼면 남은 것으로 간다
-        e.select(Some(Sebeolsik));
-        assert_eq!((e.mode(), e.layout()), (ko, Sebeolsik));
-        e.set_layouts(Layouts::default());
-        assert_eq!((e.mode(), e.layout()), (ko, Dubeolsik));
-        assert_eq!(press(&mut e), (None, en, Dubeolsik));
     }
 
     #[test]
