@@ -21,7 +21,7 @@ try {
   $names = "DllGetClassObject", "DllCanUnloadNow", "DllRegisterServer", "DllUnregisterServer"
   foreach ($arch in "arm64", "x64") {
     Set-Content "orot_$arch.def" (@("LIBRARY orot_$arch", "EXPORTS") + ($names | ForEach-Object { "  $_" }))
-    Tool link.exe /lib "/machine:$arch" "/def:orot_$arch.def" "/out:orot_$arch.lib" /ignore:4104
+    Tool lib.exe "/machine:$arch" "/def:orot_$arch.def" "/out:orot_$arch.lib" /ignore:4104
     Set-Content "$arch.def" (@("EXPORTS") + ($names | ForEach-Object { "  $_ = orot_$arch.$_" }))
   }
   Tool link.exe /dll /noentry /machine:arm64x /defArm64Native:arm64.def /def:x64.def /ignore:4104 empty_arm64.obj empty_ec.obj orot_arm64.lib orot_x64.lib "/out:$out\orot_tsf.dll"
