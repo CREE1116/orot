@@ -83,7 +83,7 @@
 | 플랫폼 | 상태 | 네이티브 셸 | 설치 방식 | 비고 |
 | :--- | :---: | :--- | :--- | :--- |
 | **macOS** | ✅ 지원 | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / 소스 빌드 | macOS 13 이상, Apple 실리콘·인텔. 단일 입력 소스, 메뉴바 `한`/`A`, 키 디테일, 일렉트론 깨짐 완화 |
-| **Windows** | ✅ 지원 | TSF (`orot_tsf.dll` + `orot-daemon`) | 설치 파일 (`.exe`) | x64·ARM64. `Win + Space` 전환, 로그인 시 데몬 자동 시작 |
+| **Windows** | ✅ 지원 | TSF (`orot_tsf.dll` + `orot-daemon`) | 설치 파일 (`.exe`) | x64·ARM64(시험판). `Win + Space` 전환, 로그인 시 데몬 자동 시작 |
 | **Linux** | 🧪 시험판 | Fcitx5 애드온 | `.deb` | Wayland · X11, [설치 안내](linux/README.md) |
 
 ---

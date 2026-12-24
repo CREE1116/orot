@@ -83,7 +83,7 @@ Orot shares one Rust core and `.orot` model across every desktop shell.
 | Platform | Status | Native Shell | Installation | Notes |
 | :--- | :---: | :--- | :--- | :--- |
 | **macOS** | ✅ Available | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / Source | macOS 13 or later, Apple silicon and Intel. Single input source, `한`/`A` menu bar, key details, Electron fix |
-| **Windows** | ✅ Available | TSF (`orot_tsf.dll` + `orot-daemon`) | Installer (`.exe`) | x64 and ARM64. Switch via `Win + Space`, auto-start daemon on login |
+| **Windows** | ✅ Available | TSF (`orot_tsf.dll` + `orot-daemon`) | Installer (`.exe`) | x64 and ARM64 (beta). Switch via `Win + Space`, auto-start daemon on login |
 | **Linux** | 🧪 Experimental | Fcitx5 addon | `.deb` | Wayland · X11, [install guide](linux/README.md) |
 
 ---
