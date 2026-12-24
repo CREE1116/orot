@@ -211,6 +211,9 @@ fn main() {
                     std::thread::sleep(Duration::from_millis(400));
                     key(VK_ESCAPE.0, 0);
                 });
+                let (mut a, mut b) = (0u32, 0u32);
+                SendMessageW(edit, windows::Win32::UI::Controls::EM_GETSEL, WPARAM(&mut a as *mut _ as usize), LPARAM(&mut b as *mut _ as isize));
+                println!("  TMP before hanja: sel {a}..{b} focus {}", GetFocus() == edit);
                 key(VK_KANJI.0, 1600);
                 let got = text(edit);
                 println!("  {} hanja {typed:?}{selected:?} -> {got:?}", if got == want { "ok" } else { "WRONG" });

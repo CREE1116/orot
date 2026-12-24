@@ -495,7 +495,10 @@ impl OrotTextService {
         if self.read(ctx, false).password {
             return Probe::default();
         }
-        self.read(text_context(ctx).as_ref().unwrap_or(ctx), true)
+        let parent = text_context(ctx);
+        let p = self.read(parent.as_ref().unwrap_or(ctx), true);
+        diag_log(&format!("TMP selection parent={} selected={:?} below={:?}", parent.is_some(), p.selected, p.below));
+        p
     }
 
     /// 한자 키로 바꿀 글자가 있는가: 조합 중이거나 글자를 선택했을 때
