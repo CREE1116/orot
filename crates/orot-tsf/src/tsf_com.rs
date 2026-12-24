@@ -60,6 +60,7 @@ use windows::Win32::UI::TextServices::{
     ITfLangBarItemMgr,
     InputScope,
     GUID_COMPARTMENT_EMPTYCONTEXT,
+    GUID_COMPARTMENT_TRANSITORYEXTENSION_PARENT,
     GUID_COMPARTMENT_KEYBOARD_DISABLED,
     GUID_PROP_INPUTSCOPE,
     IS_PASSWORD,
@@ -250,6 +251,15 @@ fn is_disabled(ctx: &ITfContext) -> bool {
                 .and_then(|c| c.GetValue())
                 .is_ok_and(|v| i32::try_from(&v).is_ok_and(|v| v != 0))
         })
+}
+
+/// TSF를 쓰지 않는 앱의 입력칸은 글자가 없는 임시 칸이다. EDIT와 RichEdit은 윈도우가 진짜 글을 담은 칸을 따로 알려 준다.
+fn text_context(ctx: &ITfContext) -> Option<ITfContext> {
+    unsafe {
+        let doc: ITfCompartmentMgr = ctx.GetDocumentMgr().ok()?.cast().ok()?;
+        let value = doc.GetCompartment(&GUID_COMPARTMENT_TRANSITORYEXTENSION_PARENT).ok()?.GetValue().ok()?;
+        windows::core::IUnknown::try_from(&value).ok()?.cast::<ITfDocumentMgr>().ok()?.GetTop().ok()
+    }
 }
 
 /// 빈 문자열. `&[]`의 포인터는 유효한 주소가 아니라서 받는 쪽이 읽으면 죽을 수 있다.
@@ -480,17 +490,25 @@ impl OrotTextService {
         out.take()
     }
 
+    /// 선택한 글자와 메뉴를 열 자리
+    fn read_selection(&self, ctx: &ITfContext) -> Probe {
+        if self.read(ctx, false).password {
+            return Probe::default();
+        }
+        self.read(text_context(ctx).as_ref().unwrap_or(ctx), true)
+    }
+
     /// 한자 키로 바꿀 글자가 있는가: 조합 중이거나 글자를 선택했을 때
     fn has_source(&self, ctx: Option<&ITfContext>) -> bool {
-        self.is_composing() || ctx.is_some_and(|c| !is_disabled(c) && !self.read(c, true).selected.is_empty())
+        self.is_composing() || ctx.is_some_and(|c| !is_disabled(c) && !self.read_selection(c).selected.is_empty())
     }
 
     /// 후보를 보여 주고 고른 것으로 바꾼다.
     fn pick(&self, sink: ITfCompositionSink, ctx: &ITfContext) {
-        let probe = self.read(ctx, true);
+        let probe = self.read_selection(ctx);
         let composing = self.client.borrow_mut().engine().current_preedit();
         let source = if composing.is_empty() { probe.selected } else { composing.clone() };
-        let items = if probe.password || source.is_empty() { Vec::new() } else { self.client.borrow_mut().candidates(&source) };
+        let items = if source.is_empty() { Vec::new() } else { self.client.borrow_mut().candidates(&source) };
         if items.is_empty() {
             return;
         }
@@ -506,11 +524,12 @@ impl OrotTextService {
             self.client.borrow_mut().engine().replace_composition(&text);
             let mode = self.client.borrow_mut().engine().mode();
             self.indicator.show(mode);
-            if self.is_single(ctx) {
-                let out = EngineOutput { commit: Some(text), preedit: String::new(), mode, consume_key: true, sync_mode_icon: true };
-                self.key_down_single(sink, ctx, WPARAM(0), LPARAM(0), out);
-                return;
-            }
+        }
+        if self.is_single(ctx) {
+            let mode = self.client.borrow_mut().engine().mode();
+            let out = EngineOutput { commit: Some(text), preedit: String::new(), mode, consume_key: true, sync_mode_icon: true };
+            self.key_down_single(sink, ctx, WPARAM(0), LPARAM(0), out);
+            return;
         }
         self.edit(sink, ctx, Some(text), String::new(), false);
     }

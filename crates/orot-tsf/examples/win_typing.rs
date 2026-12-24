@@ -182,14 +182,21 @@ fn main() {
             failed |= picked != 7;
             pump(600);
             // 한자 키: 조합 중이거나 글자를 선택했을 때 메뉴가 열린다
-            for (typed, selected, pick, want) in [
+            let cases = [
                 ("gkrry", "", b'3', "學校"),
                 ("gkrry", "", VK_ESCAPE.0 as u8, "학교"),
                 ("", "ㅗ디ㅣㅐ", b'1', "hello"),
-            ] {
+            ];
+            for (typed, selected, pick, want) in cases.into_iter().filter(|_| !sebeolsik) {
                 let _ = SetWindowTextW(edit, w!(""));
                 pump(30);
-                key(VK_SPACE.0, 100); // 앞 시험의 조합과 모드를 끊는다
+                // 흔한 한글 낱말로 한글 모드를 만들고 조합을 끊는다
+                for ch in "DKSSUD ".bytes() {
+                    key(ch as u16, 60);
+                }
+                pump(200);
+                // 빈 HSTRING은 NULL이라 글자를 지우지 않는다
+                let _ = SetWindowTextW(edit, w!(""));
                 let _ = SetWindowTextW(edit, &windows::core::HSTRING::from(selected));
                 if !selected.is_empty() {
                     SendMessageW(edit, windows::Win32::UI::Controls::EM_SETSEL, WPARAM(0), LPARAM(-1));

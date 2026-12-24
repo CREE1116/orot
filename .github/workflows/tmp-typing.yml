@@ -1,0 +1,15 @@
+name: tmp typing
+on: { push: { branches: ["exp-user-fit"], paths: ["crates/orot-tsf/**", ".github/workflows/tmp-typing.yml"] } }
+jobs:
+  type:
+    runs-on: windows-latest
+    env: { RUSTFLAGS: "-C target-feature=+crt-static" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: i686-pc-windows-msvc }
+      - shell: pwsh
+        run: |
+          cargo build -q --release -p orot-tsf --lib --bins --example win_typing
+          cargo build -q --release -p orot-tsf --lib --example win_typing --target i686-pc-windows-msvc
+          ./windows/test-typing.ps1
