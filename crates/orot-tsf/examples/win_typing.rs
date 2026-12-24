@@ -117,8 +117,12 @@ fn main() {
             ).expect("ActivateProfile");
             pump(500);
             println!("[{name}]");
-            // 소문자는 그 자리의 글쇠, <는 백스페이스, |는 커서 맨 앞으로 클릭, ^는 Ctrl+Home
-            for (keys, want) in [
+            // 소문자와 숫자는 그 자리의 글쇠, <는 백스페이스, |는 커서 맨 앞으로 클릭, ^는 Ctrl+Home
+            let sebeolsik = std::env::args().any(|a| a == "sebeolsik");
+            let cases: &[(&str, &str)] = if sebeolsik {
+                &[("jfshea ", "안녕 "), ("kf3hduf ", "갑니다 "), ("0f ", "카 "), ("kf3<w ", "갈 "), ("jfshea\n", "안녕\r\n")]
+            } else {
+                &[
                 ("zkxhrdptj ", "카톡에서 "),
                 ("hello ", "hello "),
                 ("dkssud hello rksek ", "안녕 hello 간다 "),
@@ -128,7 +132,9 @@ fn main() {
                 ("hello\n", "hello\r\n"),
                 ("dkssud hell|", "안녕 ㅗ디ㅣ"),
                 ("hello^ ", " ㅗ디ㅣㅐ"),
-            ] {
+                ]
+            };
+            for &(keys, want) in cases {
                 for gap in [60, 0] {
                     let _ = SetWindowTextW(edit, w!(""));
                     pump(30);

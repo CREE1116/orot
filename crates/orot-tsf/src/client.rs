@@ -2,7 +2,7 @@
 
 use crate::protocol::{decode_response, encode_request, Opts, Request, Response, ToggleKey, MAX_MSG};
 use orot_core::{
-    Advisor, AdvisorContext, AppProfile, EngineOutput, Feedback, KeyEvent, KeyStroke, Mode, OrotEngine, Suggestion,
+    Advisor, AdvisorContext, AppProfile, EngineOutput, Feedback, KeyEvent, KeyStroke, Layout, Mode, OrotEngine, Suggestion,
 };
 use std::time::{Duration, Instant};
 
@@ -210,6 +210,10 @@ impl Client {
     fn apply_opts(&mut self) {
         let esc = self.engine.advisor().opts.esc_to_english;
         self.engine.set_esc_to_english(esc);
+        // 조합 중이면 다음 낱말부터 바꾼다
+        if !self.engine.is_composing() {
+            self.engine.set_layout(Layout::from_u8(self.opts().sebeolsik as u8));
+        }
     }
 
     pub fn handle_key(&mut self, event: KeyEvent) -> EngineOutput {

@@ -659,7 +659,7 @@ struct OrotSettingsView: View {
                 Toggle("자동 한/영 전환", isOn: binding({ store.autoLangSwitch }, { store.autoLangSwitch = $0 }))
                     .disabled(store.manualMode)
                 Toggle("두벌식 오타 교정", isOn: binding({ store.typoCorrection }, { store.typoCorrection = $0 }))
-                    .disabled(store.manualMode)
+                    .disabled(store.manualMode || store.sebeolsik)
             } header: {
                 Text("지능형 입력")
             } footer: {
@@ -667,8 +667,13 @@ struct OrotSettingsView: View {
             }
 
             Section {
+                Picker("한글 자판", selection: binding({ store.sebeolsik }, { store.sebeolsik = $0 })) {
+                    Text("두벌식").tag(false)
+                    Text("세벌식 최종").tag(true)
+                }
                 Toggle("₩ 대신 ` 입력", isOn: binding({ store.backtickInKorean }, { store.backtickInKorean = $0 }))
                 Toggle("Caps Lock 쌍자음", isOn: binding({ store.capsLockDoubleJamo }, { store.capsLockDoubleJamo = $0 }))
+                    .disabled(store.sebeolsik)
                 Toggle("Caps Lock 길게 대소문자", isOn: binding({ store.capsLockLongPress }, { store.capsLockLongPress = $0 }))
                 Toggle("ESC 영문 전환 (Vim/IDE용)", isOn: binding({ store.escToEnglish }, { store.escToEnglish = $0 }))
             } header: {

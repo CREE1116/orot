@@ -31,6 +31,8 @@ pub struct Opts {
     /// 이 앱은 영문 모드에서 자동 전환을 하지 않는다. 앱 이름을 보낸 `Hello`의 응답에서만 뜻이 있다.
     pub excluded: bool,
     pub learn_words: bool,
+    /// 두벌식 대신 세벌식 최종
+    pub sebeolsik: bool,
 }
 
 impl Default for Opts {
@@ -45,6 +47,7 @@ impl Default for Opts {
             double_tap_ms: 320,
             excluded: false,
             learn_words: true,
+            sebeolsik: false,
         }
     }
 }
@@ -68,6 +71,7 @@ impl Opts {
             | (self.toggle_key as u32) << 6
             | (self.double_tap_ms as u32) << 8
             | (self.learn_words as u32) << 24
+            | (self.sebeolsik as u32) << 25
     }
 
     fn from_bits(b: u32) -> Self {
@@ -86,6 +90,7 @@ impl Opts {
             double_tap_ms: (b >> 8) as u16,
             // 이전 버전 데몬은 이 비트를 켜지 않으므로 모르는 요청을 받지 않는다
             learn_words: b & 1 << 24 != 0,
+            sebeolsik: b & 1 << 25 != 0,
         }
     }
 }
@@ -424,6 +429,7 @@ mod tests {
                     typo_fix: false,
                     toggle_key: ToggleKey::Ctrl,
                     double_tap_ms: 600,
+                    sebeolsik: true,
                     excluded: true,
                     ..Opts::default()
                 },

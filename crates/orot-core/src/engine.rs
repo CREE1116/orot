@@ -4,6 +4,7 @@ use crate::advisor::{
 use crate::composer::{compose_hangul_keys, HangulComposer};
 use crate::diag::DiagRing;
 use crate::key::{AppProfile, KeyEvent, KeyStroke, Mode};
+use crate::layout::Layout;
 use std::collections::VecDeque;
 
 const MAX_PREV_WORDS: usize = 4;
@@ -110,6 +111,40 @@ impl<A: Advisor> OrotEngine<A> {
 
     pub fn set_app_profile(&mut self, profile: AppProfile) {
         self.app_profile = profile;
+    }
+
+    /// 한글 자판을 바꾼다. 조합 중이던 글자는 옛 자판으로 확정해 돌려준다.
+    pub fn set_layout(&mut self, layout: Layout) -> Option<EngineOutput> {
+        if self.composer.layout() == layout {
+            return None;
+        }
+        let out = self.force_commit();
+        self.composer = HangulComposer::with_layout(layout);
+        self.advisor.set_layout(layout);
+        Some(out)
+    }
+
+    /// 숫자와 기호 글쇠도 자판에 맞게 읽는다. 자모면 낱말을 이루고, 빈자리의 다른 기호면 그 기호를 바로 넣는다.
+    /// 셸이 가져갈 키인지 먼저 물어보는 OS(Windows)에서는 셸도 부른다.
+    pub fn resolve(&self, event: KeyEvent) -> KeyEvent {
+        match event {
+            KeyEvent::Punct(c)
+                if self.composer.layout().is_jamo_punct(c)
+                    // 영어 모드의 빈자리에서는 초성이나 숫자만 낱말을 연다. `/`, `@`, `#`은 명령과 멘션이다
+                    && (self.mode == Mode::Korean || self.word_active() || matches!(c, '0'..='9' | ';' | '\''))
+                    // 이음표가 한글 자판에서는 다른 기호여도, 영어 낱말일 수 있으니 이어 둔다
+                    || self.word_active() && matches!(c, '-' | '_') && self.symbol(c) != c =>
+            {
+                KeyEvent::Letter(KeyStroke::new(c, false))
+            }
+            KeyEvent::Punct(c) if !self.word_active() && self.symbol(c) != c => KeyEvent::ForcedPunct(self.symbol(c)),
+            e => e,
+        }
+    }
+
+    /// 지금 모드에서 이 기호 글쇠가 내는 글자
+    fn symbol(&self, c: char) -> char {
+        if self.mode == Mode::Korean { self.composer.layout().symbol(c) } else { c }
     }
 
     pub fn set_esc_to_english(&mut self, enabled: bool) {
@@ -254,6 +289,7 @@ impl<A: Advisor> OrotEngine<A> {
     }
 
     pub fn handle_key(&mut self, event: KeyEvent) -> EngineOutput {
+        let event = self.resolve(event);
         // 미뤄 둔 어절만 있고 새 어절은 아직 없을 때
         let idle_held = !self.held.is_empty() && !self.word_active();
         if idle_held && event == KeyEvent::Backspace {
@@ -630,6 +666,8 @@ impl<A: Advisor> OrotEngine<A> {
         }
 
         let mut text = self.commit_internal(true).unwrap_or_default();
+        // 낱말이 어느 말로 정해졌는지에 따라 같은 글쇠가 다른 기호를 낸다
+        let ch = if force { ch } else { self.symbol(ch) };
         text.push(ch);
         self.prev_words.clear();
         // 영문 조각에 이어진 `.`·`/`는 뒤에 조사가 붙을 수 있어 조합을 유지한다.
@@ -704,6 +742,21 @@ impl<A: Advisor> OrotEngine<A> {
         }
     }
 
+    /// 글자째 지웠으면 그 글자를 이루던 키도 모두 뺀다. 남겨 두면 모델이 지운 글자를 다시 읽는다.
+    fn trim_raw_keys(&mut self) {
+        let left = self.composer.text().chars().count();
+        loop {
+            self.raw_keys.pop();
+            let mut c = HangulComposer::with_layout(self.composer.layout());
+            for &ks in &self.raw_keys {
+                c.push(ks);
+            }
+            if self.raw_keys.is_empty() || c.text().chars().count() <= left {
+                return;
+            }
+        }
+    }
+
     fn handle_backspace(&mut self) -> EngineOutput {
         if !self.word_active() {
             let left = self.erase_left.unwrap_or(match self.unconfirmed.take() {
@@ -747,7 +800,7 @@ impl<A: Advisor> OrotEngine<A> {
                         self.erased_from = None;
                     }
                 } else {
-                    self.raw_keys.pop();
+                    self.trim_raw_keys();
                 }
             }
             Mode::English => {
@@ -1431,5 +1484,61 @@ mod tests {
         assert_eq!(run(AppProfile::Normal, "cat.visit "), "cat.visit ");
         assert_eq!(run(AppProfile::Electron, "cat.odp "), "cat.odp ");
         assert_eq!(run(AppProfile::Terminal, "cat.odp "), "cat.odp ");
+    }
+
+    /// 앱 화면에 남는 글자. '|'는 한/영, '<'는 ⌫
+    fn sebeol(mode: Mode, input: &str) -> String {
+        let mut e = OrotEngine::with_advisor(HoldAdvisor);
+        e.set_layout(Layout::Sebeolsik);
+        e.set_mode(mode);
+        let mut text = String::new();
+        for c in input.chars() {
+            let out = e.handle_key(match c {
+                ' ' => KeyEvent::Space,
+                '|' => KeyEvent::LangSwitch,
+                '<' => KeyEvent::Backspace,
+                c if c.is_ascii_alphabetic() => KeyEvent::Letter(KeyStroke::new(c, c.is_ascii_uppercase())),
+                c => KeyEvent::Punct(c),
+            });
+            text.push_str(out.commit.as_deref().unwrap_or(""));
+            if !out.consume_key {
+                text.push(c);
+            }
+        }
+        text + e.force_commit().commit.as_deref().unwrap_or("")
+    }
+
+    #[test]
+    fn sebeolsik_types_hangul_digits_and_symbols() {
+        let (ko, en) = (Mode::Korean, Mode::English);
+        assert_eq!(sebeol(ko, "kf3hduf. "), "갑니다. ");
+        assert_eq!(sebeol(ko, "0gy8n9ifng? "), "크릐수마스! "); // 숫자 줄과 기호 줄
+        assert_eq!(sebeol(ko, "KHKPhes, "), "2029년, ");
+        assert_eq!(sebeol(ko, "? "), "! ", "빈자리의 기호도 자판을 따른다");
+        // 영어 모드는 QWERTY 그대로다
+        assert_eq!(sebeol(en, "It's 10:30; a/b? /help @me "), "It's 10:30; a/b? /help @me ");
+        // 숫자 줄로 시작하는 말도 한/영 키로 나뉜다
+        assert_eq!(sebeol(ko, "0f|cat, "), "카cat, ");
+        // ⌫는 자모 하나씩
+        assert_eq!(sebeol(ko, "kf3<w "), "갈 ");
+    }
+
+    #[test]
+    fn changing_layout_commits_what_was_typed() {
+        let mut e = OrotEngine::new();
+        type_letters(&mut e, "rk");
+        assert_eq!(e.set_layout(Layout::Sebeolsik).and_then(|o| o.commit).as_deref(), Some("가"));
+        assert_eq!(e.set_layout(Layout::Sebeolsik), None);
+        assert_eq!(type_letters(&mut e, "kf").preedit, "가");
+    }
+
+    #[test]
+    fn deleting_a_whole_syllable_drops_all_its_keys() {
+        let mut e = OrotEngine::new();
+        type_letters(&mut e, "dkssudgk"); // 안녕하
+        for (left, keys) in [("안녕ㅎ", "dkssudg"), ("안녕", "dkssud"), ("안", "dks")] {
+            assert_eq!(e.handle_key(KeyEvent::Backspace).preedit, left);
+            assert_eq!(e.raw_keys.iter().map(|k| k.as_english_char()).collect::<String>(), keys);
+        }
     }
 }

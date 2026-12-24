@@ -52,6 +52,7 @@ pub fn map_windows_key(
     is_korean: bool,
     caps_double: bool,
     translated_char: Option<char>,
+    sebeolsik: bool,
 ) -> Option<KeyEvent> {
     if vk == VK_HANGUL {
         return Some(KeyEvent::LangSwitch);
@@ -61,7 +62,7 @@ pub fn map_windows_key(
         return Some(KeyEvent::ForcedPunct(if shift { '~' } else { '`' }));
     }
     if let Some(ch) = scancode_to_qwerty_letter(scancode) {
-        let upper_or_double = shift || (caps_on && (!is_korean || caps_double));
+        let upper_or_double = shift || (caps_on && (!is_korean || (caps_double && !sebeolsik)));
         return Some(KeyEvent::Letter(KeyStroke::new(ch, upper_or_double)));
     }
     match vk {
@@ -73,6 +74,8 @@ pub fn map_windows_key(
         VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT
         | VK_DELETE => Some(KeyEvent::NavOrBoundary),
         _ => match translated_char {
+            // 숫자 키패드는 세벌식에서도 숫자다
+            Some(c) if sebeolsik && (0x60..=0x6F).contains(&vk) => Some(KeyEvent::ForcedPunct(c)),
             Some(c) if (c as u32) >= 0x21 && (c as u32) != 0x7F => Some(KeyEvent::Punct(c)),
             _ => None,
         },
@@ -86,27 +89,31 @@ mod tests {
     #[test]
     fn maps_qwerty_scancodes_and_boundaries() {
         // 'd' = scancode 0x20
-        let ev = map_windows_key(0x44, 0x20 << 16, false, false, true, true, Some('d'));
+        let ev = map_windows_key(0x44, 0x20 << 16, false, false, true, true, Some('d'), false);
         assert_eq!(ev, Some(KeyEvent::Letter(KeyStroke::new('d', false))));
 
         // Shift + 't' (scancode 0x14) -> 'T' (ㅆ)
-        let ev_shift = map_windows_key(0x54, 0x14 << 16, true, false, true, true, Some('T'));
+        let ev_shift = map_windows_key(0x54, 0x14 << 16, true, false, true, true, Some('T'), false);
         assert_eq!(ev_shift, Some(KeyEvent::Letter(KeyStroke::new('t', true))));
 
         // Caps Lock 쌍자음을 꺼도 영문 대문자는 그대로다
         for (korean, upper) in [(true, false), (false, true)] {
             assert_eq!(
-                map_windows_key(0x54, 0x14 << 16, false, true, korean, false, None),
+                map_windows_key(0x54, 0x14 << 16, false, true, korean, false, None, false),
                 Some(KeyEvent::Letter(KeyStroke::new('t', upper)))
             );
         }
 
+        for (sebeolsik, want) in [(false, KeyEvent::Punct('3')), (true, KeyEvent::ForcedPunct('3'))] {
+            assert_eq!(map_windows_key(0x63, 0x51 << 16, false, false, true, true, Some('3'), sebeolsik), Some(want));
+        }
+
         assert_eq!(
-            map_windows_key(VK_HANGUL, 0, false, false, true, true, None),
+            map_windows_key(VK_HANGUL, 0, false, false, true, true, None, false),
             Some(KeyEvent::LangSwitch)
         );
         assert_eq!(
-            map_windows_key(VK_SPACE, 0x39 << 16, false, false, true, true, Some(' ')),
+            map_windows_key(VK_SPACE, 0x39 << 16, false, false, true, true, Some(' '), false),
             Some(KeyEvent::Space)
         );
     }

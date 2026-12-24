@@ -60,6 +60,11 @@ try {
   Check ((Ini) -match "learn_words=0") "자주 쓰는 말 배우기를 끌 수 있다"
   Click 119
   Check ((Ini) -match "learn_words=1") "다시 켤 수 있다"
+  Click 120
+  Check ((Ini) -match "sebeolsik=1") "세벌식을 고를 수 있다"
+  Check (-not [W]::IsWindowEnabled([W]::GetDlgItem($win, 103))) "세벌식에서는 두벌식 오타 교정이 비활성"
+  Click 120
+  Check ((Ini) -match "sebeolsik=0") "두벌식으로 돌아온다"
 
   [void][W]::SetText([W]::GetDlgItem($win, 109), 0xC, [IntPtr]::Zero, "C:\Apps\Code.exe")
   Click 110

@@ -1,8 +1,14 @@
 use crate::key::KeyStroke;
+use crate::layout::{Layout, Unit};
 
 const CHO_CHARS: [char; 19] = [
     'ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ',
     'ㅌ', 'ㅍ', 'ㅎ',
+];
+
+const JONG_CHARS: [char; 28] = [
+    '\0', 'ㄱ', 'ㄲ', 'ㄳ', 'ㄴ', 'ㄵ', 'ㄶ', 'ㄷ', 'ㄹ', 'ㄺ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ', 'ㄿ', 'ㅀ',
+    'ㅁ', 'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
 ];
 
 const JUNG_CHARS: [char; 21] = [
@@ -210,11 +216,12 @@ impl Syllable {
     }
 }
 
-/// 두벌식 한글 조합기 (맥 한글 입력기 방식 ⌫ 포함)
+/// 한글 조합기 (맥 한글 입력기 방식 ⌫ 포함)
 /// - `done`: 현재 단어 안에서 이미 완성된 앞 글자들 (⌫ 시 글자째 지워짐)
 /// - `active`: 현재 조합 중인 마지막 글자 (⌫ 시 자모 단위로 지워짐)
 #[derive(Debug, Default, Clone)]
 pub struct HangulComposer {
+    layout: Layout,
     done: Vec<char>,
     active: Option<Syllable>,
 }
@@ -222,6 +229,14 @@ pub struct HangulComposer {
 impl HangulComposer {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_layout(layout: Layout) -> Self {
+        Self { layout, ..Self::default() }
+    }
+
+    pub fn layout(&self) -> Layout {
+        self.layout
     }
 
     pub fn is_empty(&self) -> bool {
@@ -263,9 +278,21 @@ impl HangulComposer {
         }
     }
 
-    /// 키 입력 하나를 두벌식 규칙으로 조합한다.
-    /// 알파벳은 두벌식으로 조합하고, 단어 연결 부호('-', '\'', '_')는 앞 음절을 확정하고 그대로 붙인다.
+    /// 키 입력 하나를 자판에 맞게 조합한다.
+    /// 두벌식은 알파벳을 조합하고, 단어 연결 부호('-', '\'', '_')는 앞 음절을 확정하고 그대로 붙인다.
     pub fn push(&mut self, ks: KeyStroke) -> bool {
+        if let Some(unit) = self.layout.unit(ks.as_english_char()) {
+            match unit {
+                Unit::Cho(c) => self.push_cho(c),
+                Unit::Jung(v) => self.push_jung(v),
+                Unit::Jong(j) => self.push_jong(j),
+                Unit::Sym(s) => {
+                    self.flush_active();
+                    self.done.push(s);
+                }
+            }
+            return true;
+        }
         if let Some(jamo) = key_to_jamo(ks) {
             match jamo {
                 Jamo::Consonant(c) => self.push_consonant(c),
@@ -279,6 +306,45 @@ impl HangulComposer {
             return true;
         }
         false
+    }
+
+    fn start(&mut self, cho: Option<u8>, jung: Option<u8>) {
+        self.flush_active();
+        self.active = Some(Syllable { cho, jung, jong: 0 });
+    }
+
+    /// 세벌식 초성. 같은 글쇠를 거듭 치면 된소리가 된다
+    fn push_cho(&mut self, c: u8) {
+        match &mut self.active {
+            Some(Syllable { cho: Some(p), jung: None, .. }) if *p == c && matches!(c, 0 | 3 | 7 | 9 | 12) => *p += 1,
+            _ => self.start(Some(c), None),
+        }
+    }
+
+    fn push_jung(&mut self, v: u8) {
+        match &mut self.active {
+            Some(Syllable { cho: Some(_), jung: j @ None, .. }) => *j = Some(v),
+            Some(Syllable { jung: Some(j), jong: 0, .. }) if combine_vowel(*j, v).is_some() => *j = combine_vowel(*j, v).unwrap_or(v),
+            _ => self.start(None, Some(v)),
+        }
+    }
+
+    /// 세벌식 종성. 겹받침은 한 글쇠로도, 두 글쇠로도 친다
+    fn push_jong(&mut self, j: u8) {
+        if let Some(Syllable { cho: Some(_), jung: Some(_), jong }) = &mut self.active {
+            let joined = match (*jong, j) {
+                (0, j) => Some(j),
+                (1, 1) => Some(2),
+                (19, 19) => Some(20),
+                (first, j) => jong_to_cho(j).and_then(|c| combine_jong(first, c)),
+            };
+            if let Some(joined) = joined {
+                *jong = joined;
+                return;
+            }
+        }
+        self.flush_active();
+        self.done.push(JONG_CHARS[j as usize]);
     }
 
     fn push_consonant(&mut self, c: u8) {

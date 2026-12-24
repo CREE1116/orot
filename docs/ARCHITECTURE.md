@@ -8,7 +8,7 @@
 
 | 경로 | 역할 |
 | :--- | :--- |
-| `crates/orot-core/` | OS 독립 순수 Rust 입력기 코어. 두벌식 조합기(`composer.rs`), 상태/경계 처리 엔진(`engine.rs`), 키 모델(`key.rs`), `Advisor` 트레이트(`advisor.rs`), 프라이버시 안전 진단 링버퍼(`diag.rs`). |
+| `crates/orot-core/` | OS 독립 순수 Rust 입력기 코어. 한글 조합기(`composer.rs`), 두벌식·세벌식 최종 글쇠표(`layout.rs`), 상태/경계 처리 엔진(`engine.rs`), 키 모델(`key.rs`), `Advisor` 트레이트(`advisor.rs`), 프라이버시 안전 진단 링버퍼(`diag.rs`). |
 | `crates/orot-ml/` | 비신경망 통계 모델. 통합 낱말 모델(`v6/word.rs`), n-gram·모델 읽기(`v6.rs`), `mmap` 해시 테이블(`mmap_store.rs`), 한글 자모 도구(`hangul.rs`). `decoder.rs`·`personal.rs`는 옛 v5 모델을 읽을 때만 쓴다. |
 | `crates/orot-ffi/` | C ABI 정적 라이브러리(`liborot_ffi.a`) 및 헤더(`include/orot.h`). 모델 연결은 `orot-advisor`에 있다. |
 | `crates/orot-advisor/` | `orot-core`와 `orot-ml`을 잇는 공용 어댑터. 모델 로드·핫스왑·패닉 차단. |

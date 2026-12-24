@@ -120,6 +120,24 @@ static void run(Instance *instance, bool model) {
     type("ek");
     FCITX_ASSERT(send(space));
 
+    // 세벌식: 숫자와 기호 글쇠도 자모이고, 숫자 키패드는 숫자다
+    auto *orot = instance->addonManager().addon("orot");
+    RawConfig layout;
+    layout.setValueByPath("Sebeolsik", "True");
+    orot->setConfig(layout);
+    expect("안녕 ");
+    type("jfshea");
+    FCITX_ASSERT(send(space));
+    expect("카 ");
+    FCITX_ASSERT(send(Key(FcitxKey_0)));
+    type("f");
+    FCITX_ASSERT(send(space));
+    expect("가3");
+    type("kf");
+    FCITX_ASSERT(send(Key(FcitxKey_KP_3)));
+    layout.setValueByPath("Sebeolsik", "False");
+    orot->setConfig(layout);
+
     // ESC는 영문으로 바꾸고 앱(vim)에도 전달된다
     FCITX_ASSERT(!send(Key(FcitxKey_Escape)));
     FCITX_ASSERT(send(Key("j")) == model);

@@ -490,9 +490,10 @@ impl OrotTextService {
                 None
             };
             let mut client = self.client.borrow_mut();
-            let caps_double = client.opts().caps_double;
+            let opts = client.opts();
             let korean = client.engine().mode() == Mode::Korean;
-            map_windows_key(vk, lparam.0, shift, caps, korean, caps_double, translated)
+            map_windows_key(vk, lparam.0, shift, caps, korean, opts.caps_double, translated, opts.sebeolsik)
+                .map(|e| client.engine().resolve(e))
         }
     }
 

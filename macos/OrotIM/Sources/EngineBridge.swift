@@ -95,6 +95,7 @@ final class EngineBridge {
             settings.electronOneSyllableSafe
         )
         orot_engine_set_learning(handle, settings.learnWords)
+        orot_engine_set_layout(handle, settings.sebeolsik ? 1 : 0)
     }
 
     deinit {
@@ -389,7 +390,7 @@ final class EngineBridge {
         // Caps Lock 켜짐 시: 영어는 대문자, 한글은 옵션에 따라 쌍자음·쌍모음
         let capsOn = event.modifierFlags.contains(.capsLock)
         let isKorean = orot_engine_get_mode(handle) == UInt8(OROT_MODE_KOREAN)
-        let upperOrDouble = shift || (capsOn && (!isKorean || settings.capsLockDoubleJamo))
+        let upperOrDouble = shift || (capsOn && (!isKorean || (settings.capsLockDoubleJamo && !settings.sebeolsik)))
         let kc = event.keyCode
 
         // 1. QWERTY 알파벳 키
@@ -452,6 +453,16 @@ final class EngineBridge {
         // 3. 숫자·문장부호 등 출력 가능한 단일 문자
         if let chars = event.characters, chars.unicodeScalars.count == 1,
            let scalar = chars.unicodeScalars.first, scalar.value >= 0x21 && scalar.value != 0x7F {
+            if settings.sebeolsik {
+                if settings.isActiveAppPassthrough && !isKorean && lastMarkedText.isEmpty {
+                    return false
+                }
+                // 숫자 키패드는 세벌식에서도 숫자다
+                if event.modifierFlags.contains(.numericPad) {
+                    let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_FORCED_PUNCT), scalar.value, shift)
+                    return apply(res, to: client, src: "fpunct", key: chars)
+                }
+            }
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_PUNCT), scalar.value, shift)
             return apply(res, to: client, src: "punct", key: chars)
         }

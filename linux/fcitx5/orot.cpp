@@ -45,6 +45,7 @@ FCITX_CONFIGURATION(
                             "수동 모드 (한/영 키 2연타로 전환)", false};
     Option<bool> autoSwitch{this, "AutoSwitch", "자동 한/영 전환", true};
     Option<bool> typoFix{this, "TypoFix", "두벌식 오타 교정", true};
+    Option<bool> sebeolsik{this, "Sebeolsik", "세벌식 최종 자판", false};
     Option<bool> learnWords{this, "LearnWords",
                             "자주 쓰는 말 배우기 (이 컴퓨터에만 저장)", true};
     Option<bool> escToEnglish{this, "EscToEnglish", "ESC로 영문 전환", true};
@@ -184,6 +185,7 @@ private:
         orot_engine_set_ml_options(engine_.get(), !manual && *config_.autoSwitch,
                                    !manual && *config_.typoFix, false);
         orot_engine_set_learning(engine_.get(), *config_.learnWords);
+        orot_engine_set_layout(engine_.get(), *config_.sebeolsik ? 1 : 0);
         orot_engine_set_esc_to_english(engine_.get(), *config_.escToEnglish);
     }
 
@@ -215,7 +217,8 @@ private:
             }
             const uint32_t lower = Key::keySymToUnicode(sym) | 0x20;
             return press(ic, OROT_KEY_LETTER, lower,
-                         shift || key.states().test(KeyState::CapsLock));
+                         shift || (key.states().test(KeyState::CapsLock) &&
+                                  !(*config_.sebeolsik && korean())));
         }
         if (*config_.backtickInKorean && korean() &&
             (sym == FcitxKey_grave || sym == FcitxKey_asciitilde)) {
@@ -241,7 +244,9 @@ private:
         }
         const uint32_t ch = Key::keySymToUnicode(sym);
         if (ch >= 0x21 && ch != 0x7f) {
-            return press(ic, OROT_KEY_PUNCT, ch);
+            // 숫자 키패드는 세벌식에서도 숫자다
+            const bool pad = *config_.sebeolsik && key.isKeyPad();
+            return press(ic, pad ? OROT_KEY_FORCED_PUNCT : OROT_KEY_PUNCT, ch);
         }
         needsContext_ = true;
         return press(ic, OROT_KEY_NAV_BOUNDARY);

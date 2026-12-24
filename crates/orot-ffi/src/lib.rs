@@ -1,5 +1,5 @@
 use orot_advisor::{Model, ModelAdvisor};
-use orot_core::{AppProfile, EngineOutput, KeyEvent, KeyStroke, Mode, OrotEngine};
+use orot_core::{AppProfile, EngineOutput, KeyEvent, KeyStroke, Layout, Mode, OrotEngine};
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -117,6 +117,14 @@ pub unsafe extern "C" fn orot_engine_set_ml_options(
 pub unsafe extern "C" fn orot_engine_set_learning(handle: *mut OrotEngineHandle, enabled: bool) {
     if let Some(m) = handle.as_mut().and_then(|h| h.inner.advisor_mut().model.as_mut()) {
         m.set_learning(enabled);
+    }
+}
+
+/// 한글 자판: 0 두벌식, 1 세벌식 최종. 조합 중이 아닐 때 부른다.
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_set_layout(handle: *mut OrotEngineHandle, layout: u8) {
+    if let Some(h) = handle.as_mut() {
+        h.inner.set_layout(Layout::from_u8(layout));
     }
 }
 

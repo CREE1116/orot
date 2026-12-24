@@ -22,9 +22,19 @@ function Run($exe, $arg) {
 }
 
 Reg $x64 "System32" ""; Reg $x86 "SysWOW64" ""
-$daemon = Start-Process "$x64\orot-daemon.exe" -ArgumentList "`"$root\models\model.orot`"" -WindowStyle Hidden -PassThru
-Start-Sleep 2
+function Daemon($ini) {
+  if ($script:daemon) { Stop-Process -Id $script:daemon.Id -Force; Start-Sleep 1 }
+  [void](New-Item -ItemType Directory -Force "$env:APPDATA\Orot")
+  [IO.File]::WriteAllText("$env:APPDATA\Orot\config.ini", $ini)
+  $script:daemon = Start-Process "$x64\orot-daemon.exe" -ArgumentList "`"$root\models\model.orot`"" -WindowStyle Hidden -PassThru
+  Start-Sleep 2
+}
+$realAppData = $env:APPDATA
+$env:APPDATA = "$work\appdata" # 쓰던 설정을 건드리지 않는다
 try {
+  Daemon "sebeolsik=1`n"
+  if (-not (Run "$x64\examples\win_typing.exe" "sebeolsik")) { $failed += "sebeolsik" }
+  Daemon ""
   foreach ($dir in $x64, $x86) {
     Write-Host "=== $dir"
     if (-not (Run "$dir\examples\win_typing.exe")) { $failed += $dir }
@@ -53,6 +63,7 @@ try {
     if (-not $ok) { $failed += $c[0] }
   }
 } finally {
+  $env:APPDATA = $realAppData
   Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue
   Reg $x64 "System32" "/u "; Reg $x86 "SysWOW64" "/u "
 }

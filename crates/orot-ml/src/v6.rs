@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::channel::key_geom;
-use crate::hangul::{choseong_to_keys, keys_to_hangul, shift_pair};
+use crate::hangul::{choseong_to_keys, keys_to_hangul, shift_pair, text_to_keys};
 use crate::lang_pack::{logaddexp, FastMap, FastSet, LN_2};
 use crate::syllable::{SyllableLm, SyllableRows};
 use crate::mmap_store::{
@@ -427,7 +427,11 @@ pub struct V6Decoder {
     user_guard: FastMap<String, (u16, u16)>,
     /// 사용자가 쓴 말의 횟수. 코퍼스 횟수에 합쳐 읽는다
     user: user::UserCounts,
+    /// 두벌식이 아닌 자판의 글쇠열을 한글로 읽는 함수. 한국어 모델은 두벌식 글쇠로 배웠으므로 읽은 글자를 거쳐 옮긴다
+    reader: Option<Reader>,
 }
+
+pub type Reader = fn(&str) -> String;
 
 const MAX_USER_GUARD_ENTRIES: usize = 2_048;
 
@@ -608,6 +612,7 @@ impl V6Decoder {
             recent: Default::default(),
             user_guard: FastMap::default(),
             user: Default::default(),
+            reader: None,
         })
     }
 
@@ -888,7 +893,22 @@ impl V6Decoder {
             recent: Default::default(),
             user_guard: FastMap::default(),
             user: Default::default(),
+            reader: None,
         })
+    }
+
+    /// 자판을 바꾼다. `None`이면 두벌식이다.
+    pub fn set_reader(&mut self, reader: Option<Reader>) {
+        // 데몬은 요청마다 지금 설정을 알린다. 그대로면 읽어 둔 어절을 버리지 않는다
+        if self.reader.map(|f| f as usize) != reader.map(|f| f as usize) {
+            self.reader = reader;
+            self.forget_recent();
+        }
+    }
+
+    /// 숫자와 기호 글쇠도 한글인 자판에서, 그것만으로는 숫자인지 한글인지 알 수 없는 어절
+    fn is_bare_symbols(&self, keys: &str) -> bool {
+        self.reader.is_some() && !keys.bytes().any(|b| b.is_ascii_alphabetic())
     }
 
     pub fn is_guarded(&self, keys: &str, mode: Mode) -> bool {
@@ -903,7 +923,7 @@ impl V6Decoder {
     }
 
     pub fn record_guard(&mut self, keys: &str, mode: Mode) {
-        if keys.len() < 2 || keys.len() > 40 || !keys.bytes().all(|b| b.is_ascii_alphabetic()) {
+        if keys.len() < 2 || keys.len() > 40 || !keys.bytes().all(|b| b.is_ascii_graphic()) {
             return;
         }
         let low = keys.to_ascii_lowercase();
@@ -934,7 +954,7 @@ impl V6Decoder {
             if let ["GUARD", k, ko, en] = parts.as_slice() {
                 if k.len() >= 2
                     && k.len() <= 40
-                    && k.bytes().all(|b| b.is_ascii_alphabetic())
+                    && k.bytes().all(|b| b.is_ascii_graphic())
                     && self.user_guard.len() < MAX_USER_GUARD_ENTRIES
                 {
                     let ko_v = ko.parse::<f32>().unwrap_or(0.0).max(0.0).min(100.0).ceil() as u16;
@@ -1106,7 +1126,7 @@ impl Advisor for V6Decoder {
             return None;
         }
         let cur_keys = Self::keys_string(ctx.keys);
-        if !cur_keys.bytes().all(|b| b.is_ascii_alphabetic() || matches!(b, b'-' | b'_')) {
+        if self.reader.is_none() && !cur_keys.bytes().all(|b| b.is_ascii_alphabetic() || matches!(b, b'-' | b'_')) {
             return None;
         }
         // 사용자가 이전에 되돌린 (keys, mode) 조합은 반복 오탐 방지를 위해 즉시 원문 유지

@@ -99,6 +99,10 @@ const HOLD_MARGIN: f32 = 2.0;
 /// 가중치는 실제 비율 그대로 배우고(`train_word --keep=1`), 손으로 정하는 값은 이것 하나다.
 const CHANGE_COST: f32 = 1.0;
 
+/// 말 속에 숫자나 기호가 한 번 나오는 값 (로그 확률). 글자 LM은 숫자와 기호를 배운 적이 없다.
+/// `bench_layout.py`의 x2 일부로 정했다. 키우면 약어(BPO), 줄이면 숫자(20~25일)가 낫다.
+const SYMBOL_COST: f32 = 10.0;
+
 /// `train_word`가 배운 값. 모델 파일 `[META]`의 `w.이름`이 있으면 그것을 쓴다.
 pub const DEFAULT_WEIGHTS: Feats = [
     0.3723, // KO_LM
@@ -166,6 +170,9 @@ fn changed_span(raw: &[u8], fixed: &[u8]) -> (usize, usize) {
 impl V6Decoder {
     /// 이음표(`-`, `_`)로 나뉜 조각은 따로 읽어 더한다.
     fn seg(&self, ko: bool, keys: &str, left: bool, right: bool) -> Seg {
+        if let Some(read) = self.reader {
+            return self.mapped_seg(ko, &if ko { read(keys) } else { keys.to_string() }, left, right);
+        }
         let n = keys.matches(CONNECTORS).count();
         if n == 0 {
             return if ko { self.ko_seg(keys, left, right) } else { self.en_seg(keys) };
@@ -184,27 +191,60 @@ impl V6Decoder {
         sum
     }
 
+    /// 두벌식이 아닌 자판: 이미 읽은 글자에서 말과 기호를 나눠 더한다. 두 언어 LM 모두 숫자와 기호를 모르므로 같은 값을 문다.
+    fn mapped_seg(&self, ko: bool, text: &str, left: bool, right: bool) -> Seg {
+        let mut sum = Seg { text: text.to_string(), feats: [0.0; NF] };
+        let is_letter = |c: char| if ko { ('ㄱ'..='힣').contains(&c) } else { c.is_ascii_alphabetic() };
+        let lm = if ko { [F::KO_LM, F::KO_KEY] } else { [F::EN_LM, F::EN_KEY] };
+        let mut rest = text;
+        while let Some(c) = rest.chars().next() {
+            let (run, tail) = rest.split_at(rest.find(|x| is_letter(x) != is_letter(c)).unwrap_or(rest.len()));
+            if !is_letter(c) {
+                // 숫자 열 가지, 기호 서른두 가지 가운데 하나
+                let nums = run.split(|c: char| !c.is_ascii_digit()).filter(|r| !r.is_empty()).count();
+                let digits = run.bytes().filter(u8::is_ascii_digit).count();
+                let syms = run.chars().count() - digits;
+                let cost = digits as f32 * 10f32.ln() + syms as f32 * 32f32.ln() + (nums + syms) as f32 * SYMBOL_COST;
+                lm.iter().for_each(|&f| sum.feats[f as usize] -= cost);
+            } else if ko {
+                let loose = run.chars().filter(|c| ('ㄱ'..='ㅣ').contains(c)).count();
+                let first = rest.len() == text.len();
+                add(&mut sum.feats, &self.ko_read(text_to_keys(run), run.to_string(), loose, left && first, right && tail.is_empty()).feats);
+            } else {
+                add(&mut sum.feats, &self.en_seg(run).feats);
+            }
+            rest = tail;
+        }
+        sum
+    }
+
     fn ko_seg(&self, keys: &str, left: bool, right: bool) -> Seg {
-        let mut f = [0.0; NF];
         let caps = keys.bytes().filter(|b| b.is_ascii_uppercase() && !b"QWERTOP".contains(b)).count();
         let norm: String = keys
             .chars()
             .map(|c| if c.is_ascii_uppercase() && !"QWERTOP".contains(c) { c.to_ascii_lowercase() } else { c })
             .collect();
-        let (mut text, viols) = keys_to_hangul(&norm);
-        f[F::KO_CAPS as usize] = caps as f32;
+        let (text, viols) = keys_to_hangul(&norm);
+        let mut seg = self.ko_read(norm, text, viols.len(), left, right);
+        seg.feats[F::KO_CAPS as usize] = caps as f32;
+        seg
+    }
+
+    /// `norm`은 두벌식 글쇠로 적은 `text`이고 `loose`는 글자를 이루지 못한 자모 수다.
+    fn ko_read(&self, norm: String, mut text: String, loose: usize, left: bool, right: bool) -> Seg {
+        let mut f = [0.0; NF];
         f[F::KO_KEY as usize] = from_ctx(&self.ko_lm, norm.as_bytes(), left, right);
         if let Some(sl) = self.slang_keys.get(&norm.to_ascii_lowercase()) {
             text = sl.clone();
             f[F::KO_SLANG as usize] = 1.0;
-        } else if !viols.is_empty() {
+        } else if loose > 0 {
             if is_slang_jamo(&text) {
                 f[F::KO_SLANG as usize] = 1.0;
             } else {
-                f[F::KO_BROKEN as usize] = viols.len() as f32;
+                f[F::KO_BROKEN as usize] = loose as f32;
             }
         }
-        if viols.is_empty() {
+        if loose == 0 {
             // 센 것은 거기서 끝난 낱말이다. 바로 뒤에 영어가 이어지는 해석은 본 적이 없다
             let user = if right { f32::NEG_INFINITY } else { self.user_logp(&text) };
             let known = logaddexp(self.morph_vocab_logp(&text), user);
@@ -338,11 +378,12 @@ impl V6Decoder {
         }
         // 한 번 고친 것 가운데 나은 것만 다시 고쳐 본다
         const TWICE: usize = 12;
-        const ROUNDS: usize = 3;
+        // shortcut: 오타 채널은 두벌식 손의 실수만 안다. 세벌식 실수를 모으면 자판마다 둔다
+        let rounds = if self.reader.is_some() { 0 } else { 3 };
         let mut seen: FastSet<Vec<u8>> = FastSet::default();
         seen.insert(keys.as_bytes().to_vec());
         let mut from: Vec<(Vec<u8>, Feats)> = vec![(keys.as_bytes().to_vec(), zero)];
-        for round in 0..ROUNDS {
+        for round in 0..rounds {
             let mut fixed: Vec<(f32, Vec<u8>, Feats)> = Vec::new();
             for (k, ed) in &from {
                 for (nk, f) in Self::one_edit(k) {
@@ -473,7 +514,7 @@ impl V6Decoder {
     /// 이어진 어절들의 최종 판단. 친 그대로가 최선인 어절은 `None`. `ctx`는 첫 어절의 문맥이다.
     pub fn decide(&self, words: &[&str], ctx: &AdvisorContext) -> Vec<Option<Suggestion>> {
         // 한 글자만으로는 관사 a인지 글머리 ㅁ인지 알 수 없다. 두벌식에 없는 Shift 키(I)는 영어다
-        if words.len() == 1 && words[0].len() == 1 && words[0] != "I" {
+        if words.len() == 1 && words[0].len() == 1 && (words[0] != "I" || self.reader.is_some()) {
             return vec![None];
         }
         let (hyps, paths) = self.solve(words, ctx);
@@ -487,7 +528,7 @@ impl V6Decoder {
                 let h = &hyps[i];
                 // 한영 키를 막 누른 사용자의 뜻이 모델보다 앞선다. 후보에서 미리 빼면 hello가 '되lo'가 된다
                 let against_user = ctx.manual_switch && n == 0 && h.segs.len() == 1 && h.start() != ctx.mode;
-                if against_user || h.literal == Some(ctx.mode) || self.is_guarded(keys, ctx.mode) {
+                if against_user || h.literal == Some(ctx.mode) || self.is_bare_symbols(keys) || self.is_guarded(keys, ctx.mode) {
                     return None;
                 }
                 let reason = if h.segs.len() > 1 {
@@ -511,7 +552,7 @@ impl V6Decoder {
     /// 마지막 어절을 달리 읽은 해석과의 로그 확률비가 `HOLD_MARGIN`보다 작으면 다음 어절을 보고 정할 만하다.
     pub fn is_ambiguous(&self, words: &[&str], ctx: &AdvisorContext) -> bool {
         let Some(last) = words.last() else { return false };
-        if self.is_guarded(last, ctx.mode) {
+        if self.is_guarded(last, ctx.mode) || self.is_bare_symbols(last) {
             return false;
         }
         let (hyps, paths) = self.solve(words, ctx);
@@ -527,7 +568,7 @@ impl V6Decoder {
 
     /// 점·빗금 뒤 영문 조각에 붙은 조사: `odp` → `o에`. 앞이 영어로 이어지고 있으므로 영어 + 한글인 해석만 받는다.
     pub fn identifier_tail(&self, keys: &str) -> Option<String> {
-        if !keys.bytes().all(|b| b.is_ascii_alphabetic()) || self.is_guarded(keys, Mode::English) {
+        if self.reader.is_none() && !keys.bytes().all(|b| b.is_ascii_alphabetic()) || self.is_guarded(keys, Mode::English) {
             return None;
         }
         let words = [self.word_hyps(keys, &self.word_weights)];
@@ -540,7 +581,8 @@ impl V6Decoder {
     pub fn read(&self, keys: &str, mode: Mode) -> String {
         let words: Vec<&str> = keys.split(' ').collect();
         let ctx = AdvisorContext { keys: &[], mode, manual_switch: false, prev_words: &[], app_profile: AppProfile::Normal };
-        let literal = |k: &str| if mode == Mode::Korean { keys_to_hangul(k).0 } else { k.to_string() };
+        let ko = |k: &str| self.reader.map_or_else(|| keys_to_hangul(k).0, |read| read(k));
+        let literal = |k: &str| if mode == Mode::Korean { ko(k) } else { k.to_string() };
         let read = self.decide(&words, &ctx);
         words.iter().zip(read).map(|(k, s)| s.map_or_else(|| literal(k), |s| s.text)).collect::<Vec<_>>().join(" ")
     }

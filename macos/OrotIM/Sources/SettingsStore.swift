@@ -132,6 +132,15 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    /// 두벌식 대신 세벌식 최종 자판
+    var sebeolsik: Bool {
+        didSet {
+            defaults.set(sebeolsik, forKey: "opt.sebeolsik")
+            onMlOptionsChanged?()
+            objectWillChange.send()
+        }
+    }
+
     var learnWords: Bool {
         didSet {
             defaults.set(learnWords, forKey: "opt.learnWords")
@@ -246,6 +255,7 @@ final class SettingsStore: ObservableObject {
         self.langDoubleTapMs = min(max(savedDoubleTap, 150), 600)
         self.autoLangSwitch = defaults.object(forKey: "opt.autoLangSwitch") as? Bool ?? true
         self.typoCorrection = defaults.object(forKey: "opt.typoCorrection") as? Bool ?? true
+        self.sebeolsik = defaults.bool(forKey: "opt.sebeolsik")
         self.learnWords = defaults.object(forKey: "opt.learnWords") as? Bool ?? true
         self.electronOneSyllableSafe = defaults.object(forKey: "opt.electronOneSyllableSafe") as? Bool ?? false
         self.menuBarStyle = defaults.string(forKey: "opt.menuBarStyle") ?? "plain"

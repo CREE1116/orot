@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use orot_advisor::{Model, ModelAdvisor};
-use orot_core::{Advisor, AdvisorContext, Feedback, Mode, Suggestion, SuggestionReason};
+use orot_core::{Advisor, AdvisorContext, Feedback, Layout, Mode, Suggestion, SuggestionReason};
 use orot_tsf::protocol::{decode_request, encode_response, Opts, Request, Response, ToggleKey};
 
 /// 사용자 설정 (`%APPDATA%\Orot\config.ini`). 설정 창, 트레이, 단축키가 함께 바꾼다.
@@ -43,6 +43,7 @@ impl Config {
                 "manual_mode" => c.opts.manual_mode = on,
                 "auto_switch" => c.opts.auto_switch = on,
                 "typo_fix" => c.opts.typo_fix = on,
+                "sebeolsik" => c.opts.sebeolsik = on,
                 "learn_words" => c.opts.learn_words = on,
                 "esc_to_english" => c.opts.esc_to_english = on,
                 "caps_double" => c.opts.caps_double = on,
@@ -68,11 +69,12 @@ impl Config {
     fn to_ini(&self) -> String {
         let o = &self.opts;
         format!(
-            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nlearn_words={}\nesc_to_english={}\ncaps_double={}\ntoggle_key={}\ndouble_tap_ms={}\nexcluded={}\n",
+            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nlearn_words={}\nsebeolsik={}\nesc_to_english={}\ncaps_double={}\ntoggle_key={}\ndouble_tap_ms={}\nexcluded={}\n",
             u8::from(o.manual_mode),
             u8::from(o.auto_switch),
             u8::from(o.typo_fix),
             u8::from(o.learn_words),
+            u8::from(o.sebeolsik),
             u8::from(o.esc_to_english),
             u8::from(o.caps_double),
             match o.toggle_key {
@@ -260,6 +262,7 @@ impl Daemon {
         let mut adv = self.advisor();
         adv.auto_switch = opts.auto();
         adv.typo_fix = opts.typo();
+        adv.set_layout(Layout::from_u8(opts.sebeolsik as u8));
         if let Some(m) = adv.model.as_mut() {
             m.set_learning(opts.learn_words);
         }
@@ -835,6 +838,7 @@ mod tests {
                 caps_double: false,
                 toggle_key: ToggleKey::Ctrl,
                 double_tap_ms: 450,
+                sebeolsik: true,
                 ..Opts::default()
             },
             excluded: vec!["code.exe".into(), "카카오톡.exe".into()],

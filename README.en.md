@@ -52,6 +52,7 @@ Orot edits quietly only when confident, and leaves ambiguous text untouched.
 | `gotek` (missed Shift) | `했다` | Dubeolsik typo correction |
 | `n-gram`, `don't`, `foo_bar`, URLs | Kept intact | Preserves identifiers, punctuation & URLs |
 | `ㅋㅋ`, `ㅇㅇ`, `ㄹㅇ` | Kept intact | Preserves Hangul chat slang |
+| `jfshea`, `githubjcnt` in Sebeolsik Final | `안녕`, `github에서` | Pick the layout in settings; the same model decides (typo repair is Dubeolsik only) |
 | `⌫` or language key after auto-edit | Reverted + learned | Immediately remembered so it won't repeat |
 
 ### Accuracy

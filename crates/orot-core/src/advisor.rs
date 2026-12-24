@@ -1,4 +1,5 @@
 use crate::key::{AppProfile, KeyStroke, Mode};
+use crate::layout::Layout;
 
 /// 직전 확정 단어 요약 (문맥 판단용)
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +107,9 @@ pub trait Advisor: Send {
     fn identifier_tail(&mut self, _keys: &str) -> Option<String> {
         None
     }
+
+    /// 한글 자판이 바뀌었다. 이제부터 받는 키는 이 자판의 것이다.
+    fn set_layout(&mut self, _layout: Layout) {}
 
     /// 사용자 수락/취소 신호로 온라인 개인화 학습 수행.
     fn feedback(&mut self, _signal: Feedback) {}

@@ -4,7 +4,7 @@
 
 use orot_core::{
     Advisor as CoreAdvisor, AdvisorContext as CoreContext, AppProfile, Feedback as CoreFeedback,
-    KeyStroke, Mode, Suggestion as CoreSuggestion, SuggestionReason as CoreReason,
+    KeyStroke, Layout, Mode, Suggestion as CoreSuggestion, SuggestionReason as CoreReason,
 };
 use orot_ml::{
     Advisor as MlAdvisor, AdvisorContext as MlContext, AppProfile as MlAppProfile,
@@ -117,6 +117,15 @@ impl Model {
         }
     }
 
+    pub fn set_layout(&mut self, layout: Layout) {
+        if let Self::V6(m) = self {
+            m.set_reader(match layout {
+                Layout::Dubeolsik => None,
+                Layout::Sebeolsik => Some(|keys| Layout::Sebeolsik.compose(keys)),
+            });
+        }
+    }
+
     /// 새 모델을 끝까지 읽은 뒤에만 교체하고, 배운 단어는 옮겨 담는다. 실패하면 기존 모델이 그대로 남는다.
     pub fn reload(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
         let mut next = Self::load_from_path(path)?;
@@ -136,6 +145,7 @@ pub struct ModelAdvisor {
     pub auto_switch: bool,
     pub typo_fix: bool,
     pub electron_one_syllable_safe: bool,
+    layout: Layout,
 }
 
 impl ModelAdvisor {
@@ -145,17 +155,17 @@ impl ModelAdvisor {
             auto_switch: true,
             typo_fix: true,
             electron_one_syllable_safe: false,
+            layout: Layout::default(),
         }
     }
 
     pub fn reload(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
         match self.model.as_mut() {
-            Some(m) => m.reload(path),
-            None => {
-                self.model = Some(Model::load_from_path(path)?);
-                Ok(())
-            }
+            Some(m) => m.reload(path)?,
+            None => self.model = Some(Model::load_from_path(path)?),
         }
+        CoreAdvisor::set_layout(self, self.layout);
+        Ok(())
     }
 
     fn active(&self) -> bool {
@@ -249,6 +259,13 @@ fn keys_to_string(keys: &[KeyStroke]) -> String {
 }
 
 impl CoreAdvisor for ModelAdvisor {
+    fn set_layout(&mut self, layout: Layout) {
+        self.layout = layout;
+        if let Some(m) = self.model.as_mut() {
+            m.set_layout(layout);
+        }
+    }
+
     fn wants_english_preedit(&self) -> bool {
         self.active()
     }
@@ -333,7 +350,8 @@ mod tests {
                 ' ' => KeyEvent::Space,
                 '|' => KeyEvent::LangSwitch,
                 '<' => KeyEvent::Backspace,
-                c => KeyEvent::Letter(KeyStroke::new(c, c.is_ascii_uppercase())),
+                c if c.is_ascii_alphabetic() => KeyEvent::Letter(KeyStroke::new(c, c.is_ascii_uppercase())),
+                c => KeyEvent::Punct(c),
             };
             let r = e.handle_key(ev);
             out.push_str(&r.commit.unwrap_or_default());
@@ -376,6 +394,32 @@ mod tests {
                 Model::load_from_path(shipped()).unwrap(),
             )));
             assert_eq!(type_keys(&mut e, keys), want, "{keys}");
+        }
+    }
+
+    /// 세벌식은 글쇠만 다르다. 한/영 판단은 두벌식과 같은 모델이 한다.
+    #[test]
+    fn sebeolsik_uses_the_same_model() {
+        for (keys, want) in [
+            ("|jfshea ", "안녕 "),
+            ("hello ", "hello "),
+            ("githubjcnt jvwye2uf ", "github에서 올렸다 "),
+            ("|kf3hduf ", "갑니다 "),
+            ("|2026 ", "2026 "),
+            ("KHKUhes ", "2026년 "),
+            ("I was ", "I was "),
+        ] {
+            let mut e = OrotEngine::with_advisor(ModelAdvisor::new(Some(Model::load_from_path(shipped()).unwrap())));
+            e.set_layout(Layout::Sebeolsik);
+            if keys.starts_with('|') {
+                // 방금 누른 한/영 키가 아니라 전부터 영어 모드였던 것
+                e.set_mode(Mode::English);
+                e.force_commit();
+            }
+            // 모델을 갈아 끼워도 자판은 그대로다
+            e.advisor_mut().reload(shipped()).unwrap();
+            let got = type_keys(&mut e, keys.trim_start_matches('|')) + &e.force_commit().commit.unwrap_or_default();
+            assert_eq!(got, want, "{keys}");
         }
     }
 
