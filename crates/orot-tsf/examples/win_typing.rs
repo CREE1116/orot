@@ -134,8 +134,13 @@ fn main() {
                 ("hello^ ", " ㅗ디ㅣㅐ"),
                 ]
             };
+            let mut stolen = false;
             for &(keys, want) in cases {
-                for gap in [60, 0] {
+                for (gap, last) in [(60, false), (60, true), (0, false), (0, true)] {
+                    if last && !stolen {
+                        continue;
+                    }
+                    stolen = false;
                     let _ = SetWindowTextW(edit, w!(""));
                     pump(30);
                     for ch in keys.chars() {
@@ -163,6 +168,18 @@ fn main() {
                         // 두 번째에는 이미 영문 모드라 친 그대로가 hello다
                         got == want || keys == "hello^ " && got == " hello"
                     };
+                    // 다른 창이 앞을 가로채 키를 가져갔으면 누구인지 남기고 한 번만 다시 친다
+                    let front = GetForegroundWindow();
+                    if !ok && !last && front != top {
+                        let mut b = [0u16; 64];
+                        let n = GetClassNameW(front, &mut b);
+                        println!("  front taken by {}", String::from_utf16_lossy(&b[..n as usize]));
+                        click(200, 150);
+                        let _ = SetFocus(edit);
+                        pump(500);
+                        stolen = true;
+                        continue;
+                    }
                     println!("  {} {keys:?} ({gap} ms) -> {got:?}", if ok { "ok" } else { "WRONG" });
                     failed |= !ok;
                 }
