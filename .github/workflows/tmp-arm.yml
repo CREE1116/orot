@@ -1,0 +1,34 @@
+name: tmp arm
+on:
+  push:
+    branches: [exp-user-fit]
+    paths: [".github/workflows/tmp-arm.yml"]
+permissions: { actions: read, contents: read }
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { run-id: 51652297146, github-token: "${{ github.token }}" }
+      - name: Install and type
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem orot-windows-x64 -Recurse -Filter *-setup.exe).FullName
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw "setup failed: $($p.ExitCode)" }
+          Get-ChildItem "$env:ProgramFiles\Orot" | Out-Host
+          Start-Sleep 3
+          if (-not (Get-Process orot-daemon)) { throw "daemon is not running" }
+          # 이 기계는 첫 로그인 안내가 전체 화면으로 떠 있어 다른 창이 글자를 받지 못한다
+          # 닫아도 다시 떠서, 시험하는 동안 뜰 때마다 닫는다
+          $null = Start-Job { while ($true) { Get-Process WWAHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 300 } }
+          Start-Sleep 20
+          $failed = @()
+          foreach ($exe in Get-ChildItem win-typing -Recurse -Filter win_typing.exe) {
+            Write-Host "=== $($exe.FullName)"
+            & $exe.FullName 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { $failed += $exe.FullName }
+          }
+          if ($failed) { throw "typing failed: $($failed -join ', ')" }

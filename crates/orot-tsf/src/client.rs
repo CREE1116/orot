@@ -6,8 +6,11 @@ use orot_core::{
 };
 use std::time::{Duration, Instant};
 
-/// 데몬이 답하지 않으면 이 시간 동안 다시 묻지 않는다. 멈춘 데몬 때문에 매 단어가 느려지는 것을 막는다.
-const RETRY_AFTER: Duration = Duration::from_secs(3);
+/// 데몬이 답하지 않으면 잠시 묻지 않는다. 멈춘 데몬 때문에 매 단어가 느려지는 것을 막는다.
+/// 한 번 늦은 것이면 곧 다시 묻고, 거듭 실패하면 3초까지 늘린다.
+fn retry_after(fails: u32) -> Duration {
+    Duration::from_millis((250u64 << fails.min(4)).min(3000))
+}
 
 /// 이만큼 쉬었다 치면 설정부터 다시 받는다. 포커스가 바뀐 것을 알려 주지 않는 앱도 있다 (Windows Terminal)
 const OPTS_FRESH: Duration = Duration::from_secs(2);
@@ -33,13 +36,15 @@ pub struct RemoteAdvisor {
     call: Call,
     opts: Opts,
     down_since: Option<Instant>,
+    /// 연달아 답을 받지 못한 횟수
+    fails: u32,
     asked_at: Option<Instant>,
     layout: Layout,
 }
 
 impl RemoteAdvisor {
     fn reachable(&self) -> bool {
-        self.down_since.is_none_or(|t| t.elapsed() >= RETRY_AFTER)
+        self.down_since.is_none_or(|t| t.elapsed() >= retry_after(self.fails))
     }
 
     fn ask(&mut self, req: &Request) -> Option<Response> {
@@ -54,6 +59,7 @@ impl RemoteAdvisor {
         match (self.call)(&line).and_then(|l| decode_response(&l)) {
             Some(r) => {
                 self.down_since = None;
+                self.fails = 0;
                 let excluded = match req {
                     Request::Hello { .. } => r.opts.excluded,
                     _ => self.opts.excluded,
@@ -63,6 +69,7 @@ impl RemoteAdvisor {
             }
             None => {
                 self.down_since = Some(Instant::now());
+                self.fails += 1;
                 None
             }
         }
@@ -176,6 +183,7 @@ impl Client {
                 call,
                 opts: Opts::default(),
                 down_since: None,
+                fails: 0,
                 asked_at: None,
                 layout: Layout::default(),
             }),
@@ -412,6 +420,18 @@ mod tests {
         assert_eq!(c.handle_key(KeyEvent::LangSwitch).mode, Mode::Korean);
         letters(&mut c, "rk");
         assert_eq!(c.engine().current_preedit(), "가");
+    }
+
+    #[test]
+    fn one_late_answer_costs_half_a_second_and_a_dead_daemon_three() {
+        assert_eq!([1, 2, 3, 4, 99].map(|n| retry_after(n).as_millis()), [500, 1000, 2000, 3000, 3000]);
+        let mut c = Client::new(|_| None);
+        c.refresh_opts();
+        assert!(!c.engine.advisor().reachable());
+        c.engine.advisor_mut().down_since = Instant::now().checked_sub(retry_after(1));
+        assert!(c.engine.advisor().reachable());
+        c.refresh_opts();
+        assert_eq!(c.engine.advisor().fails, 2);
     }
 
     #[test]

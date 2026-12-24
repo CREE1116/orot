@@ -169,8 +169,9 @@ jobs:
           Start-Sleep 3
           if (-not (Get-Process orot-daemon)) { throw "daemon is not running" }
           # 이 기계는 첫 로그인 안내가 전체 화면으로 떠 있어 다른 창이 글자를 받지 못한다
-          Get-Process WWAHost -ErrorAction SilentlyContinue | Stop-Process -Force
-          Start-Sleep 2
+          # 닫아도 다시 떠서, 시험하는 동안 뜰 때마다 닫는다
+          $null = Start-Job { while ($true) { Get-Process WWAHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 300 } }
+          Start-Sleep 20
           $failed = @()
           foreach ($exe in Get-ChildItem win-typing -Recurse -Filter win_typing.exe) {
             Write-Host "=== $($exe.FullName)"
