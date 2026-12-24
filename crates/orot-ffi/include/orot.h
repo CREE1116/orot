@@ -54,7 +54,9 @@ OrotEngineHandle *orot_engine_new_with_model(const char *model_path);
 bool orot_engine_has_model(const OrotEngineHandle *handle);
 void orot_engine_set_ml_options(OrotEngineHandle *handle, bool auto_switch, bool typo_fix, bool electron_one_syllable_safe);
 void orot_engine_set_learning(OrotEngineHandle *handle, bool enabled);
-void orot_engine_set_layout(OrotEngineHandle *handle, uint8_t layout); /* 0 두벌식, 1 세벌식 최종 */
+void orot_engine_set_layouts(OrotEngineHandle *handle, uint8_t bits); /* 1 두벌식, 2 세벌식 최종, 4 자동 전환은 세벌식으로 */
+uint8_t orot_engine_get_layout(const OrotEngineHandle *handle); /* 0 두벌식, 1 세벌식 최종 */
+OrotResult orot_engine_select_source(OrotEngineHandle *handle, uint8_t source); /* 0 두벌식, 1 세벌식 최종, 2 영문 */
 void orot_engine_free(OrotEngineHandle *handle);
 void orot_engine_set_app_profile(OrotEngineHandle *handle, uint8_t profile);
 void orot_engine_set_esc_to_english(OrotEngineHandle *handle, bool enabled);

@@ -120,9 +120,16 @@ run("가져온 상용구", "죄송합니다 ") { type("wt ") }
 try! "아무 글".write(to: file, atomically: true, encoding: .utf8)
 check("\(bridge.importPersonal(from: file))", "false", "다른 파일은 받지 않는다")
 
-store.sebeolsik = true
+store.layouts = 2
 run("세벌식", "안녕 카 github에서 ") { type("jfshea 0f githubjcnt ") }
-store.sebeolsik = false
+store.layouts = 3
+bridge.select(.dubeolsik)
+check(store.sources.map(\.badge).joined(), "두세A", "입력 소스 목록")
+for (source, keys) in [(InputSource.sebeolsik, "jfshea "), (.english, "hello "), (.dubeolsik, "dkssud ")] {
+    _ = key(KeyCode.f19, "")
+    check("\(store.source) \(store.sourceLabel)", "\(source) \(source.badge)", "한/영 키로 다음 입력 소스")
+    run("\(source.title)로 친다", source == .english ? "hello " : "안녕 ", korean: source != .english) { type(keys) }
+}
 CTFontManagerRegisterFontsForURL(Bundle.main.url(forResource: "OrotSebeol-Serif", withExtension: "ttf")! as CFURL, .process, nil)
 let nav = SettingsNav()
 let words = LearnedWordsState()

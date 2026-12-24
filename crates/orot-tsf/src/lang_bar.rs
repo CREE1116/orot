@@ -2,7 +2,7 @@
 
 use crate::client::Client;
 use crate::tsf_com::{guarded, CLSID_OROT_TSF};
-use orot_core::{KeyEvent, Mode};
+use orot_core::KeyEvent;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -30,15 +30,25 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// 표시 상태. 입력 서비스와 버튼이 함께 쓴다.
-#[derive(Default)]
 pub struct Indicator {
-    english: Cell<bool>,
+    /// 가, 두, 세, A 가운데 하나
+    label: Cell<&'static str>,
     sink: RefCell<Option<ITfLangBarItemSink>>,
     /// 앱과 윈도우가 한/영 상태를 읽는 곳과 우리 클라이언트 ID
     conversion: RefCell<Option<(ITfCompartment, u32)>>,
 }
 
+impl Default for Indicator {
+    fn default() -> Self {
+        Self { label: Cell::new("가"), sink: RefCell::default(), conversion: RefCell::default() }
+    }
+}
+
 impl Indicator {
+    fn is_english(&self) -> bool {
+        self.label.get() == "A"
+    }
+
     /// 입력기가 열려 있다고 알리고 한/영 상태를 공개한다. 터미널은 닫힌 입력기에 키를 주지 않는다.
     pub fn attach(&self, tm: &ITfThreadMgr, tid: u32) -> windows::core::Result<()> {
         unsafe {
@@ -60,7 +70,7 @@ impl Indicator {
     fn publish_mode(&self) {
         let conversion = self.conversion.borrow().clone();
         if let Some((c, tid)) = conversion {
-            let mode = if self.english.get() {
+            let mode = if self.is_english() {
                 TF_CONVERSIONMODE_ALPHANUMERIC
             } else {
                 TF_CONVERSIONMODE_NATIVE
@@ -69,9 +79,8 @@ impl Indicator {
         }
     }
 
-    pub fn show(&self, mode: Mode) {
-        let english = mode == Mode::English;
-        if self.english.replace(english) != english {
+    pub fn show(&self, label: &'static str) {
+        if self.label.replace(label) != label {
             self.publish_mode();
             let sink = self.sink.borrow().clone();
             if let Some(s) = sink {
@@ -81,11 +90,7 @@ impl Indicator {
     }
 
     fn label(&self) -> &'static str {
-        if self.english.get() {
-            "A"
-        } else {
-            "가"
-        }
+        self.label.get()
     }
 }
 
@@ -125,10 +130,11 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     }
 
     fn GetTooltipString(&self) -> windows::core::Result<BSTR> {
-        Ok(BSTR::from(if self.indicator.english.get() {
-            "오롯: 영문 (우클릭: 설정)"
-        } else {
-            "오롯: 한글 (우클릭: 설정)"
+        Ok(BSTR::from(match self.indicator.label() {
+            "A" => "오롯: 영문 (우클릭: 설정)",
+            "두" => "오롯: 한글 두벌식 (우클릭: 설정)",
+            "세" => "오롯: 한글 세벌식 (우클릭: 설정)",
+            _ => "오롯: 한글 (우클릭: 설정)",
         }))
     }
 }
@@ -143,11 +149,14 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
         if click == TF_LBI_CLK_LEFT {
             guarded((), || {
                 // 조합 중이면 편집 세션이 필요하므로 건드리지 않는다
-                let mode = self.client.try_borrow_mut().ok().and_then(|mut c| {
-                    (!c.engine().is_composing()).then(|| c.handle_key(KeyEvent::LangSwitch).mode)
+                let label = self.client.try_borrow_mut().ok().and_then(|mut c| {
+                    (!c.engine().is_composing()).then(|| {
+                        c.handle_key(KeyEvent::LangSwitch);
+                        c.label()
+                    })
                 });
-                if let Some(mode) = mode {
-                    self.indicator.show(mode);
+                if let Some(label) = label {
+                    self.indicator.show(label);
                 }
             });
         } else if click == TF_LBI_CLK_RIGHT {

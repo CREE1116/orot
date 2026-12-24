@@ -24,6 +24,18 @@ enum Theme {
     static let good = Color(nsColor: pair(hex(0x15803D), hex(0x34D399)))
 
     static func orot(_ size: CGFloat) -> Font { .custom("OrotSebeolSerif-Regular", size: size) }
+
+    /// 오롯세벌 한 글자를 가운데에 두려면 내려야 하는 만큼. 이 글꼴은 받침이 없으면 줄 위쪽에 앉는다.
+    static func orotDrop(_ glyph: String, _ size: CGFloat) -> CGFloat {
+        guard let font = NSFont(name: "OrotSebeolSerif-Regular", size: size) else { return 0 }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: glyph, attributes: [.font: font]))
+        return CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).midY - (font.ascender + font.descender) / 2
+    }
+
+    /// 오롯세벌로 쓴 낱말. 쪽마다 높이가 달라지지 않게 받침 있는 글자의 가운데에 맞춘다.
+    static func orotText(_ text: String, _ size: CGFloat) -> some View {
+        Text(text).font(orot(size)).foregroundStyle(ink).offset(y: orotDrop("한", size))
+    }
 }
 
 struct Rule: View {
@@ -176,7 +188,7 @@ struct PageTitle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(Theme.orot(30)).foregroundStyle(Theme.ink)
+            Theme.orotText(title, 30)
             if let note { Text(note).font(.system(size: 12.5)).foregroundStyle(Theme.soft) }
         }
         .accessibilityElement(children: .combine)

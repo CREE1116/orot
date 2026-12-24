@@ -10,4 +10,4 @@ pub use composer::{compose_hangul_keys, is_complete_hangul, HangulComposer};
 pub use diag::{DiagEntry, DiagRing};
 pub use engine::{EngineOutput, OrotEngine};
 pub use key::{AppProfile, KeyEvent, KeyStroke, Mode};
-pub use layout::Layout;
+pub use layout::{Layout, Layouts};

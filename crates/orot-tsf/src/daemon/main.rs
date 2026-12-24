@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use orot_advisor::{Model, ModelAdvisor};
 use orot_core::{Advisor, AdvisorContext, Feedback, Layout, Mode, Suggestion, SuggestionReason};
-use orot_tsf::protocol::{decode_request, encode_response, Opts, Request, Response, ToggleKey};
+use orot_tsf::protocol::{decode_request, encode_response, split_layout, Opts, Request, Response, ToggleKey};
 
 /// 사용자 설정 (`%APPDATA%\Orot\config.ini`). 설정 창, 트레이, 단축키가 함께 바꾼다.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -43,7 +43,9 @@ impl Config {
                 "manual_mode" => c.opts.manual_mode = on,
                 "auto_switch" => c.opts.auto_switch = on,
                 "typo_fix" => c.opts.typo_fix = on,
-                "sebeolsik" => c.opts.sebeolsik = on,
+                "dubeolsik" => c.opts.layouts.dubeolsik = on,
+                "sebeolsik" => c.opts.layouts.sebeolsik = on,
+                "auto_sebeolsik" => c.opts.layouts.auto_sebeolsik = on,
                 "learn_words" => c.opts.learn_words = on,
                 "esc_to_english" => c.opts.esc_to_english = on,
                 "caps_double" => c.opts.caps_double = on,
@@ -69,12 +71,14 @@ impl Config {
     fn to_ini(&self) -> String {
         let o = &self.opts;
         format!(
-            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nlearn_words={}\nsebeolsik={}\nesc_to_english={}\ncaps_double={}\ntoggle_key={}\ndouble_tap_ms={}\nexcluded={}\n",
+            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nlearn_words={}\ndubeolsik={}\nsebeolsik={}\nauto_sebeolsik={}\nesc_to_english={}\ncaps_double={}\ntoggle_key={}\ndouble_tap_ms={}\nexcluded={}\n",
             u8::from(o.manual_mode),
             u8::from(o.auto_switch),
             u8::from(o.typo_fix),
             u8::from(o.learn_words),
-            u8::from(o.sebeolsik),
+            u8::from(o.layouts.dubeolsik),
+            u8::from(o.layouts.sebeolsik),
+            u8::from(o.layouts.auto_sebeolsik),
             u8::from(o.esc_to_english),
             u8::from(o.caps_double),
             match o.toggle_key {
@@ -252,6 +256,7 @@ impl Daemon {
     fn respond(&self, line: &str) -> Option<String> {
         let mut excluded = false;
         let mut reply = Response::default();
+        let layout = split_layout(line).0;
         match decode_request(line)? {
             Request::Hello { app } => {
                 excluded = self.config().excluded.contains(&app);
@@ -270,7 +275,7 @@ impl Daemon {
                 profile,
                 prev,
             } => {
-                reply.suggestion = self.ready_advisor().on_word_end(&AdvisorContext {
+                reply.suggestion = self.ready_advisor(layout).on_word_end(&AdvisorContext {
                     keys: &keys,
                     mode,
                     manual_switch,
@@ -280,7 +285,7 @@ impl Daemon {
             }
             Request::Words { settle, words, mode, manual_switch, profile, prev } => {
                 let ctx = AdvisorContext { keys: &[], mode, manual_switch, prev_words: &prev, app_profile: profile };
-                let mut adv = self.ready_advisor();
+                let mut adv = self.ready_advisor(layout);
                 if settle {
                     reply.words = adv.on_words_end(&words, &ctx);
                 } else {
@@ -288,7 +293,7 @@ impl Daemon {
                 }
             }
             Request::Tail { keys } => {
-                reply.suggestion = self.ready_advisor().identifier_tail(&keys).map(|text| Suggestion {
+                reply.suggestion = self.ready_advisor(layout).identifier_tail(&keys).map(|text| Suggestion {
                     text,
                     mode: Mode::Korean,
                     reason: SuggestionReason::MixedLang,
@@ -296,7 +301,7 @@ impl Daemon {
                 });
             }
             Request::Candidates { text } => {
-                let found = self.ready_advisor().candidates(&text);
+                let found = self.ready_advisor(layout).candidates(&text);
                 reply.candidates = found.into_iter().map(|c| (c.text, c.note)).collect();
             }
             Request::Reverted {
@@ -305,7 +310,7 @@ impl Daemon {
                 by_lang_key,
                 reason,
             } => {
-                let mut adv = self.advisor();
+                let mut adv = self.ready_advisor(layout);
                 adv.feedback(if by_lang_key {
                     Feedback::RevertedByLangKey {
                         keys,
@@ -322,7 +327,7 @@ impl Daemon {
                 self.save_personal(&adv);
             }
             Request::Accepted { keys, mode, text, prev, auto } => {
-                let mut adv = self.ready_advisor();
+                let mut adv = self.ready_advisor(layout);
                 adv.feedback(Feedback::Accepted { keys, mode, text, prev, was_auto_changed: auto });
                 self.save_personal_sometimes(&adv);
             }
@@ -332,12 +337,12 @@ impl Daemon {
     }
 
     /// 지금 설정을 반영한 조언자
-    fn ready_advisor(&self) -> MutexGuard<'_, ModelAdvisor> {
+    fn ready_advisor(&self, layout: Layout) -> MutexGuard<'_, ModelAdvisor> {
         let opts = self.config().opts;
         let mut adv = self.advisor();
         adv.auto_switch = opts.auto();
         adv.typo_fix = opts.typo();
-        adv.set_layout(Layout::from_u8(opts.sebeolsik as u8));
+        adv.set_layout(layout);
         if let Some(m) = adv.model.as_mut() {
             m.set_learning(opts.learn_words);
         }
@@ -827,7 +832,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orot_core::{KeyEvent, KeyStroke};
+    use orot_core::{KeyEvent, KeyStroke, Layouts};
 
     const SHIPPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/model.orot");
 
@@ -878,7 +883,7 @@ mod tests {
         assert!(b.import(&file) && b.import(&file));
         assert_eq!(b.learned_words().len(), 2);
         assert!(b.learned_words().contains(&format!("ㅈㅅ\t{SNIPPET_MARK}죄송합니다")));
-        assert!(b.config().opts.sebeolsik);
+        assert!(b.config().opts.layouts.sebeolsik);
         assert_eq!(b.config().excluded, ["code.exe", "vim.exe"]);
         b.remove_snippet("ㅈㅅ");
         assert_eq!(b.learned_words().len(), 1);
@@ -904,6 +909,33 @@ mod tests {
             }
             got += &c.handle_key(KeyEvent::Enter).commit.unwrap_or_default();
             assert_eq!(got, want);
+        }
+    }
+
+    /// 한 데몬에 물어도 앱마다 고른 자판으로 읽는다.
+    #[test]
+    fn each_app_keeps_its_own_layout() {
+        static D: std::sync::OnceLock<Daemon> = std::sync::OnceLock::new();
+        let config = Config::parse("sebeolsik=1\n");
+        D.get_or_init(|| daemon(Some(Model::load_from_path(SHIPPED).unwrap()), config));
+        let new = || {
+            let mut c = orot_tsf::client::Client::new(|l| D.get()?.respond(l));
+            c.refresh_opts();
+            c
+        };
+        let read = |c: &mut orot_tsf::client::Client, keys: &str| {
+            let mut got = String::new();
+            for ch in keys.chars().chain([' ']) {
+                let ev = if ch == ' ' { KeyEvent::Space } else { KeyEvent::Letter(KeyStroke::new(ch, false)) };
+                got += &c.handle_key(ev).commit.unwrap_or_default();
+            }
+            got + &c.handle_key(KeyEvent::Enter).commit.unwrap_or_default()
+        };
+        let (mut a, mut b) = (new(), new());
+        assert_eq!((a.label(), b.handle_key(KeyEvent::LangSwitch).mode, b.label()), ("두", Mode::Korean, "세"));
+        for _ in 0..2 {
+            assert_eq!(read(&mut a, "dkssud hello"), "안녕 hello ");
+            assert_eq!(read(&mut b, "jfshea hello"), "안녕 hello ");
         }
     }
 
@@ -936,7 +968,7 @@ mod tests {
                 caps_double: false,
                 toggle_key: ToggleKey::Ctrl,
                 double_tap_ms: 450,
-                sebeolsik: true,
+                layouts: Layouts::from_bits(6),
                 ..Opts::default()
             },
             excluded: vec!["code.exe".into(), "카카오톡.exe".into()],

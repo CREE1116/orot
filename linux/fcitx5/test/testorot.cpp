@@ -1,6 +1,8 @@
 // 실제 Fcitx5 인스턴스에 키를 넣고, 앱이 받는 확정 글자를 확인한다.
+#include <chrono>
 #include <cstdlib>
 #include <string>
+#include <thread>
 
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/log.h>
@@ -148,6 +150,7 @@ static void run(Instance *instance, bool model) {
     auto *orot = instance->addonManager().addon("orot");
     RawConfig layout;
     layout.setValueByPath("Sebeolsik", "True");
+    layout.setValueByPath("Dubeolsik", "False");
     orot->setConfig(layout);
     expect("안녕 ");
     type("jfshea");
@@ -159,6 +162,22 @@ static void run(Instance *instance, bool model) {
     expect("가3");
     type("kf");
     FCITX_ASSERT(send(Key(FcitxKey_KP_3)));
+
+    // 둘 다 고르면 한/영 키가 두벌식 → 세벌식 → 영문으로 돈다
+    layout.setValueByPath("Dubeolsik", "True");
+    orot->setConfig(layout);
+    std::this_thread::sleep_for(std::chrono::milliseconds(400)); // 2연타가 되지 않게 쉰다
+    FCITX_ASSERT(send(Key(FcitxKey_Alt_R))); // 세벌식 → 영문
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    FCITX_ASSERT(send(Key(FcitxKey_Alt_R))); // → 두벌식
+    expect("가 ");
+    type("rk");
+    FCITX_ASSERT(send(space));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    FCITX_ASSERT(send(Key(FcitxKey_Alt_R))); // → 세벌식
+    expect("가 ");
+    type("kf");
+    FCITX_ASSERT(send(space));
     layout.setValueByPath("Sebeolsik", "False");
     orot->setConfig(layout);
 

@@ -3,6 +3,14 @@ import Combine
 
 /// 설정 저장소 (`local.orot` UserDefaults) 및 SwiftUI 갱신 모델.
 /// 단독 `swiftc` 빌드 호환을 위해 `@State` 대신 `ObservableObject`를 사용한다.
+enum InputSource: UInt8, CaseIterable {
+    case dubeolsik, sebeolsik, english
+
+    var title: String { ["두벌식", "세벌식 최종", "영문 QWERTY"][Int(rawValue)] }
+    var badge: String { ["두", "세", "A"][Int(rawValue)] }
+    var bit: Int { 1 << Int(rawValue) }
+}
+
 final class SettingsStore: ObservableObject {
     static let shared = SettingsStore()
 
@@ -132,14 +140,29 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    /// 두벌식 대신 세벌식 최종 자판
-    var sebeolsik: Bool {
+    /// 한/영 키로 오갈 한글 자판들. 1 두벌식, 2 세벌식 최종, 4 자동 전환은 세벌식으로
+    var layouts: Int {
         didSet {
-            defaults.set(sebeolsik, forKey: "opt.sebeolsik")
+            defaults.set(layouts, forKey: "opt.layouts")
             onMlOptionsChanged?()
             objectWillChange.send()
         }
     }
+
+    /// 지금 한글 자판
+    var layout: InputSource = .dubeolsik {
+        didSet { objectWillChange.send() }
+    }
+
+    var source: InputSource { isKorean ? layout : .english }
+
+    /// 목록에 넣은 입력 소스들. 한/영 키가 이 차례로 오간다.
+    var sources: [InputSource] { InputSource.allCases.filter { $0 == .english || layouts & $0.bit != 0 } }
+
+    /// 메뉴 막대의 글자. 한글 자판을 둘 다 쓰면 어느 쪽인지 알린다.
+    var sourceLabel: String { isKorean && layouts & 3 != 3 ? "한" : source.badge }
+
+    func setLayout(_ bit: Int, _ on: Bool) { layouts = on ? layouts | bit : layouts & ~bit }
 
     /// ⌥Return으로 후보 창(다시 바꾸기·한자·기호·이모지)을 연다
     var candidateKey: Bool {
@@ -263,7 +286,7 @@ final class SettingsStore: ObservableObject {
         self.langDoubleTapMs = min(max(savedDoubleTap, 150), 600)
         self.autoLangSwitch = defaults.object(forKey: "opt.autoLangSwitch") as? Bool ?? true
         self.typoCorrection = defaults.object(forKey: "opt.typoCorrection") as? Bool ?? true
-        self.sebeolsik = defaults.bool(forKey: "opt.sebeolsik")
+        self.layouts = defaults.object(forKey: "opt.layouts") as? Int ?? 1
         self.candidateKey = defaults.object(forKey: "opt.candidateKey") as? Bool ?? true
         self.learnWords = defaults.object(forKey: "opt.learnWords") as? Bool ?? true
         self.electronOneSyllableSafe = defaults.object(forKey: "opt.electronOneSyllableSafe") as? Bool ?? false
@@ -286,7 +309,8 @@ final class SettingsStore: ObservableObject {
     func exportRows() -> String {
         let flags: [(String, Bool)] = [
             ("manual_mode", manualMode), ("auto_switch", autoLangSwitch), ("typo_fix", typoCorrection),
-            ("learn_words", learnWords), ("sebeolsik", sebeolsik), ("esc_to_english", escToEnglish),
+            ("learn_words", learnWords), ("dubeolsik", layouts & 1 != 0), ("sebeolsik", layouts & 2 != 0),
+            ("auto_sebeolsik", layouts & 4 != 0), ("esc_to_english", escToEnglish),
             ("caps_double", capsLockDoubleJamo),
         ]
         var rows = flags.map { "SET\t\($0.0)\t\($0.1 ? 1 : 0)" }
@@ -305,7 +329,9 @@ final class SettingsStore: ObservableObject {
             case "auto_switch": autoLangSwitch = on
             case "typo_fix": typoCorrection = on
             case "learn_words": learnWords = on
-            case "sebeolsik": sebeolsik = on
+            case "dubeolsik": setLayout(1, on)
+            case "sebeolsik": setLayout(2, on)
+            case "auto_sebeolsik": setLayout(4, on)
             case "esc_to_english": escToEnglish = on
             case "caps_double": capsLockDoubleJamo = on
             case "double_tap_ms": if let ms = Int(p[2]) { langDoubleTapMs = min(max(ms, 150), 600) }

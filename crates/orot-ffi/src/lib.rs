@@ -1,5 +1,5 @@
 use orot_advisor::{Model, ModelAdvisor};
-use orot_core::{AppProfile, EngineOutput, KeyEvent, KeyStroke, Layout, Mode, OrotEngine};
+use orot_core::{AppProfile, EngineOutput, KeyEvent, KeyStroke, Layout, Layouts, Mode, OrotEngine};
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -120,12 +120,27 @@ pub unsafe extern "C" fn orot_engine_set_learning(handle: *mut OrotEngineHandle,
     }
 }
 
-/// 한글 자판: 0 두벌식, 1 세벌식 최종. 조합 중이 아닐 때 부른다.
+/// 한/영 키로 오갈 한글 자판들: 1 두벌식, 2 세벌식 최종, 4 자동 전환은 세벌식으로. 조합 중이 아닐 때 부른다.
 #[no_mangle]
-pub unsafe extern "C" fn orot_engine_set_layout(handle: *mut OrotEngineHandle, layout: u8) {
+pub unsafe extern "C" fn orot_engine_set_layouts(handle: *mut OrotEngineHandle, bits: u8) {
     if let Some(h) = handle.as_mut() {
-        h.inner.set_layout(Layout::from_u8(layout));
+        h.inner.set_layouts(Layouts::from_bits(bits));
     }
+}
+
+/// 지금 한글 자판: 0 두벌식, 1 세벌식 최종. 영문이면 자동 전환이 쓸 자판이다.
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_get_layout(handle: *const OrotEngineHandle) -> u8 {
+    handle.as_ref().map_or(0, |h| h.inner.layout() as u8)
+}
+
+/// 입력 메뉴에서 고른다: 0 두벌식, 1 세벌식 최종, 2 영문
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_select_source(handle: *mut OrotEngineHandle, source: u8) -> OrotResult {
+    let Some(h) = handle.as_mut() else {
+        return empty_result(Mode::Korean);
+    };
+    h.inner.select((source < 2).then(|| Layout::from_u8(source))).into()
 }
 
 #[no_mangle]

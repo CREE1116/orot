@@ -38,7 +38,7 @@ final class StatusBarController: NSObject {
     func updateIcon(korean: Bool) {
         DispatchQueue.main.async { [weak self] in
             guard let self, let btn = self.statusItem?.button else { return }
-            let label = korean ? "한" : "A"
+            let label = self.store.sourceLabel
             switch self.store.menuBarStyle {
             case "outline":
                 btn.title = ""
@@ -47,20 +47,28 @@ final class StatusBarController: NSObject {
                 btn.title = ""
                 btn.image = self.renderFilledBadge(label)
             default:
-                btn.image = nil
-                let isOrotFont = (self.store.menuBarFont == "orotSebeol")
-                let font = self.resolveMenuBarFont(size: isOrotFont ? 16.5 : 15.5, korean: korean)
-                btn.attributedTitle = NSAttributedString(
-                    string: label,
-                    attributes: [
-                        .font: font,
-                        .baselineOffset: isOrotFont ? -1.0 : (korean ? -0.5 : -0.2),
-                    ]
-                )
+                btn.title = ""
+                let orot = self.store.menuBarFont == "orotSebeol"
+                btn.image = Self.renderGlyph(label, font: self.resolveMenuBarFont(size: orot ? 20 : 15.5, korean: korean))
             }
             btn.alphaValue = self.store.manualMode ? 0.45 : 1.0
             self.rebuildMenu()
         }
+    }
+
+    /// 글꼴마다 글자가 줄에서 앉는 높이가 달라, 실제 모양을 재서 가운데에 그린다.
+    private static func renderGlyph(_ label: String, font: NSFont) -> NSImage {
+        let img = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: label, attributes: [.font: font]))
+            let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+            ctx.textPosition = CGPoint(x: rect.midX - ink.midX, y: rect.midY - ink.midY)
+            CTLineDraw(line, ctx)
+            return true
+        }
+        img.isTemplate = true
+        img.accessibilityDescription = label
+        return img
     }
 
     private func resolveMenuBarFont(size: CGFloat, korean: Bool) -> NSFont {
@@ -92,13 +100,13 @@ final class StatusBarController: NSObject {
             NSColor.black.setStroke()
             path.stroke()
 
-            let font = NSFont.systemFont(ofSize: label == "한" ? 9.5 : 10.5, weight: .semibold)
+            let font = NSFont.systemFont(ofSize: label != "A" ? 9.5 : 10.5, weight: .semibold)
             let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
             let s = label as NSString
             let ts = s.size(withAttributes: attrs)
             let pt = NSPoint(
                 x: (rect.width - ts.width) / 2.0,
-                y: (rect.height - ts.height) / 2.0 + (label == "한" ? 0.3 : 0.0)
+                y: (rect.height - ts.height) / 2.0 + (label != "A" ? 0.3 : 0.0)
             )
             s.draw(at: pt, withAttributes: attrs)
             return true
@@ -115,13 +123,13 @@ final class StatusBarController: NSObject {
             path.fill()
 
             NSGraphicsContext.current?.compositingOperation = .destinationOut
-            let font = NSFont.systemFont(ofSize: label == "한" ? 9.5 : 10.5, weight: .bold)
+            let font = NSFont.systemFont(ofSize: label != "A" ? 9.5 : 10.5, weight: .bold)
             let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
             let s = label as NSString
             let ts = s.size(withAttributes: attrs)
             let pt = NSPoint(
                 x: (rect.width - ts.width) / 2.0,
-                y: (rect.height - ts.height) / 2.0 + (label == "한" ? 0.3 : 0.0)
+                y: (rect.height - ts.height) / 2.0 + (label != "A" ? 0.3 : 0.0)
             )
             s.draw(at: pt, withAttributes: attrs)
             return true
@@ -134,12 +142,12 @@ final class StatusBarController: NSObject {
         guard let item = statusItem else { return }
         let menu = NSMenu(title: "오롯")
 
-        let langLabel = store.isKorean ? "한글" : "영문"
-        let autoLabel = store.manualMode ? "수동" : "자동"
-        let modeTitle = "오롯 · \(langLabel) · \(autoLabel)"
-        let toggleModeItem = NSMenuItem(title: modeTitle, action: #selector(toggleModeAction), keyEquivalent: "")
-        toggleModeItem.target = self
-        menu.addItem(toggleModeItem)
+        for source in store.sources {
+            let item = makeToggle(source.title, on: store.source == source, action: #selector(selectSource(_:)))
+            item.tag = Int(source.rawValue)
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
 
         if !store.activeAppName.isEmpty {
             let appItem = NSMenuItem(
@@ -238,8 +246,8 @@ final class StatusBarController: NSObject {
         UpdateChecker.shared.applyModelUpdateAndNotify()
     }
 
-    @objc private func toggleModeAction() {
-        EngineBridge.shared.toggleModeFromMenu()
+    @objc private func selectSource(_ item: NSMenuItem) {
+        InputSource(rawValue: UInt8(item.tag)).map(EngineBridge.shared.select)
     }
 
     @objc private func toggleAutoMode() {

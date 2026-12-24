@@ -3,7 +3,7 @@
 //! 조합 상태와 한/영 모드는 DLL(앱 프로세스) 안에만 있다. 데몬은 단어가 끝날 때 모델의 조언만 돌려주므로,
 //! 데몬이 죽거나 멈춰도 잃을 상태가 없다.
 
-use orot_core::{AppProfile, KeyStroke, Mode, PrevWord, Suggestion, SuggestionReason};
+use orot_core::{AppProfile, KeyStroke, Layout, Layouts, Mode, PrevWord, Suggestion, SuggestionReason};
 
 /// 요청·응답 1건의 최대 크기. 파이프 버퍼와 같아 한 번의 write/read로 끝난다.
 pub const MAX_MSG: usize = 4096;
@@ -31,8 +31,7 @@ pub struct Opts {
     /// 이 앱은 영문 모드에서 자동 전환을 하지 않는다. 앱 이름을 보낸 `Hello`의 응답에서만 뜻이 있다.
     pub excluded: bool,
     pub learn_words: bool,
-    /// 두벌식 대신 세벌식 최종
-    pub sebeolsik: bool,
+    pub layouts: Layouts,
 }
 
 impl Default for Opts {
@@ -47,7 +46,7 @@ impl Default for Opts {
             double_tap_ms: 320,
             excluded: false,
             learn_words: true,
-            sebeolsik: false,
+            layouts: Layouts::default(),
         }
     }
 }
@@ -71,7 +70,7 @@ impl Opts {
             | (self.toggle_key as u32) << 6
             | (self.double_tap_ms as u32) << 8
             | (self.learn_words as u32) << 24
-            | (self.sebeolsik as u32) << 25
+            | (self.layouts.to_bits() as u32) << 25
     }
 
     fn from_bits(b: u32) -> Self {
@@ -90,7 +89,7 @@ impl Opts {
             double_tap_ms: (b >> 8) as u16,
             // 이전 버전 데몬은 이 비트를 켜지 않으므로 모르는 요청을 받지 않는다
             learn_words: b & 1 << 24 != 0,
-            sebeolsik: b & 1 << 25 != 0,
+            layouts: Layouts::from_bits((b >> 25 & 7) as u8),
         }
     }
 }
@@ -289,8 +288,22 @@ pub fn encode_request(req: &Request) -> String {
     }
 }
 
+/// 앱마다 자판이 다를 수 있어 요청 앞에 지금 자판을 붙인다.
+pub fn with_layout(layout: Layout, request: &str) -> String {
+    format!("L{}\t{request}", layout as u8)
+}
+
+/// 자판을 떼어 낸다. 붙이지 않는 이전 버전 DLL은 두벌식뿐이다.
+pub fn split_layout(line: &str) -> (Layout, &str) {
+    match line.split_once('\t') {
+        Some(("L1", rest)) => (Layout::Sebeolsik, rest),
+        Some(("L0", rest)) => (Layout::Dubeolsik, rest),
+        _ => (Layout::Dubeolsik, line),
+    }
+}
+
 pub fn decode_request(line: &str) -> Option<Request> {
-    let parts: Vec<&str> = line.strip_suffix('\n')?.split('\t').collect();
+    let parts: Vec<&str> = split_layout(line).1.strip_suffix('\n')?.split('\t').collect();
     match parts.as_slice() {
         ["H", app] => Some(Request::Hello { app: unescape(app) }),
         ["T"] => Some(Request::ToggleManual),
@@ -450,7 +463,7 @@ mod tests {
                     typo_fix: false,
                     toggle_key: ToggleKey::Ctrl,
                     double_tap_ms: 600,
-                    sebeolsik: true,
+                    layouts: Layouts::from_bits(6),
                     excluded: true,
                     ..Opts::default()
                 },

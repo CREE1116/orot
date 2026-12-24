@@ -11,6 +11,55 @@ pub enum Layout {
     Sebeolsik = 1,
 }
 
+/// 쓰기로 고른 한글 자판들. 한/영 키는 두벌식 → 세벌식 → 영문 차례로, 고른 것끼리만 오간다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layouts {
+    pub dubeolsik: bool,
+    pub sebeolsik: bool,
+    /// 둘 다 쓸 때, 영문에서 자동으로 바꿀 한글이 세벌식이다
+    pub auto_sebeolsik: bool,
+}
+
+impl Default for Layouts {
+    fn default() -> Self {
+        Self::from_bits(1)
+    }
+}
+
+impl Layouts {
+    pub fn only(layout: Layout) -> Self {
+        Self::from_bits(1 << layout as u8)
+    }
+
+    /// 1 두벌식, 2 세벌식 최종, 4 자동 전환은 세벌식으로
+    pub fn from_bits(b: u8) -> Self {
+        Self { dubeolsik: b & 1 != 0, sebeolsik: b & 2 != 0, auto_sebeolsik: b & 4 != 0 }
+    }
+
+    pub fn to_bits(self) -> u8 {
+        self.dubeolsik as u8 | (self.sebeolsik as u8) << 1 | (self.auto_sebeolsik as u8) << 2
+    }
+
+    /// 아무것도 고르지 않았으면 두벌식이다
+    pub fn has(self, layout: Layout) -> bool {
+        match layout {
+            Layout::Dubeolsik => self.dubeolsik || !self.sebeolsik,
+            Layout::Sebeolsik => self.sebeolsik,
+        }
+    }
+
+    pub fn auto(self) -> Layout {
+        if self.sebeolsik && (self.auto_sebeolsik || !self.dubeolsik) { Layout::Sebeolsik } else { Layout::Dubeolsik }
+    }
+
+    /// 이 자판 다음에 올 한글 자판. 더 없으면 영문 차례다.
+    pub(crate) fn after(self, current: Option<Layout>) -> Option<Layout> {
+        [Layout::Dubeolsik, Layout::Sebeolsik]
+            .into_iter()
+            .find(|&l| self.has(l) && current.is_none_or(|c| l as u8 > c as u8))
+    }
+}
+
 /// 세벌식 글쇠 하나가 내는 것. 번호는 유니코드 초성·중성·종성 차례 (종성은 1부터)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unit {
