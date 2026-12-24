@@ -32,7 +32,7 @@ jobs:
           targets: i686-pc-windows-msvc, aarch64-pc-windows-msvc
 
       - name: Run unit tests
-        run: cargo test -p orot-core -p orot-advisor -p orot-tsf
+        run: cargo test -p orot-core -p orot-ml -p orot-advisor -p orot-tsf
 
       - name: Build Windows TSF COM DLL & Daemon (release, static CRT)
         env:

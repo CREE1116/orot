@@ -353,12 +353,15 @@ mod tests {
     #[test]
     fn added_words_work_at_once_in_both_modes() {
         let mut m = model();
-        for (keys, word) in [("rmfo", "rmfo"), ("dhfht", "오롯"), ("gkcpt", "gkcpt")] {
+        for (keys, word) in [("dhfht", "오롯"), ("gkcpt", "gkcpt")] {
             assert!(m.add_word(word));
             for mode in [Mode::Korean, Mode::English] {
                 assert_eq!(read(&m, keys, mode), word, "{mode:?}");
             }
         }
+        // 아주 흔한 말과 글쇠가 같으면 지금 모드를 따른다. 한글 모드에서도 넣은 말이 이기면 "그래"를 칠 수 없다
+        assert!(m.add_word("rmfo"));
+        assert_eq!((read(&m, "rmfo", Mode::Korean), read(&m, "rmfo", Mode::English)), ("그래".into(), "rmfo".into()));
         assert!(!m.add_word("두 말") && !m.add_word("a1") && !m.add_word(""));
         assert!(m.remove_personal_word("rmfo"));
         assert_eq!(read(&m, "rmfo", Mode::English), "그래");

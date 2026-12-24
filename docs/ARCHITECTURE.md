@@ -153,8 +153,8 @@ cp models/model.orot site/assets/model.orot
 # macOS 빌드 및 로컬 설치
 ./macos/install.sh
 
-# DMG 패키징 (SHA-256 출력)
-./macos/package_dmg.sh
+# DMG 패키징 (SHA-256 출력). 배포용은 두 가지 프로세서를 모두 넣는다
+OROT_ARCHS="arm64 x86_64" ./macos/package_dmg.sh
 ```
 
-새 릴리즈 발행 시 `macos/OrotIM/Resources/Info.plist`의 `CFBundleShortVersionString`, `windows/orot.iss`, `linux/fcitx5/CMakeLists.txt`, `Casks/orot.rb`의 `version`/`sha256`을 맞춥니다. `v<ver>` 릴리즈에는 `OrotIM-<ver>-macos.dmg`와 Windows CI 산출물 `OrotIM-<ver>-windows-x64-setup.exe`를, 모델만 바뀌면 `model-v16.<n>` 릴리즈에 `model.orot`을 첨부합니다. 웹 데모는 `site/index.html`의 `?v=` 번호도 올립니다.
+새 릴리즈 발행 시 `macos/OrotIM/Resources/Info.plist`의 `CFBundleShortVersionString`, `windows/orot.iss`, `linux/fcitx5/CMakeLists.txt`, `Casks/orot.rb`의 `version`/`sha256`을 맞춥니다. `v<ver>` 릴리즈에는 macOS CI 산출물 `OrotIM-<ver>-macos.dmg`(Apple 실리콘·인텔 공용. 로컬에서 만들면 한쪽만 들어간다)와 Windows CI 산출물 `OrotIM-<ver>-windows-x64-setup.exe`를, 모델만 바뀌면 `model-v16.<n>` 릴리즈에 `model.orot`을 첨부합니다. 웹 데모는 `site/index.html`의 `?v=` 번호도 올립니다.

@@ -90,7 +90,7 @@ struct LearnedWordsView: View {
                         .disabled(state.word.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 .textFieldStyle(.roundedBorder)
-                Text(state.message.isEmpty ? "단어를 넣으면 그 말은 바꾸지 않고 바로 알아봅니다. 풀어 쓸 글을 함께 적으면 상용구가 됩니다. (ㅈㅅ → 죄송합니다)" : state.message)
+                Text(state.message.isEmpty ? "단어를 넣으면 모르던 이름이나 용어도 바로 알아봅니다. 풀어 쓸 글을 함께 적으면 상용구가 됩니다. (ㅈㅅ → 죄송합니다)" : state.message)
                     .font(.caption)
                     .foregroundStyle(state.message.isEmpty ? .secondary : .primary)
                 Divider()
