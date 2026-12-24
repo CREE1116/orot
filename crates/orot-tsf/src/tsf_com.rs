@@ -515,7 +515,6 @@ impl OrotTextService {
         let mut p = self.read(ctx, true);
         if !p.password && self.is_single(ctx) {
             p.selected = imm32_selection().unwrap_or_default();
-            diag_log(&format!("TMP imm32 selection {:?}", p.selected));
         }
         p
     }
