@@ -1,0 +1,2 @@
+# 바이너리에 그대로 넣는 자료라 윈도우에서 받아도 줄 끝이 바뀌면 안 된다
+crates/orot-advisor/data/*.tsv text eol=lf

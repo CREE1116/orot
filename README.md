@@ -53,6 +53,7 @@
 | `n-gram`, `don't`, `foo_bar`, URL | 그대로 유지 | 식별자·연결 문장부호·URL 보존 |
 | `ㅋㅋ`, `ㅇㅇ`, `ㄹㅇ` | 그대로 유지 | 초성 채팅체 보존 |
 | 세벌식 최종에서 `jfshea`, `githubjcnt` | `안녕`, `github에서` | 설정에서 자판을 고르면 같은 모델이 판단 (오타 교정은 두벌식만) |
+| `학교` 다음 한자 키 (맥은 `⌥Return`) | `學校`, `🏫` … | 조합 중인 글자나 선택한 글자를 한자·기호·이모지로, 또는 한/영을 다시 바꿈 (`ㅗ디ㅣㅐ` → `hello`) |
 | 자동 변환 직후 `⌫` 또는 한/영 키 | 원래대로 복구 + 예외 학습 | 되돌린 단어는 다음부터 건드리지 않음 |
 
 ### 정확도
@@ -81,8 +82,8 @@
 
 | 플랫폼 | 상태 | 네이티브 셸 | 설치 방식 | 비고 |
 | :--- | :---: | :--- | :--- | :--- |
-| **macOS** | ✅ 지원 | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / 소스 빌드 | 단일 입력 소스, 메뉴바 `한`/`A`, 키 디테일, 일렉트론 깨짐 완화 |
-| **Windows** | ✅ 지원 | TSF (`orot_tsf.dll` + `orot-daemon`) | 설치 파일 (`.exe`) | `Win + Space` 전환, 로그인 시 데몬 자동 시작 |
+| **macOS** | ✅ 지원 | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / 소스 빌드 | macOS 13 이상, Apple 실리콘·인텔. 단일 입력 소스, 메뉴바 `한`/`A`, 키 디테일, 일렉트론 깨짐 완화 |
+| **Windows** | ✅ 지원 | TSF (`orot_tsf.dll` + `orot-daemon`) | 설치 파일 (`.exe`) | x64·ARM64. `Win + Space` 전환, 로그인 시 데몬 자동 시작 |
 | **Linux** | 🧪 시험판 | Fcitx5 애드온 | 소스 빌드 (`.deb`) | Wayland · X11, [설치 안내](linux/README.md) |
 
 ---
@@ -116,6 +117,7 @@ brew install --cask orot
 - **`Caps Lock`**: 짧게 = 한/영 전환(0ms) · `0.5초` 길게 = 대소문자 고정 · 켜진 상태에서 한글 = 쌍자음/쌍모음(`ㅃㅉㄸㄲㅆㅒㅖ`)
 - **한글 모드 `` ` ``**: `₩` 대신 `` ` `` 입력 (`Shift`는 그대로 `~`)
 - **`⌫`**: 마지막 글자는 자모 단위, 이전 글자는 글자 단위
+- **`⌥Return`**: 조합 중이거나 글자를 선택했을 때 한자·기호·이모지 후보를 엽니다. 그 밖에는 앱이 그대로 받습니다 (설정에서 On/Off)
 - **`ESC`**: 즉시 영문 모드 전환 (Vim/IDE용, 설정에서 On/Off)
 - **일렉트론 끝 글자 깨짐 완화**: 디스코드·슬랙·노션에서 조합을 동기 확정해 끝 글자 중복·자음 분리를 완화합니다. (필요 시 설정에서 `일렉트론 1글자 안전 모드` 사용 가능)
 - **입력 소스 목록에 안 보이면**: 설치 후 로그아웃·로그인하면 시스템 캐시가 갱신됩니다.
@@ -149,6 +151,8 @@ Fcitx5 애드온을 소스에서 빌드해 설치합니다. 방법은 [linux/REA
   - Windows: `%APPDATA%\Orot\model.orot`
 - **작고 빠른 모델 파일**: 값을 비트 단위로 줄이고 자주 쓰는 항목을 앞에 둔 13.9 MB 파일을 `mmap`으로 바로 읽습니다. 자세한 구조는 [포맷 문서](docs/OROT_FORMAT.md)에 있습니다.
 - **자주 쓰는 말 배우기**: 두 번 이상 쓴 이름이나 용어를 기억해 변환과 오타 교정에 씁니다. 바로 지운 말은 배우지 않고, 오래 안 쓴 말은 잊습니다. 터미널에서 친 말은 배우지 않습니다. macOS와 Windows에서는 목록을 보고 지울 수 있고, 모든 플랫폼에서 설정으로 끌 수 있습니다.
+- **단어·상용구 직접 넣기**: 단어를 넣으면 바로 알아보고, 풀어 쓸 글을 함께 적으면 상용구가 됩니다 (`ㅈㅅ` → `죄송합니다`). 수동 모드에서는 한글 줄임말만 풀립니다.
+- **내보내기·가져오기**: 배운 말, 상용구, 설정을 파일 하나로 옮깁니다. macOS와 Windows가 같은 파일을 씁니다. Linux는 [파일을 직접 둡니다](linux/README.md#단어와-상용구-직접-넣기).
 - **되돌린 말 기억**: 자동 변환을 `⌫`나 한/영 키로 되돌리면 원본 키 시퀀스를 로컬(`personal.tsv`)에 기록해 같은 오탐을 반복하지 않습니다.
 - **프라이버시 (0 byte)**: 입력 내용, 학습 단어, 진단 로그는 어떤 경우에도 외부로 전송되지 않습니다. (업데이트 확인은 GitHub Releases만 조회합니다. macOS에서는 설정에서 끌 수 있고, Windows에서는 로그인할 때 한 번 확인합니다.)
 
@@ -169,4 +173,4 @@ Fcitx5 애드온을 소스에서 빌드해 설치합니다. 방법은 [linux/REA
 - [ML 구조 (`docs/ML_ARCHITECTURE.md`)](docs/ML_ARCHITECTURE.md) · [벤치마크 (`docs/BENCHMARK.md`)](docs/BENCHMARK.md) · [ML 작업 기록 (`docs/ML_WORKLOG.md`)](docs/ML_WORKLOG.md)
 - 지난 기록: [첫 설계 (`docs/DESIGN.md`)](docs/DESIGN.md) · [옛 모델 (`docs/MODEL.md`)](docs/MODEL.md)
 
-<sub>**데이터 출처**: `ark/data` 단어 빈도 목록은 [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018, CC-BY-SA 4.0)를 기반으로 합니다.</sub>
+<sub>**데이터 출처**: `ark/data` 단어 빈도 목록은 [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018, CC-BY-SA 4.0)를 기반으로 합니다. 한자 사전은 [libhangul](https://github.com/libhangul/libhangul)의 `hanja.txt`(BSD-3-Clause, Choe Hwanjin)이며, 라이선스 전문은 [`hanja.tsv`](crates/orot-advisor/data/hanja.tsv) 앞부분에 있습니다.</sub>

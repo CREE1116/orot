@@ -53,6 +53,7 @@ Orot edits quietly only when confident, and leaves ambiguous text untouched.
 | `n-gram`, `don't`, `foo_bar`, URLs | Kept intact | Preserves identifiers, punctuation & URLs |
 | `ㅋㅋ`, `ㅇㅇ`, `ㄹㅇ` | Kept intact | Preserves Hangul chat slang |
 | `jfshea`, `githubjcnt` in Sebeolsik Final | `안녕`, `github에서` | Pick the layout in settings; the same model decides (typo repair is Dubeolsik only) |
+| Hanja key after `학교` (`⌥Return` on Mac) | `學校`, `🏫` … | Turns the word being typed, or selected text, into Hanja, symbols or emoji, or flips KO/EN again (`ㅗ디ㅣㅐ` → `hello`) |
 | `⌫` or language key after auto-edit | Reverted + learned | Immediately remembered so it won't repeat |
 
 ### Accuracy
@@ -81,8 +82,8 @@ Orot shares one Rust core and `.orot` model across every desktop shell.
 
 | Platform | Status | Native Shell | Installation | Notes |
 | :--- | :---: | :--- | :--- | :--- |
-| **macOS** | ✅ Available | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / Source | Single input source, `한`/`A` menu bar, key details, Electron fix |
-| **Windows** | ✅ Available | TSF (`orot_tsf.dll` + `orot-daemon`) | Installer (`.exe`) | Switch via `Win + Space`, auto-start daemon on login |
+| **macOS** | ✅ Available | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / Source | macOS 13 or later, Apple silicon and Intel. Single input source, `한`/`A` menu bar, key details, Electron fix |
+| **Windows** | ✅ Available | TSF (`orot_tsf.dll` + `orot-daemon`) | Installer (`.exe`) | x64 and ARM64. Switch via `Win + Space`, auto-start daemon on login |
 | **Linux** | 🧪 Experimental | Fcitx5 addon | Build from source (`.deb`) | Wayland · X11, [install guide](linux/README.md) |
 
 ---
@@ -116,6 +117,7 @@ brew install --cask orot
 - **`Caps Lock`**: Tap = KO/EN switch (0ms) · hold `0.5s` = Caps Lock · while active in Korean = double consonants/vowels (`ㅃㅉㄸㄲㅆㅒㅖ`)
 - **Korean mode `` ` ``**: Outputs `` ` `` instead of `₩` (`Shift` = `~`)
 - **`⌫`**: Jamo-by-jamo on the active syllable, whole syllable before it
+- **`⌥Return`**: Opens Hanja, symbol and emoji candidates while composing or with text selected; otherwise the app gets the key (toggleable)
 - **`ESC`**: Switch to English immediately (toggleable for Vim/IDEs)
 - **Electron final-syllable fix**: Synchronously commits composition before Space/Enter in Discord, Slack, and Notion to reduce duplicated final syllables. (Optionally enable *Electron 1-syllable safe mode* in Settings.)
 - **Not appearing in Input Sources?** Log out and log back in after installing to refresh the system cache.
@@ -149,6 +151,8 @@ Build and install the Fcitx5 addon from source; see [linux/README.md](linux/READ
   - On restart, both use whichever is newer: this file or the model inside the app.
 - **Small, fast model file**: values are packed into bits and frequent entries are placed first, so the 13.9 MB file is read directly through `mmap`. See the [format document](docs/OROT_FORMAT.md) (Korean).
 - **Learns the words you use**: Names and terms you have typed at least twice inform conversion and typo correction. Words you delete right away are not learned, and unused ones fade. Nothing typed in a terminal is learned. Review or delete the words on macOS and Windows, or turn learning off in Settings on any platform.
+- **Your own words and snippets**: Add a word and it is recognized right away; add an expansion and it becomes a snippet (`ㅈㅅ` → `죄송합니다`). In manual mode only Hangul abbreviations expand.
+- **Export and import**: Learned words, snippets and settings move in one file shared by macOS and Windows. On Linux, [put the file in place yourself](linux/README.md).
 - **Remembers what you undo**: Undoing an auto-edit with `⌫` or the language key records the original key sequence locally (`personal.tsv`) so Orot won't touch that word again.
 - **Privacy (0 byte)**: Keystrokes, learned words, and diagnostic logs never leave your machine. (The update check only queries GitHub Releases. You can turn it off on macOS; Windows checks once at login.)
 
