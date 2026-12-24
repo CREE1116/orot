@@ -269,7 +269,9 @@ pub unsafe fn open() {
     );
     static LOAD: std::sync::Once = std::sync::Once::new();
     LOAD.call_once(|| {
-        AddFontMemResourceEx(TITLE_FONT.as_ptr() as *const c_void, TITLE_FONT.len() as u32, None, &0);
+        // 선언은 읽기 전용이지만 윈도우가 여기에 글꼴 수를 쓴다
+        let mut count = 0u32;
+        AddFontMemResourceEx(TITLE_FONT.as_ptr() as *const c_void, TITLE_FONT.len() as u32, None, &mut count);
     });
     let sizes = [(32, 400), (22, 400), (13, 600), (14, 400), (12, 400)];
     for (i, (slot, (size, weight))) in FONTS.iter().zip(sizes).enumerate() {
@@ -356,7 +358,7 @@ unsafe fn build(hwnd: HWND, dpi: u32) {
         add(i, STATIC, name, 0, OUTSIDE, (LEFT, 24, COL, 42), HEAD);
     }
     for (id, page, y, title) in TOGGLES {
-        add(page, BUTTON, title, tab | BS_AUTOCHECKBOX, id, (LEFT + 1, y + 1, COL - 2, ROW - 2), BODY);
+        add(page, BUTTON, title, tab | BS_AUTOCHECKBOX, id, (LEFT + 10, y + 1, COL - 20, ROW - 2), BODY);
     }
     add(INPUT, STATIC, "자동 모드 전환", 0, OUTSIDE, (LEFT + 2, 288, COL, 20), SECTION);
     for (i, (id, title)) in [(TOGGLE_KEY, "단축키"), (DOUBLE_TAP, "2연타 간격")].into_iter().enumerate() {
@@ -520,9 +522,9 @@ unsafe fn draw_button(n: &NMCUSTOMDRAW) {
         text(dc, &label, inset(12), if on { SECTION } else { BODY }, if on { c(INK) } else { c(SOFT) }, DT_LEFT);
     } else if TOGGLES.iter().any(|t| t.0 == id) {
         let on = SendMessageW(n.hdr.hwndFrom, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 == BST_CHECKED.0 as isize;
-        text(dc, &label, inset(15), BODY, ink(c(INK)), DT_LEFT);
+        text(dc, &label, inset(6), BODY, ink(c(INK)), DT_LEFT);
         let (w, h, k) = (px(38, dpi), px(22, dpi), px(16, dpi));
-        let (x, y) = (r.right - px(15, dpi) - w, (r.top + r.bottom - h) / 2);
+        let (x, y) = (r.right - px(6, dpi) - w, (r.top + r.bottom - h) / 2);
         let track = RECT { left: x, top: y, right: x + w, bottom: y + h };
         let edge = if on { None } else { Some((c(LINE), px(1, dpi))) };
         round_rect(dc, track, (h - 1) / 2, Some(ink(if on { c(INK) } else { c(WASH) })), edge);
