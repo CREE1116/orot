@@ -146,7 +146,7 @@ Build and install the Fcitx5 addon from source; see [linux/README.md](linux/READ
 ## Model · Personalization · Privacy
 
 - **`.orot` hot-swap**: Drop in a new `model.orot` without reinstalling the app.
-  - macOS: `~/Library/Application Support/orot/model.orot` (or Settings → `교체…`)
+  - macOS: `~/Library/Application Support/orot/model.orot` (or Settings → 일반 → 모델 파일)
   - Windows: `%APPDATA%\Orot\model.orot`
   - On restart, both use whichever is newer: this file or the model inside the app.
 - **Small, fast model file**: values are packed into bits and frequent entries are placed first, so the 13.9 MB file is read directly through `mmap`. See the [format document](docs/OROT_FORMAT.md) (Korean).

@@ -451,6 +451,7 @@ final class StatusBarController: NSObject {
             let win = makeWindow(OrotSettingsView(store: store, nav: settingsNav, words: learnedState), title: "오롯 설정")
             win.styleMask.formUnion([.miniaturizable, .resizable])
             win.setContentSize(NSSize(width: 780, height: 600))
+            win.contentMinSize = NSSize(width: 720, height: 520)
             win.center()
             settingsWindow = win
         }
@@ -470,6 +471,7 @@ final class StatusBarController: NSObject {
                 self?.onboardingWindow?.close()
                 self?.onboardingWindow = nil
             }, title: "오롯 시작하기")
+            win.setContentSize(NSSize(width: 500, height: 420))
             win.center()
             onboardingWindow = win
         }
