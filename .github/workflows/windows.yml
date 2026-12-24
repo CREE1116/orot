@@ -155,6 +155,7 @@ jobs:
   arm64:
     needs: build-windows
     runs-on: windows-11-arm
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4
       - name: Install and type
@@ -167,6 +168,9 @@ jobs:
           Get-ChildItem "$env:ProgramFiles\Orot" | Out-Host
           Start-Sleep 3
           if (-not (Get-Process orot-daemon)) { throw "daemon is not running" }
+          # 이 기계는 첫 로그인 안내가 전체 화면으로 떠 있어 다른 창이 글자를 받지 못한다
+          Get-Process WWAHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 2
           $failed = @()
           foreach ($exe in Get-ChildItem win-typing -Recurse -Filter win_typing.exe) {
             Write-Host "=== $($exe.FullName)"

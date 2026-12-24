@@ -3,24 +3,31 @@ on:
   push:
     branches: [exp-user-fit]
     paths: [".github/workflows/tmp-arm.yml"]
+permissions: { actions: read, contents: read }
 jobs:
-  probe:
+  arm64:
     runs-on: windows-11-arm
-    timeout-minutes: 6
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - shell: pwsh
+      - uses: actions/download-artifact@v4
+        with: { run-id: 51645126910, github-token: "${{ github.token }}" }
+      - name: Install and type
+        shell: pwsh
         run: |
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public static class U{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetClassNameW(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowTextW(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);}'
-          function Front { $h=[U]::GetForegroundWindow(); $c=New-Object Text.StringBuilder 200; $t=New-Object Text.StringBuilder 200; [void][U]::GetClassNameW($h,$c,200); [void][U]::GetWindowTextW($h,$t,200); $p=0; [void][U]::GetWindowThreadProcessId($h,[ref]$p); "front: $h [$c] '$t' $((Get-Process -Id $p -EA SilentlyContinue).ProcessName)" }
-          function Shot($n) { $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $m=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($m); $g.CopyFromScreen(0,0,0,0,$m.Size); $m.Save("$PWD/$n.png") }
-          Front; Shot before
-          Get-Process | Where-Object MainWindowHandle -ne 0 | Select-Object ProcessName, MainWindowTitle | Format-Table | Out-Host
-          $f=New-Object Windows.Forms.Form; $f.TopMost=$true; $x=New-Object Windows.Forms.TextBox; $f.Controls.Add($x); $f.Show(); $f.Activate(); [void]$x.Focus()
-          [Windows.Forms.Application]::DoEvents(); Front
-          [Windows.Forms.SendKeys]::SendWait("hello"); [Windows.Forms.Application]::DoEvents(); "typed without Orot: '$($x.Text)'"
-          Shot after
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: arm, path: "*.png" }
+          $setup = (Get-ChildItem orot-windows-x64 -Recurse -Filter *-setup.exe).FullName
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw "setup failed: $($p.ExitCode)" }
+          Get-ChildItem "$env:ProgramFiles\Orot" | Out-Host
+          Start-Sleep 3
+          if (-not (Get-Process orot-daemon)) { throw "daemon is not running" }
+          # 이 기계는 첫 로그인 안내가 전체 화면으로 떠 있어 다른 창이 글자를 받지 못한다
+          Get-Process WWAHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 2
+          $failed = @()
+          foreach ($exe in Get-ChildItem win-typing -Recurse -Filter win_typing.exe) {
+            Write-Host "=== $($exe.FullName)"
+            & $exe.FullName 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { $failed += $exe.FullName }
+          }
+          if ($failed) { throw "typing failed: $($failed -join ', ')" }
