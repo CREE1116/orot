@@ -6,7 +6,7 @@ jobs:
     env: { RUSTFLAGS: "-C target-feature=+crt-static" }
     strategy:
       fail-fast: false
-      matrix: { kind: [full, new-term, new-term2, master-term, master-term2] }
+      matrix: { kind: [full, new-term, new-term2] }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ startsWith(matrix.kind, 'master') && 'master' || github.sha }}" }

@@ -35,13 +35,15 @@ use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CLASSES_ROOT,
     KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
+use windows::Win32::UI::Input::Ime::{IMR_RECONVERTSTRING, RECONVERTSTRING};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SendInput, ToUnicode, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    GetFocus, GetKeyState, SendInput, ToUnicode, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_BACK, VK_CAPITAL,
     VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_PACKET, VK_RBUTTON, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetGUIThreadInfo, GUITHREADINFO, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE,
+    GetGUIThreadInfo, IsWindowUnicode, SendMessageW, GUITHREADINFO, GUI_INMENUMODE, GUI_POPUPMENUMODE,
+    GUI_SYSTEMMENUMODE, WM_IME_REQUEST,
 };
 use windows::Win32::UI::TextServices::{
     CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
@@ -60,7 +62,6 @@ use windows::Win32::UI::TextServices::{
     ITfLangBarItemMgr,
     InputScope,
     GUID_COMPARTMENT_EMPTYCONTEXT,
-    GUID_COMPARTMENT_TRANSITORYEXTENSION_PARENT,
     GUID_COMPARTMENT_KEYBOARD_DISABLED,
     GUID_PROP_INPUTSCOPE,
     IS_PASSWORD,
@@ -253,12 +254,31 @@ fn is_disabled(ctx: &ITfContext) -> bool {
         })
 }
 
-/// TSF를 쓰지 않는 앱의 입력칸은 글자가 없는 임시 칸이다. EDIT와 RichEdit은 윈도우가 진짜 글을 담은 칸을 따로 알려 준다.
-fn text_context(ctx: &ITfContext) -> Option<ITfContext> {
+/// TSF를 쓰지 않는 앱의 입력칸에는 글자가 없다. 그런 앱에는 IMM32의 재변환 요청으로 선택한 글자를 묻는다.
+fn imm32_selection() -> Option<String> {
     unsafe {
-        let doc: ITfCompartmentMgr = ctx.GetDocumentMgr().ok()?.cast().ok()?;
-        let value = doc.GetCompartment(&GUID_COMPARTMENT_TRANSITORYEXTENSION_PARENT).ok()?.GetValue().ok()?;
-        windows::core::IUnknown::try_from(&value).ok()?.cast::<ITfDocumentMgr>().ok()?.GetTop().ok()
+        let hwnd = GetFocus();
+        if hwnd.is_invalid() || !IsWindowUnicode(hwnd).as_bool() {
+            return None;
+        }
+        let ask = |p: *mut c_void| {
+            SendMessageW(hwnd, WM_IME_REQUEST, WPARAM(IMR_RECONVERTSTRING as usize), LPARAM(p as isize)).0
+        };
+        let size = usize::try_from(ask(std::ptr::null_mut())).ok().filter(|n| (32..=1 << 20).contains(n))?;
+        let mut buf = vec![0u32; size.div_ceil(4)];
+        (*buf.as_mut_ptr().cast::<RECONVERTSTRING>()).dwSize = size as u32;
+        if ask(buf.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let r = buf.as_ptr().cast::<RECONVERTSTRING>().read_unaligned();
+        // 길이는 글자 수, 위치는 바이트다. 앱이 준 값이므로 범위를 확인한다
+        let (at, len) = (r.dwStrOffset as usize + r.dwCompStrOffset as usize, r.dwCompStrLen as usize);
+        if len == 0 || len >= SELECTION_UNITS || at + len * 2 > buf.len() * 4 {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(buf.as_ptr().cast::<u8>().add(at), len * 2);
+        let units: Vec<u16> = bytes.chunks(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        Some(String::from_utf16_lossy(&units).trim_end_matches(['\r', '\n']).to_string())
     }
 }
 
@@ -492,12 +512,11 @@ impl OrotTextService {
 
     /// 선택한 글자와 메뉴를 열 자리
     fn read_selection(&self, ctx: &ITfContext) -> Probe {
-        if self.read(ctx, false).password {
-            return Probe::default();
+        let mut p = self.read(ctx, true);
+        if !p.password && self.is_single(ctx) {
+            p.selected = imm32_selection().unwrap_or_default();
+            diag_log(&format!("TMP imm32 selection {:?}", p.selected));
         }
-        let parent = text_context(ctx);
-        let p = self.read(parent.as_ref().unwrap_or(ctx), true);
-        diag_log(&format!("TMP selection parent={} selected={:?} below={:?}", parent.is_some(), p.selected, p.below));
         p
     }
 

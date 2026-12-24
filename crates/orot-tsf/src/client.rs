@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 /// 데몬이 답하지 않으면 이 시간 동안 다시 묻지 않는다. 멈춘 데몬 때문에 매 단어가 느려지는 것을 막는다.
 const RETRY_AFTER: Duration = Duration::from_secs(3);
 
+/// 이만큼 쉬었다 치면 설정부터 다시 받는다. 포커스가 바뀐 것을 알려 주지 않는 앱도 있다 (Windows Terminal)
+const OPTS_FRESH: Duration = Duration::from_secs(2);
+
 /// 셸은 밑줄로 미뤄 둔 글자를 모르므로 터미널에서는 어절마다 바로 확정한다.
 const TERMINALS: [&str; 10] = [
     "windowsterminal.exe", "openconsole.exe", "conhost.exe", "mintty.exe", "alacritty.exe",
@@ -30,6 +33,7 @@ pub struct RemoteAdvisor {
     call: Call,
     opts: Opts,
     down_since: Option<Instant>,
+    asked_at: Option<Instant>,
 }
 
 impl RemoteAdvisor {
@@ -45,6 +49,7 @@ impl RemoteAdvisor {
         if line.len() > MAX_MSG {
             return None;
         }
+        self.asked_at = Some(Instant::now());
         match (self.call)(&line).and_then(|l| decode_response(&l)) {
             Some(r) => {
                 self.down_since = None;
@@ -166,6 +171,7 @@ impl Client {
                 call,
                 opts: Opts::default(),
                 down_since: None,
+                asked_at: None,
             }),
             last_lang_switch: None,
         }
@@ -221,6 +227,10 @@ impl Client {
     }
 
     pub fn handle_key(&mut self, event: KeyEvent) -> EngineOutput {
+        let asked = self.engine.advisor().asked_at;
+        if !self.engine.is_composing() && asked.is_some_and(|t| t.elapsed() > OPTS_FRESH) {
+            self.refresh_opts();
+        }
         let opts = self.opts();
         let double_tap = event == KeyEvent::LangSwitch
             && opts.toggle_key == ToggleKey::DoubleTap
@@ -399,5 +409,17 @@ mod tests {
         let out = c.handle_key(KeyEvent::Tab);
         assert_eq!(out.commit.as_deref(), Some("가"));
         assert!(!out.consume_key);
+    }
+
+    /// 포커스 신호가 없는 앱도 쉬었다 치면 첫 글자부터 새 설정으로 친다.
+    #[test]
+    fn a_word_after_a_pause_starts_with_current_settings() {
+        fn call(_: &str) -> Option<String> {
+            let opts = Opts { sebeolsik: true, ..Opts::default() };
+            Some(crate::protocol::encode_response(&Response { opts, ..Response::default() }))
+        }
+        let mut c = Client::new(call);
+        c.engine.advisor_mut().asked_at = Instant::now().checked_sub(OPTS_FRESH * 2);
+        assert_eq!(c.handle_key(KeyEvent::Letter(KeyStroke::new('k', false))).preedit, "ㄱ");
     }
 }

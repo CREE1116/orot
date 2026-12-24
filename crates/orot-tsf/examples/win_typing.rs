@@ -186,6 +186,7 @@ fn main() {
                 ("gkrry", "", b'3', "學校"),
                 ("gkrry", "", VK_ESCAPE.0 as u8, "학교"),
                 ("", "ㅗ디ㅣㅐ", b'1', "hello"),
+                ("", "~학교", b'1', "1~학교"), // 선택하지 않았으면 열리지 않는다
             ];
             for (typed, selected, pick, want) in cases.into_iter().filter(|_| !sebeolsik) {
                 let _ = SetWindowTextW(edit, w!(""));
@@ -198,7 +199,7 @@ fn main() {
                 // 빈 HSTRING은 NULL이라 글자를 지우지 않는다
                 let _ = SetWindowTextW(edit, w!(""));
                 let _ = SetWindowTextW(edit, &windows::core::HSTRING::from(selected));
-                if !selected.is_empty() {
+                if !selected.is_empty() && !selected.starts_with('~') {
                     SendMessageW(edit, windows::Win32::UI::Controls::EM_SETSEL, WPARAM(0), LPARAM(-1));
                 }
                 pump(100);
@@ -211,9 +212,6 @@ fn main() {
                     std::thread::sleep(Duration::from_millis(400));
                     key(VK_ESCAPE.0, 0);
                 });
-                let (mut a, mut b) = (0u32, 0u32);
-                SendMessageW(edit, windows::Win32::UI::Controls::EM_GETSEL, WPARAM(&mut a as *mut _ as usize), LPARAM(&mut b as *mut _ as isize));
-                println!("  TMP before hanja: sel {a}..{b} focus {}", GetFocus() == edit);
                 key(VK_KANJI.0, 1600);
                 let got = text(edit);
                 println!("  {} hanja {typed:?}{selected:?} -> {got:?}", if got == want { "ok" } else { "WRONG" });
