@@ -1,0 +1,27 @@
+name: tmp ui
+on:
+  push:
+    branches: [exp-user-fit]
+    paths: ["crates/orot-tsf/src/daemon/**", ".github/workflows/tmp-ui.yml", "windows/test-settings.ps1"]
+jobs:
+  ui:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p orot-tsf --bin orot-daemon
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+      - run: |
+          $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+          foreach ($t in "light", "dark") {
+            New-Item $k -Force | Out-Null
+            Set-ItemProperty $k AppsUseLightTheme ([int]($t -eq "light")) -Type DWord
+            ./windows/test-settings.ps1 -Daemon (Resolve-Path target/release/orot-daemon.exe) -Model (Resolve-Path models/model.orot) -Shot "$PWD/$t.png"
+          }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui
+          path: "*.png"

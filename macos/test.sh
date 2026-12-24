@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ARCH="$(uname -m)"
 OUT="$ROOT/build/test"
 mkdir -p "$OUT/OrotTest.app/Contents/MacOS" "$OUT/OrotTest.app/Contents/Resources"
-cp "$ROOT/models/model.orot" "$OUT/OrotTest.app/Contents/Resources/"
+cp "$ROOT/models/model.orot" "$ROOT/macos/OrotIM/Resources/OrotSebeol-Serif.ttf" "$OUT/OrotTest.app/Contents/Resources/"
 cp "$ROOT/macos/OrotIM/Resources/Info.plist" "$OUT/OrotTest.app/Contents/"
 swiftc -target "$ARCH-apple-macosx13.0" -import-objc-header "$ROOT/crates/orot-ffi/include/orot.h" \
     $(ls "$ROOT"/macos/OrotIM/Sources/*.swift | grep -v /main.swift) "$ROOT/macos/OrotIM/Tests/main.swift" \

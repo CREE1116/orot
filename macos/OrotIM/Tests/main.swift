@@ -123,7 +123,12 @@ check("\(bridge.importPersonal(from: file))", "false", "다른 파일은 받지 
 store.sebeolsik = true
 run("세벌식", "안녕 카 github에서 ") { type("jfshea 0f githubjcnt ") }
 store.sebeolsik = false
+CTFontManagerRegisterFontsForURL(Bundle.main.url(forResource: "OrotSebeol-Serif", withExtension: "ttf")! as CFURL, .process, nil)
+let nav = SettingsNav()
 let words = LearnedWordsState()
 words.reload()
-shoot(LearnedWordsView(state: words).frame(width: 520, height: 480), "words.png")
+for page in SettingsPage.allCases {
+    nav.page = page
+    shoot(OrotSettingsView(store: store, nav: nav, words: words).frame(width: 780, height: 600), "settings-\(page).png")
+}
 exit(failed == 0 ? 0 : 1)

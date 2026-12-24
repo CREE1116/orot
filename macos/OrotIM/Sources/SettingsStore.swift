@@ -271,7 +271,10 @@ final class SettingsStore: ObservableObject {
         if self.menuBarStyle == "jikgyeol" {
             self.menuBarStyle = "plain"
         }
-        self.menuBarFont = defaults.string(forKey: "opt.menuBarFont") ?? "orotDirect"
+        self.menuBarFont = defaults.string(forKey: "opt.menuBarFont") ?? "orotSebeol"
+        if self.menuBarFont == "orotDirect" {
+            self.menuBarFont = "orotSebeol"
+        }
         self.onboarded = defaults.bool(forKey: "onboarded")
         self.autoUpdateCheck = defaults.object(forKey: "opt.autoUpdateCheck") as? Bool ?? true
         self.autoModelUpdate = defaults.object(forKey: "opt.autoModelUpdate") as? Bool ?? true

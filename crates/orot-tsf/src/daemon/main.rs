@@ -100,20 +100,20 @@ fn exe_name(input: &str) -> Option<String> {
 /// 목록에서 상용구를 배운 단어와 가르는 표시
 const SNIPPET_MARK: &str = "→ ";
 
-/// `WORD\t낱말\t횟수`는 `낱말\t몇 번`으로, `키\t한글\t영문` 횟수는 `키\t무엇을 유지하는지`로 바꾼다.
+/// `WORD\t낱말\t횟수`는 `낱말\t몇 회`으로, `키\t한글\t영문` 횟수는 `키\t무엇을 유지하는지`로 바꾼다.
 fn learned_row(line: &str) -> Option<String> {
     if let Some((key, text)) = line.strip_prefix("SNIP\t").and_then(|l| l.split_once('\t')) {
         return Some(format!("{key}\t{SNIPPET_MARK}{text}"));
     }
     if let Some((word, n)) = line.strip_prefix("WORD\t").and_then(|l| l.split_once('\t')) {
-        return Some(format!("{word}\t{n}번"));
+        return Some(format!("{word}\t{n}회"));
     }
     let mut parts = line.split('\t');
     let key = parts.next()?;
     let ko = parts.next()?.parse::<f64>().ok()? > 0.0;
     let en = parts.next()?.parse::<f64>().ok()? > 0.0;
     let keeps = match (ko, en) {
-        (true, true) => "한/영 모두 유지",
+        (true, true) => "변환 제외",
         (true, false) => "한글 유지",
         _ => "영문 유지",
     };
@@ -434,11 +434,10 @@ fn open_settings_in_running_daemon() {
 
 /// `orot-daemon.exe` 옆의 `Orot.ico`. 없으면 기본 아이콘.
 #[cfg(windows)]
-unsafe fn tray_icon() -> windows::Win32::UI::WindowsAndMessaging::HICON {
+unsafe fn tray_icon(size: i32) -> windows::Win32::UI::WindowsAndMessaging::HICON {
     use windows::core::PCWSTR;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, LoadIconW, LoadImageW, HICON, IDI_APPLICATION, IMAGE_ICON,
-        LR_LOADFROMFILE, SM_CXSMICON, SM_CYSMICON,
+        LoadIconW, LoadImageW, HICON, IDI_APPLICATION, IMAGE_ICON, LR_LOADFROMFILE,
     };
     use std::os::windows::ffi::OsStrExt;
     std::env::current_exe()
@@ -450,8 +449,8 @@ unsafe fn tray_icon() -> windows::Win32::UI::WindowsAndMessaging::HICON {
                 None,
                 PCWSTR(path.as_ptr()),
                 IMAGE_ICON,
-                GetSystemMetrics(SM_CXSMICON),
-                GetSystemMetrics(SM_CYSMICON),
+                size,
+                size,
                 LR_LOADFROMFILE,
             )
             .ok()
@@ -471,7 +470,7 @@ unsafe fn add_tray_icon(hwnd: windows::Win32::Foundation::HWND) {
         uID: 1,
         uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
         uCallbackMessage: WM_TRAY,
-        hIcon: tray_icon(),
+        hIcon: tray_icon(windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CXSMICON)),
         ..Default::default()
     };
     for (d, s) in nid.szTip.iter_mut().zip("오롯 · 클릭하면 설정".encode_utf16()) {
@@ -921,7 +920,7 @@ mod tests {
             }
         };
         type_all("dkssud dkssud gktpdy ");
-        assert!(d.learned_words().contains(&"안녕\t2번".to_string()), "{:?}", d.learned_words());
+        assert!(d.learned_words().contains(&"안녕\t2회".to_string()), "{:?}", d.learned_words());
         d.forget(Some("안녕"));
         assert!(d.learned_words().is_empty());
         d.update(|c| c.opts.learn_words = false);

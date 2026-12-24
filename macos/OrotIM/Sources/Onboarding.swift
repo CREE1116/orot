@@ -59,138 +59,101 @@ struct OnboardingView: View {
     private let totalSteps = 4
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            // 상단 단계 표시
+        VStack(alignment: .leading, spacing: 20) {
+            step
+            Spacer(minLength: 0)
             HStack(spacing: 6) {
                 ForEach(0..<totalSteps, id: \.self) { i in
-                    Capsule()
-                        .fill(i <= state.step ? Color.accentColor : Color.secondary.opacity(0.25))
-                        .frame(height: 4)
-                }
-            }
-
-            if state.step == 0 {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("오롯 (Orot)")
-                        .font(.system(size: 24, weight: .bold, design: .rounded))
-                    Text("생각을 오롯이 한 흐름으로.")
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                    Divider().padding(.vertical, 4)
-                    bullet("자동 한/영 전환 · 오타 교정", "한/영 키를 잊고 쳐도 자연스럽게 바꾸고 두벌식 타이밍 오타를 바로잡습니다.")
-                    bullet("한/영 전환", "Caps Lock으로 지연 없이 즉시 전환하고 메뉴바에 한/A를 표시합니다.")
-                    bullet("일렉트론 안정성", "디스코드·슬랙·노션 등에서 끝 글자 증발과 자소 분리를 줄입니다.")
-                }
-            } else if state.step == 1 {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("맥 키보드 설정 확인")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                    Text("오롯 하나로 한/영을 모두 쓰려면, macOS 기본 Caps Lock 전환을 꺼 두는 게 좋습니다.")
-                        .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("1. 아래 버튼으로 키보드 설정을 엽니다.")
-                        Text("2. 텍스트 입력 → 입력 소스 → [편집…] 클릭")
-                        Text("3. 'Caps Lock 키로 ABC 입력 소스 전환'을 끕니다.")
-                        Text("4. 입력 소스를 오롯으로 선택해 두면 준비 끝!")
-                    }
-                    .font(.callout)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.secondary.opacity(0.08))
-                    .cornerRadius(8)
-
-                    Button("시스템 설정 → 키보드 열기") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-                }
-            } else if state.step == 2 {
-                VStack(alignment: .leading, spacing: 11) {
-                    HStack {
-                        Text("선택: 손쉬운 사용 권한")
-                            .font(.system(size: 20, weight: .bold, design: .rounded))
-                        Spacer()
-                        Text(state.accessibilityGranted ? "허용됨" : "선택 사항")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(
-                                Capsule().fill(
-                                    state.accessibilityGranted
-                                        ? Color.green.opacity(0.18)
-                                        : Color.secondary.opacity(0.16)
-                                )
-                            )
-                            .foregroundStyle(state.accessibilityGranted ? .green : .secondary)
-                    }
-                    Text("권한 없이도 대부분의 앱에서 정상 동작합니다. 아래 상황이 불편할 때만 원하시면 켜세요.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("• 입력칸 밖에서 한/영 키를 눌렀을 때 경고음이 날 때")
-                        Text("• iTerm2 등 일부 터미널에서 Caps Lock 전환이 안 될 때")
-                        Text("• 일렉트론 앱에서 커서 위치에 자동/수동 표시를 쓰고 싶을 때")
-                    }
-                    .font(.callout)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.secondary.opacity(0.08))
-                    .cornerRadius(8)
-
-                    Text("※ 권한을 켜면 macOS 보안 정책상 키 입력 모니터링 안내가 표시될 수 있습니다.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    HStack(spacing: 8) {
-                        Button("권한 요청…") {
-                            state.requestAccessibility()
-                        }
-                        Button("손쉬운 사용 설정 열기") {
-                            state.openAccessibilitySettings()
-                        }
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("바로 써보기")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                    bullet("Caps Lock 짧게", "즉시 한/영 전환 (메뉴바 한 / A가 바로 바뀝니다)")
-                    bullet("⌘ + Caps Lock", "자동 ↔ 수동 모드 전환 (설정에서 단축키 변경 가능)")
-                    bullet("Caps Lock 길게 (0.5초)", "한/영은 유지하고 Caps Lock만 켜고 끕니다")
-                    bullet("한글 모드 ` / ESC", "₩ 대신 ` 입력, ESC로 바로 영문 전환")
-                }
-            }
-
-            Spacer()
-
-            HStack {
-                if state.step > 0 {
-                    Button("이전") { state.step -= 1 }
+                    Capsule().fill(i == state.step ? Theme.ink : Theme.rule).frame(width: i == state.step ? 18 : 6, height: 6)
                 }
                 Spacer()
-                if state.step < totalSteps - 1 {
-                    Button("다음") { state.step += 1 }
-                        .keyboardShortcut(.defaultAction)
-                } else {
-                    Button("시작하기") {
-                        state.stopPolling()
-                        onFinish()
-                    }
-                    .keyboardShortcut(.defaultAction)
+                if state.step > 0 { Button("이전") { state.step -= 1 }.buttonStyle(InkButton()) }
+                Button(state.step < totalSteps - 1 ? "다음" : "시작하기") {
+                    if state.step < totalSteps - 1 { state.step += 1; return }
+                    state.stopPolling()
+                    onFinish()
                 }
+                .buttonStyle(InkButton(filled: true))
+                .keyboardShortcut(.defaultAction)
             }
+            .accessibilityElement(children: .contain)
         }
-        .padding(24)
-        .frame(width: 460, height: 380)
+        .padding(EdgeInsets(top: 44, leading: 32, bottom: 24, trailing: 32))
+        .frame(width: 500, height: 420)
+        .background(Theme.paper)
+        .ignoresSafeArea()
         .onAppear { state.startPolling() }
         .onDisappear { state.stopPolling() }
     }
 
-    private func bullet(_ title: String, _ desc: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.subheadline.weight(.semibold))
-            Text(desc).font(.callout).foregroundStyle(.secondary)
+    @ViewBuilder private var step: some View {
+        switch state.step {
+        case 0:
+            HStack(spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().interpolation(.high).frame(width: 68, height: 68)
+                PageTitle(title: "오롯", note: "한/영 자동 전환 입력기")
+            }
+            Card {
+                example("자동 한/영 전환", "dkssud → 안녕")
+                Rule()
+                example("두벌식 오타 교정", "잇엇어 → 있었어")
+                Rule()
+                example("오프라인 동작", "입력 내용 전송 없음")
+            }
+        case 1:
+            PageTitle(title: "Caps Lock 설정")
+            Card {
+                Row(title: "1. macOS 키보드 설정") { Button("열기") { openKeyboardSettings() }.buttonStyle(InkButton()) }
+                Rule()
+                Row(title: "2. 입력 소스 > 편집") { EmptyView() }
+                Rule()
+                Row(title: "3. ‘Caps Lock 키로 ABC 입력 소스 전환’ 끄기") { EmptyView() }
+                Rule()
+                Row(title: "4. 입력 소스를 오롯으로 선택") { EmptyView() }
+            }
+        case 2:
+            PageTitle(title: "손쉬운 사용 권한", note: "선택 사항")
+            Card {
+                Row(title: "입력칸 밖 한/영 전환 경고음 제거") { EmptyView() }
+                Rule()
+                Row(title: "일부 터미널의 Caps Lock 전환") { EmptyView() }
+                Rule()
+                Row(title: "권한") {
+                    if state.accessibilityGranted { Tag(text: "켜짐", color: Theme.good) } else {
+                        Button("설정 열기") {
+                            state.requestAccessibility()
+                            state.openAccessibilitySettings()
+                        }
+                        .buttonStyle(InkButton())
+                    }
+                }
+            }
+        default:
+            PageTitle(title: "단축키")
+            Card {
+                key("한/영 전환", "Caps Lock")
+                Rule()
+                key("자동 모드 전환", "⌘ Caps Lock")
+                Rule()
+                key("대문자 고정", "Caps Lock 길게")
+                Rule()
+                key("한자·기호·이모지 변환", "⌥ Return")
+                Rule()
+                key("자동 변환 취소", "⌫")
+            }
+        }
+    }
+
+    private func example(_ title: String, _ text: String) -> some View {
+        Row(title: title) { Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.soft) }
+    }
+
+    private func key(_ title: String, _ key: String) -> some View {
+        Row(title: title) {
+            Text(key).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
+                .padding(.horizontal, 9).frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.field))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.rule))
         }
     }
 }

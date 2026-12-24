@@ -110,39 +110,41 @@ struct CandidateList: View {
         VStack(alignment: .leading, spacing: 1) {
             ForEach(start..<min(start + size, items.count), id: \.self) { i in
                 let on = i == selected
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Text("\(i - start + 1)")
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(on ? Color.white.opacity(0.8) : Color.secondary)
-                        .frame(width: 12)
+                        .foregroundStyle(on ? Theme.paper.opacity(0.65) : Theme.faint)
+                        .frame(width: 10)
                     Text(items[i].text)
-                        .font(.system(size: 15))
-                        .foregroundStyle(on ? Color.white : Color.primary)
-                    Spacer(minLength: 12)
+                        .font(.system(size: 16))
+                        .foregroundStyle(on ? Theme.paper : Theme.ink)
+                    Spacer(minLength: 16)
                     Text(items[i].note)
-                        .font(.system(size: 11))
-                        .foregroundStyle(on ? Color.white.opacity(0.8) : Color.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(on ? Theme.paper.opacity(0.75) : Theme.faint)
                 }
                 .lineLimit(1)
-                .padding(.horizontal, 7)
-                .frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: 5).fill(on ? Color.accentColor : Color.clear))
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? Theme.ink : .clear))
                 .contentShape(Rectangle())
                 .onTapGesture { onPick(i) }
             }
             if items.count > size {
-                Text("\(start / size + 1) / \((items.count + size - 1) / size)")
-                    .font(.system(size: 10).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 7)
-                    .padding(.top, 2)
+                HStack {
+                    Text("← →")
+                    Spacer()
+                    Text("\(start / size + 1) / \((items.count + size - 1) / size)").monospacedDigit()
+                }
+                .font(.system(size: 10.5))
+                .foregroundStyle(Theme.faint)
+                .padding(EdgeInsets(top: 5, leading: 9, bottom: 2, trailing: 9))
             }
         }
         .padding(5)
-        .frame(minWidth: 170, maxWidth: 420)
+        .frame(minWidth: 190, maxWidth: 420)
         .fixedSize()
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color(nsColor: .windowBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(nsColor: .separatorColor)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.sheet))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.rule))
     }
 }

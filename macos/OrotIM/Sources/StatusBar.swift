@@ -10,7 +10,7 @@ final class StatusBarController: NSObject {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
-    private var learnedWindow: NSWindow?
+    private let settingsNav = SettingsNav()
     private var toastPanel: NSPanel?
     private var toastHideWork: DispatchWorkItem?
     private let learnedState = LearnedWordsState()
@@ -23,8 +23,8 @@ final class StatusBarController: NSObject {
     func setup() {
         guard statusItem == nil else { return }
 
-        // 번들 내 OrotDirect.ttf를 프로세스 폰트로 등록
-        if let url = Bundle.main.url(forResource: "OrotDirect", withExtension: "ttf") {
+        // 번들 내 OrotSebeol-Serif.ttf를 프로세스 폰트로 등록
+        if let url = Bundle.main.url(forResource: "OrotSebeol-Serif", withExtension: "ttf") {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         }
 
@@ -48,7 +48,7 @@ final class StatusBarController: NSObject {
                 btn.image = self.renderFilledBadge(label)
             default:
                 btn.image = nil
-                let isOrotFont = (self.store.menuBarFont == "orotDirect")
+                let isOrotFont = (self.store.menuBarFont == "orotSebeol")
                 let font = self.resolveMenuBarFont(size: isOrotFont ? 16.5 : 15.5, korean: korean)
                 btn.attributedTitle = NSAttributedString(
                     string: label,
@@ -66,8 +66,8 @@ final class StatusBarController: NSObject {
     private func resolveMenuBarFont(size: CGFloat, korean: Bool) -> NSFont {
         let fallback = NSFont.systemFont(ofSize: size, weight: korean ? .regular : .medium)
         switch store.menuBarFont {
-        case "orotDirect":
-            return NSFont(name: "OrotDirect-Regular", size: size) ?? fallback
+        case "orotSebeol":
+            return NSFont(name: "OrotSebeolSerif-Regular", size: size) ?? fallback
         case "pretendard":
             return NSFont(name: "Pretendard-Regular", size: size) ?? fallback
         case "nanumMyeongjo":
@@ -177,7 +177,7 @@ final class StatusBarController: NSObject {
         menu.addItem(settingsItem)
 
         let learnedItem = NSMenuItem(
-            title: "배운 단어… (\(store.learnedWordCount))",
+            title: "단어와 상용구…",
             action: #selector(openLearnedWords),
             keyEquivalent: ""
         )
@@ -356,14 +356,12 @@ final class StatusBarController: NSObject {
             }
 
             let content = Text(label)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3.5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(manual ? Color(nsColor: .systemGray) : Color.accentColor)
-                )
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(manual ? Theme.ink : Theme.paper)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(manual ? Theme.sheet : Theme.ink))
+                .overlay(Capsule().strokeBorder(Theme.rule))
 
             let host = NSHostingView(rootView: content)
             let fit = host.fittingSize
@@ -449,68 +447,49 @@ final class StatusBarController: NSObject {
     }
 
     @objc func openSettings() {
-        if let win = settingsWindow {
-            win.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
+        if settingsWindow == nil {
+            let win = makeWindow(OrotSettingsView(store: store, nav: settingsNav, words: learnedState), title: "오롯 설정")
+            win.styleMask.formUnion([.miniaturizable, .resizable])
+            win.setContentSize(NSSize(width: 780, height: 600))
+            win.center()
+            settingsWindow = win
         }
-
-        let view = OrotSettingsView(store: store, onSaveDiag: { [weak self] in
-            self?.saveDiag()
-        })
-        let host = NSHostingController(rootView: view)
-        let win = NSWindow(contentViewController: host)
-        win.title = "오롯 설정"
-        win.styleMask = [.titled, .closable, .miniaturizable]
-        win.setContentSize(NSSize(width: 440, height: 420))
-        win.center()
-        win.isReleasedWhenClosed = false
-        settingsWindow = win
-
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    @objc func openOnboarding() {
-        if let win = onboardingWindow {
-            win.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        let state = OnboardingState()
-        let view = OnboardingView(state: state) { [weak self] in
-            self?.store.onboarded = true
-            self?.onboardingWindow?.close()
-            self?.onboardingWindow = nil
-        }
-        let host = NSHostingController(rootView: view)
-        let win = NSWindow(contentViewController: host)
-        win.title = "오롯 시작하기"
-        win.styleMask = [.titled, .closable]
-        win.setContentSize(NSSize(width: 460, height: 380))
-        win.center()
-        onboardingWindow = win
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        present(settingsWindow)
     }
 
     @objc func openLearnedWords() {
         learnedState.reload()
-        if let win = learnedWindow {
-            win.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
+        settingsNav.page = .words
+        openSettings()
+    }
+
+    @objc func openOnboarding() {
+        if onboardingWindow == nil {
+            let win = makeWindow(OnboardingView(state: OnboardingState()) { [weak self] in
+                self?.store.onboarded = true
+                self?.onboardingWindow?.close()
+                self?.onboardingWindow = nil
+            }, title: "오롯 시작하기")
+            win.center()
+            onboardingWindow = win
         }
-        let view = LearnedWordsView(state: learnedState)
-        let host = NSHostingController(rootView: view)
-        let win = NSWindow(contentViewController: host)
-        win.title = "단어와 상용구"
-        win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        win.setContentSize(NSSize(width: 520, height: 480))
-        win.center()
+        present(onboardingWindow)
+    }
+
+    /// 제목줄이 바탕에 스며든 창
+    private func makeWindow(_ view: some View, title: String) -> NSWindow {
+        let win = NSWindow(contentViewController: NSHostingController(rootView: view))
+        win.title = title
+        win.styleMask = [.titled, .closable, .fullSizeContentView]
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.backgroundColor = Theme.window
         win.isReleasedWhenClosed = false
-        learnedWindow = win
-        win.makeKeyAndOrderFront(nil)
+        return win
+    }
+
+    private func present(_ win: NSWindow?) {
+        win?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -523,272 +502,6 @@ final class StatusBarController: NSObject {
     @objc func saveDiag() {
         if let url = EngineBridge.shared.dumpDiagnostics() {
             NSWorkspace.shared.activateFileViewerSelecting([url])
-        }
-    }
-}
-
-struct OrotSettingsView: View {
-    @ObservedObject var store: SettingsStore
-    let onSaveDiag: () -> Void
-
-    private func binding(_ get: @escaping () -> Bool, _ set: @escaping (Bool) -> Void) -> Binding<Bool> {
-        Binding(get: get, set: {
-            set($0)
-            StatusBarController.shared.rebuildMenu()
-        })
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                HStack {
-                    Text("현재 모드")
-                    Spacer()
-                    Text("\(store.isKorean ? "한글 (한)" : "영문 (A)") · \(store.manualMode ? "수동" : "자동")")
-                        .font(.system(.body, design: .rounded).weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                HStack {
-                    Text("자동 전환 · 오타 모델")
-                    Spacer()
-                    Text(store.modelLoaded ? "활성 (\(store.modelLabel.isEmpty ? "orot" : store.modelLabel))" : "미로드")
-                        .foregroundStyle(store.modelLoaded ? .green : .secondary)
-                    Button("교체…") {
-                        let panel = NSOpenPanel()
-                        panel.title = "오롯 모델(.orot) 선택"
-                        panel.canChooseFiles = true
-                        panel.canChooseDirectories = false
-                        panel.allowsMultipleSelection = false
-                        if panel.runModal() == .OK, let url = panel.url {
-                            _ = EngineBridge.shared.installHotSwapModel(from: url)
-                        }
-                    }
-                }
-                HStack {
-                    Text("활성 앱 프로파일")
-                    Spacer()
-                    Text(store.activeAppName.isEmpty ? store.profileLabel : "\(store.activeAppName) · \(store.profileLabel)")
-                        .foregroundStyle(.secondary)
-                }
-                HStack {
-                    Text("손쉬운 사용 권한")
-                    Spacer()
-                    let granted = AXIsProcessTrusted()
-                    Text(granted ? "허용됨" : "미사용 (선택)")
-                        .foregroundStyle(granted ? .green : .secondary)
-                    if !granted {
-                        Button("설정 열기") {
-                            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                            _ = AXIsProcessTrustedWithOptions(opts)
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
-                    }
-                }
-                Picker("메뉴바 아이콘", selection: Binding(
-                    get: { store.menuBarStyle },
-                    set: {
-                        store.menuBarStyle = $0
-                        StatusBarController.shared.updateIcon(korean: store.isKorean)
-                    }
-                )) {
-                    Text("글자만 (한 / A)").tag("plain")
-                    Text("얇은 테두리").tag("outline")
-                    Text("작은 배지").tag("badge")
-                }
-                Picker("메뉴바 글꼴", selection: Binding(
-                    get: { store.menuBarFont },
-                    set: {
-                        store.menuBarFont = $0
-                        StatusBarController.shared.updateIcon(korean: store.isKorean)
-                    }
-                )) {
-                    Text("오롯 직결체 (Orot Direct)").tag("orotDirect")
-                    Text("Pretendard").tag("pretendard")
-                    Text("나눔명조").tag("nanumMyeongjo")
-                    Text("애플명조").tag("appleMyungjo")
-                    Text("KoPub돋움").tag("kopub")
-                    Text("시스템 기본").tag("system")
-                }
-            } header: {
-                Text("상태")
-            }
-
-            Section {
-                Toggle("자동 모드", isOn: Binding(
-                    get: { !store.manualMode },
-                    set: {
-                        store.manualMode = !$0
-                        StatusBarController.shared.updateIcon(korean: store.isKorean)
-                    }
-                ))
-                Picker("자동/수동 전환 단축키", selection: Binding(
-                    get: { store.manualToggleShortcut },
-                    set: {
-                        store.manualToggleShortcut = $0
-                        StatusBarController.shared.rebuildMenu()
-                    }
-                )) {
-                    Text("⌘ + 한/영").tag("cmd")
-                    Text("⌥ + 한/영").tag("opt")
-                    Text("⇧ + 한/영").tag("shift")
-                    Text("한/영 키 2연타").tag("doubleTap")
-                    Text("사용 안 함").tag("off")
-                }
-                if store.manualToggleShortcut == "doubleTap" {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("한/영 키 2연타 인식 속도")
-                            Spacer()
-                            Text("\(store.langDoubleTapMs) ms")
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(
-                            value: Binding(
-                                get: { Double(store.langDoubleTapMs) },
-                                set: { store.langDoubleTapMs = Int($0.rounded()) }
-                            ),
-                            in: 150...600,
-                            step: 10
-                        )
-                        HStack {
-                            Text("빠르게 (150ms)").font(.caption2).foregroundStyle(.tertiary)
-                            Spacer()
-                            Text("느리게 (600ms)").font(.caption2).foregroundStyle(.tertiary)
-                        }
-                    }
-                }
-                Toggle("자동 한/영 전환", isOn: binding({ store.autoLangSwitch }, { store.autoLangSwitch = $0 }))
-                    .disabled(store.manualMode)
-                Toggle("두벌식 오타 교정", isOn: binding({ store.typoCorrection }, { store.typoCorrection = $0 }))
-                    .disabled(store.manualMode || store.sebeolsik)
-            } header: {
-                Text("지능형 입력")
-            } footer: {
-                Text("수동 모드에서는 자동 전환과 오타 교정이 모두 꺼지고 한/영 전환만 동작합니다.")
-            }
-
-            Section {
-                Picker("한글 자판", selection: binding({ store.sebeolsik }, { store.sebeolsik = $0 })) {
-                    Text("두벌식").tag(false)
-                    Text("세벌식 최종").tag(true)
-                }
-                Toggle("⌥Return으로 한자·기호·이모지·한/영 다시 바꾸기", isOn: binding({ store.candidateKey }, { store.candidateKey = $0 }))
-                Toggle("₩ 대신 ` 입력", isOn: binding({ store.backtickInKorean }, { store.backtickInKorean = $0 }))
-                Toggle("Caps Lock 쌍자음", isOn: binding({ store.capsLockDoubleJamo }, { store.capsLockDoubleJamo = $0 }))
-                    .disabled(store.sebeolsik)
-                Toggle("Caps Lock 길게 대소문자", isOn: binding({ store.capsLockLongPress }, { store.capsLockLongPress = $0 }))
-                Toggle("ESC 영문 전환 (Vim/IDE용)", isOn: binding({ store.escToEnglish }, { store.escToEnglish = $0 }))
-            } header: {
-                Text("입력 기능")
-            } footer: {
-                Text("⌥Return은 조합 중이거나 글자를 선택했을 때만 후보 창을 엽니다. 그 밖에는 앱이 받습니다.\nCaps Lock으로 ABC 전환을 끄고 입력 소스를 오롯으로 고정하면 지연 없이 전환됩니다.")
-            }
-
-            Section {
-                let sortedApps = Array(store.passthroughBundleIDs).sorted()
-                if sortedApps.isEmpty {
-                    Text("등록된 앱 없음")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(sortedApps, id: \.self) { bid in
-                        HStack {
-                            Text(appDisplayName(for: bid))
-                            Spacer()
-                            Button {
-                                store.passthroughBundleIDs.remove(bid)
-                            } label: {
-                                Image(systemName: "trash")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.borderless)
-                            .help("목록에서 제거")
-                        }
-                    }
-                }
-                Button("앱 추가…") {
-                    pickPassthroughApp()
-                }
-            } header: {
-                Text("영문 자동 전환 예외 앱")
-            } footer: {
-                Text("등록된 앱의 영문 모드에서는 오롯이 한영 자동 전환을 하지 않고 키 입력을 그대로 전달합니다. (터미널·게임·단축키가 많은 앱 권장)")
-            }
-
-            Section {
-                Toggle("자주 쓰는 말 배우기 (이 Mac에만 저장)", isOn: binding({ store.learnWords }, { store.learnWords = $0 }))
-                HStack {
-                    Text("단어와 상용구")
-                    Spacer()
-                    Text("\(store.learnedWordCount)개")
-                        .foregroundStyle(.secondary)
-                    Button("관리…") {
-                        StatusBarController.shared.openLearnedWords()
-                    }
-                }
-                Toggle("자동 모델 업데이트 (재시작 없이 교체)", isOn: binding({ store.autoModelUpdate }, { store.autoModelUpdate = $0 }))
-                Toggle("앱 업데이트 자동 확인", isOn: binding({ store.autoUpdateCheck }, { store.autoUpdateCheck = $0 }))
-                HStack {
-                    Text(store.availableUpdateTag.isEmpty ? "현재 앱 버전 v\(UpdateChecker.shared.currentAppVersion)" : "새 앱 업데이트: \(store.availableUpdateTag)")
-                        .foregroundStyle(store.availableUpdateTag.isEmpty ? Color.primary : Color.orange)
-                    Spacer()
-                    if !store.availableModelTag.isEmpty && store.availableModelURL != nil {
-                        Button("모델 교체 (\(store.availableModelTag))") { UpdateChecker.shared.applyModelUpdateAndNotify() }
-                    }
-                    Button("업데이트 확인") { UpdateChecker.shared.check(manual: true) }
-                }
-                HStack {
-                    Text("처음 설정 안내")
-                    Spacer()
-                    Button("안내 열기") { StatusBarController.shared.openOnboarding() }
-                }
-                Toggle("상시 디버그 로그 기록 (debug.tsv)", isOn: binding({ store.debugLogEnabled }, { store.debugLogEnabled = $0 }))
-                HStack {
-                    Text("디버그 스냅샷 (최근 500개 이벤트)")
-                    Spacer()
-                    Button("debug.tsv 저장") {
-                        if let url = DebugLogger.shared.saveSnapshot() {
-                            NSWorkspace.shared.activateFileViewerSelecting([url])
-                        }
-                    }
-                }
-                HStack {
-                    Text("일렉트론/디스코드 깨짐 진단 로그")
-                    Spacer()
-                    Button("diag.tsv 저장") { onSaveDiag() }
-                }
-            } header: {
-                Text("개인 학습 · 도움말")
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 460, height: 500)
-    }
-
-    private func appDisplayName(for bundleID: String) -> String {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
-           let bundle = Bundle(url: url),
-           let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String) {
-            return "\(name) (\(bundleID))"
-        }
-        return bundleID
-    }
-
-    private func pickPassthroughApp() {
-        let panel = NSOpenPanel()
-        panel.title = "영문 자동 전환 예외 앱 선택"
-        panel.prompt = "추가"
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.canChooseFiles = true
-        panel.allowedFileTypes = ["app"]
-        if panel.runModal() == .OK, let url = panel.url,
-           let bid = Bundle(url: url)?.bundleIdentifier, !bid.isEmpty {
-            store.passthroughBundleIDs.insert(bid)
         }
     }
 }

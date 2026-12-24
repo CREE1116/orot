@@ -35,6 +35,7 @@ function Bits($app) {
   [int]$r.Split("`t")[1]
 }
 
+Copy-Item "$PSScriptRoot\Orot.ico" (Split-Path $Daemon)
 $old = $env:APPDATA
 $env:APPDATA = Join-Path ([IO.Path]::GetTempPath()) "orot-settings-test"
 Remove-Item $env:APPDATA -Recurse -Force -ErrorAction SilentlyContinue
@@ -51,7 +52,8 @@ try {
   Start-Sleep -Milliseconds 500
   Check ((Msg 101 0xF0) -eq 1) "기본값은 자동 모드"
   Check ((Msg 112 0x18B) -eq 2) "배운 단어 2개가 보인다"
-  Shoot ($Shot -replace "\.png$", "-first.png")
+  # 쪽마다 한 장씩 찍는다. 130부터 왼쪽 목록이다
+  foreach ($page in 1, 2, 3, 4, 0) { Click (130 + $page); Shoot ($Shot -replace "\.png$", "-page$page.png") }
 
   Click 103
   Check ((Ini) -match "typo_fix=0") "오타 교정 끄기가 저장된다"
@@ -60,12 +62,14 @@ try {
   Check ((Ini) -match "learn_words=0") "자주 쓰는 말 배우기를 끌 수 있다"
   Click 119
   Check ((Ini) -match "learn_words=1") "다시 켤 수 있다"
+  Click 131
   Click 120
   Check ((Ini) -match "sebeolsik=1") "세벌식을 고를 수 있다"
   Check (-not [W]::IsWindowEnabled([W]::GetDlgItem($win, 103))) "세벌식에서는 두벌식 오타 교정이 비활성"
   Click 120
   Check ((Ini) -match "sebeolsik=0") "두벌식으로 돌아온다"
 
+  Click 133
   [void][W]::SetText([W]::GetDlgItem($win, 109), 0xC, [IntPtr]::Zero, "C:\Apps\Code.exe")
   Click 110
   Check ((Ini) -match "excluded=code\.exe") "예외 앱이 추가된다"
@@ -77,6 +81,7 @@ try {
 
   Click 111
   Check ((Ini) -match "excluded=\r?\n") "예외 앱이 지워진다"
+  Click 132
   $edits = @{ 121 = "ㅈㅅ"; 122 = "죄송합니다" }
   foreach ($id in $edits.Keys) { [void][W]::SetText([W]::GetDlgItem($win, $id), 0xC, [IntPtr]::Zero, $edits[$id]) }
   Click 123
@@ -91,6 +96,7 @@ try {
   Check ((Msg 112 0x18B) -eq 1) "배운 단어 하나가 지워진다"
   Check ((Get-Content "$env:APPDATA\Orot\personal.tsv").Count -eq 1) "지운 단어가 파일에서도 빠진다"
 
+  Click 130
   Click 101
   Check ((Bits "x.exe") -band 1) "수동 모드로 바뀐다"
   Check (-not [W]::IsWindowEnabled([W]::GetDlgItem($win, 102))) "수동 모드에서는 자동 전환이 비활성"
