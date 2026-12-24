@@ -172,7 +172,9 @@ jobs:
           Start-Sleep 5
           $exes = Get-ChildItem win-typing -Recurse -Filter win_typing.exe
           # 뒤이어 뜨는 안내는 글자를 한참 쳐야 닫힌다. 연습으로 한 번 돌리고, 결과는 아래에서만 본다
-          & $exes[0].FullName *> $null
+          $try = Start-Process $exes[0].FullName -PassThru -NoNewWindow -RedirectStandardOutput try.txt -RedirectStandardError try-err.txt
+          if (-not $try.WaitForExit(120000)) { Write-Host "practice run did not finish"; $try.Kill() }
+          Get-Content try.txt, try-err.txt -Tail 5
           $failed = @()
           foreach ($exe in $exes) {
             Write-Host "=== $($exe.FullName)"
