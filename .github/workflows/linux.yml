@@ -17,7 +17,12 @@ on:
 
 jobs:
   build-linux:
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -28,7 +33,18 @@ jobs:
             libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev
       - name: Build, type real keys through Fcitx5, and package
         run: linux/build.sh
+      - name: Install the package on the distributions we name
+        run: |
+          for image in ubuntu:24.04 debian:13; do
+            echo "== $image"
+            docker run --rm -v "$PWD/target/linux:/deb" "$image" sh -ec '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends /deb/*.deb >/dev/null
+              so=$(dpkg -L fcitx5-orot | grep "orot\.so$")
+              ldd -r "$so" > /tmp/ldd 2>&1; cat /tmp/ldd
+              ! grep -E "not found|undefined symbol" /tmp/ldd'
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: orot-linux-x64
+          name: orot-linux-${{ matrix.arch }}
           path: target/linux/*.deb
