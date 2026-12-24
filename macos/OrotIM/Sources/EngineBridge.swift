@@ -282,6 +282,11 @@ final class EngineBridge {
                 out.append(LearnedWordRow(id: "w:" + key, key: key, ko: 0, en: 0, uses: Int(n)))
                 continue
             }
+            if parts.count == 3, parts[0] == "SNIP" {
+                let key = String(parts[1])
+                out.append(LearnedWordRow(id: "s:" + key, key: key, ko: 0, en: 0, expansion: String(parts[2])))
+                continue
+            }
             guard parts.count == 3,
                   let ko = Double(parts[1]),
                   let en = Double(parts[2]) else { continue }
@@ -291,9 +296,35 @@ final class EngineBridge {
         return out
     }
 
-    func removeLearnedWord(_ key: String) {
-        _ = key.withCString { orot_engine_remove_personal(handle, $0) }
+    func removeLearnedWord(_ row: LearnedWordRow) {
+        if row.expansion != nil {
+            _ = orot_engine_set_snippet(handle, row.key, "")
+        } else {
+            _ = orot_engine_remove_personal(handle, row.key)
+        }
         savePersonal(force: true)
+    }
+
+    /// `expansion`이 비어 있으면 단어, 아니면 상용구로 넣는다.
+    func addWord(_ word: String, expansion: String) -> Bool {
+        let ok = expansion.isEmpty ? orot_engine_add_word(handle, word) : orot_engine_set_snippet(handle, word, expansion)
+        savePersonal(force: true)
+        return ok
+    }
+
+    func exportPersonal(to url: URL) -> Bool {
+        guard orot_engine_save_personal(handle, url.path) == 0, let file = try? FileHandle(forWritingTo: url) else { return false }
+        defer { try? file.close() }
+        return (try? file.seekToEnd()) != nil && (try? file.write(contentsOf: Data(settings.exportRows().utf8))) != nil
+    }
+
+    func importPersonal(from url: URL) -> Bool {
+        guard let text = try? String(contentsOf: url, encoding: .utf8),
+              text.range(of: "(?m)^(WORD|GUARD|PAIR|SNIP|SET)\t", options: .regularExpression) != nil,
+              orot_engine_merge_personal(handle, url.path) >= 0 else { return false }
+        settings.importRows(text)
+        savePersonal(force: true)
+        return true
     }
 
     func clearLearnedWords() {
@@ -321,6 +352,7 @@ final class EngineBridge {
             return
         }
         lastLangSwitchTime = nil
+        CandidatePanel.shared.close()
         let target = client ?? lastClient
         let res = orot_engine_force_commit(handle)
         _ = apply(res, to: target)
@@ -377,8 +409,20 @@ final class EngineBridge {
         // 한/영 키 외 다른 키가 들어오면 더블탭 판정 초기화
         lastLangSwitchTime = nil
 
+        if CandidatePanel.shared.isOpen {
+            let shortcut = !event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+            if shortcut {
+                CandidatePanel.shared.close()
+            } else if CandidatePanel.shared.handle(keyCode: event.keyCode, characters: event.characters) {
+                return true
+            }
+        }
+
         // Command / Control / Option 단축키는 조합을 먼저 확정하고 앱으로 통과
         let mods = event.modifierFlags.intersection([.command, .control, .option])
+        if mods == .option, event.keyCode == KeyCode.returnKey, settings.candidateKey, openCandidates(client: client) {
+            return true
+        }
         if !mods.isEmpty {
             if !lastMarkedText.isEmpty {
                 commit(client: client)
@@ -472,6 +516,36 @@ final class EngineBridge {
             commit(client: client)
         }
         return false
+    }
+
+    /// 조합 중인 글자나 선택한 글자의 후보를 연다. 바꿀 것이 없으면 false라서 키는 앱으로 간다.
+    private func openCandidates(client: IMKTextInput) -> Bool {
+        let composing = lastMarkedText
+        let selection = client.selectedRange()
+        var source = composing
+        if composing.isEmpty {
+            guard selection.location != NSNotFound, (1...200).contains(selection.length) else { return false }
+            source = client.attributedSubstring(from: selection)?.string ?? ""
+        }
+        guard let raw = source.withCString({ orot_engine_candidates(handle, $0) }) else { return false }
+        defer { orot_string_free(raw) }
+        let items = String(cString: raw).split(separator: "\u{1e}").map { row in
+            let p = row.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+            return Candidate(text: p[0], note: p.count > 1 ? p[1] : "")
+        }
+        CandidatePanel.shared.open(items, near: StatusBarController.shared.caretRect(for: client)) { [weak self] picked in
+            guard let self else { return }
+            if composing.isEmpty {
+                client.insertText(picked.text, replacementRange: selection)
+                return
+            }
+            // 조합 중이던 글자를 대신한다
+            client.insertText(picked.text, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+            self.lastMarkedText = ""
+            picked.text.withCString { orot_engine_replace_composition(self.handle, $0) }
+            self.syncModeUI(mode: orot_engine_get_mode(self.handle))
+        }
+        return true
     }
 
     func handleCapsLockFromTap(isKeyDown: Bool, isRepeat: Bool, flags: CGEventFlags) {

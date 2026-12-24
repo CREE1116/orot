@@ -948,6 +948,30 @@ impl V6Decoder {
     pub fn load_personal<P: AsRef<Path>>(&mut self, path: P) -> io::Result<usize> {
         let content = fs::read_to_string(path)?;
         self.clear_personal();
+        self.user.snippets.clear();
+        Ok(self.merge_rows(&content))
+    }
+
+    /// 다른 컴퓨터에서 내보낸 파일을 합친다. 이미 있는 것은 그대로 둔다.
+    pub fn merge_personal<P: AsRef<Path>>(&mut self, path: P) -> io::Result<usize> {
+        let content = fs::read_to_string(path)?;
+        self.forget_recent();
+        Ok(self.merge_rows(&content))
+    }
+
+    pub fn add_snippet(&mut self, key: &str, text: &str) -> bool {
+        self.user.add_snippet(key, text)
+    }
+
+    pub fn has_snippet_text(&self, text: &str) -> bool {
+        self.user.snippets.values().any(|v| v == text)
+    }
+
+    pub fn snippet(&self, key: &str) -> Option<&str> {
+        self.user.snippets.get(&key.to_lowercase()).map(String::as_str)
+    }
+
+    fn merge_rows(&mut self, content: &str) -> usize {
         for line in content.lines() {
             let parts: Vec<&str> = line.split('\t').collect();
             self.user.load_row(&parts);
@@ -960,13 +984,12 @@ impl V6Decoder {
                     let ko_v = ko.parse::<f32>().unwrap_or(0.0).max(0.0).min(100.0).ceil() as u16;
                     let en_v = en.parse::<f32>().unwrap_or(0.0).max(0.0).min(100.0).ceil() as u16;
                     if ko_v > 0 || en_v > 0 {
-                        self.user_guard
-                            .insert(k.to_ascii_lowercase(), (ko_v, en_v));
+                        self.user_guard.entry(k.to_ascii_lowercase()).or_insert((ko_v, en_v));
                     }
                 }
             }
         }
-        Ok(self.personal_entry_count())
+        self.personal_entry_count()
     }
 
     /// 모델 교체 때 배운 단어를 넘겨받는다.
@@ -1012,7 +1035,14 @@ impl V6Decoder {
         for (w, n) in self.user.rows() {
             out.push_str(&format!("WORD\t{w}\t{n:.0}\n"));
         }
+        for (k, v) in &self.user.snippets {
+            out.push_str(&format!("SNIP\t{k}\t{}\n", v.replace(['\n', '\t'], " ")));
+        }
         out
+    }
+
+    pub fn remove_snippet(&mut self, key: &str) -> bool {
+        self.user.snippets.remove(&key.to_lowercase()).is_some()
     }
 
     pub fn remove_personal_word(&mut self, key: &str) -> bool {

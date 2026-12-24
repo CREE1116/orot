@@ -73,6 +73,44 @@ impl Layout {
         }
     }
 
+    /// 한글을 이 자판으로 치려면 눌러야 하는 글쇠들. 두벌식은 모델의 `text_to_keys`가 맡는다.
+    pub fn keys(self, text: &str) -> String {
+        const CHO: &str = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+        const JONG: &str = "ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ";
+        let at = |list: &str, c: char| list.chars().position(|x| x == c).map(|i| i as u8);
+        // 같은 자모가 두 자리에 있으면 글자 쪽을 쓴다
+        let key = |u: Unit| ('!'..='~').filter(|&c| self.unit(c) == Some(u)).max_by_key(char::is_ascii_alphabetic);
+        let mut out = String::new();
+        for c in text.chars() {
+            let n = c as u32;
+            let (cho, jung, jong) = match c {
+                '가'..='힣' => {
+                    let n = n - '가' as u32;
+                    (Some((n / 588) as u8), Some((n / 28 % 21) as u8), Some((n % 28) as u8).filter(|&j| j > 0))
+                }
+                'ㅏ'..='ㅣ' => (None, Some((n - 'ㅏ' as u32) as u8), None),
+                _ => (at(CHO, c), None, if at(CHO, c).is_none() { at(JONG, c).map(|i| i + 1) } else { None }),
+            };
+            if (cho, jung, jong) == (None, None, None) {
+                out.push(c);
+            }
+            if let Some(i) = cho {
+                match key(Unit::Cho(i)) {
+                    Some(k) => out.push(k),
+                    None => out.extend(key(Unit::Cho(i - 1)).into_iter().flat_map(|k| [k, k])), // 된소리는 두 번 친다
+                }
+            }
+            // 겹모음의 앞은 `/`(ㅗ)와 `9`(ㅜ)로 친다
+            match jung {
+                Some(i @ 9..=11) => out.extend(['/'].into_iter().chain(key(Unit::Jung([0, 1, 20][i as usize - 9])))),
+                Some(i @ 14..=16) => out.extend(['9'].into_iter().chain(key(Unit::Jung([4, 5, 20][i as usize - 14])))),
+                _ => out.extend(jung.and_then(|i| key(Unit::Jung(i)))),
+            }
+            out.extend(jong.and_then(|i| key(Unit::Jong(i))));
+        }
+        out
+    }
+
     /// QWERTY로 적은 글쇠열을 이 자판의 한글로 읽는다.
     pub fn compose(self, keys: &str) -> String {
         let mut h = HangulComposer::with_layout(self);

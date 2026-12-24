@@ -141,6 +141,14 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    /// ⌥Return으로 후보 창(다시 바꾸기·한자·기호·이모지)을 연다
+    var candidateKey: Bool {
+        didSet {
+            defaults.set(candidateKey, forKey: "opt.candidateKey")
+            objectWillChange.send()
+        }
+    }
+
     var learnWords: Bool {
         didSet {
             defaults.set(learnWords, forKey: "opt.learnWords")
@@ -256,6 +264,7 @@ final class SettingsStore: ObservableObject {
         self.autoLangSwitch = defaults.object(forKey: "opt.autoLangSwitch") as? Bool ?? true
         self.typoCorrection = defaults.object(forKey: "opt.typoCorrection") as? Bool ?? true
         self.sebeolsik = defaults.bool(forKey: "opt.sebeolsik")
+        self.candidateKey = defaults.object(forKey: "opt.candidateKey") as? Bool ?? true
         self.learnWords = defaults.object(forKey: "opt.learnWords") as? Bool ?? true
         self.electronOneSyllableSafe = defaults.object(forKey: "opt.electronOneSyllableSafe") as? Bool ?? false
         self.menuBarStyle = defaults.string(forKey: "opt.menuBarStyle") ?? "plain"
@@ -268,6 +277,39 @@ final class SettingsStore: ObservableObject {
         self.autoModelUpdate = defaults.object(forKey: "opt.autoModelUpdate") as? Bool ?? true
         self.debugLogEnabled = defaults.object(forKey: "opt.debugLogEnabled") as? Bool ?? false
         self.passthroughBundleIDs = Set(defaults.stringArray(forKey: "opt.passthroughBundleIDs") ?? [])
+    }
+
+    /// 내보내는 파일에 적는 설정. Windows판의 config.ini와 이름이 같다.
+    func exportRows() -> String {
+        let flags: [(String, Bool)] = [
+            ("manual_mode", manualMode), ("auto_switch", autoLangSwitch), ("typo_fix", typoCorrection),
+            ("learn_words", learnWords), ("sebeolsik", sebeolsik), ("esc_to_english", escToEnglish),
+            ("caps_double", capsLockDoubleJamo),
+        ]
+        var rows = flags.map { "SET\t\($0.0)\t\($0.1 ? 1 : 0)" }
+        rows.append("SET\tdouble_tap_ms\t\(langDoubleTapMs)")
+        rows += passthroughBundleIDs.sorted().map { "SET\texcluded_mac\t\($0)" }
+        return rows.joined(separator: "\n") + "\n"
+    }
+
+    func importRows(_ text: String) {
+        for line in text.split(whereSeparator: \.isNewline) {
+            let p = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard p.count == 3, p[0] == "SET" else { continue }
+            let on = p[2] == "1"
+            switch p[1] {
+            case "manual_mode": manualMode = on
+            case "auto_switch": autoLangSwitch = on
+            case "typo_fix": typoCorrection = on
+            case "learn_words": learnWords = on
+            case "sebeolsik": sebeolsik = on
+            case "esc_to_english": escToEnglish = on
+            case "caps_double": capsLockDoubleJamo = on
+            case "double_tap_ms": if let ms = Int(p[2]) { langDoubleTapMs = min(max(ms, 150), 600) }
+            case "excluded_mac": if !p[2].isEmpty { passthroughBundleIDs.insert(p[2]) }
+            default: break
+            }
+        }
     }
 
     var profileLabel: String {

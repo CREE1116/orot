@@ -1,0 +1,129 @@
+// 가짜 입력칸에 키를 넣어 앱이 받는 글자를 본다. 설정과 배운 말을 실제로 쓰므로 CI에서만 돌린다 (macos/test.sh).
+import Cocoa
+import InputMethodKit
+import SwiftUI
+
+/// 글자와 선택 영역만 있는 입력칸
+final class Field: NSObject, IMKTextInput {
+    var text = ""
+    var marked = ""
+    var selection = NSRange(location: 0, length: 0)
+
+    func string(_ s: Any?) -> String { (s as? NSAttributedString)?.string ?? s as? String ?? "" }
+    func insertText(_ string: Any!, replacementRange: NSRange) {
+        let s = self.string(string)
+        let range = replacementRange.location == NSNotFound ? selection : replacementRange
+        text = (text as NSString).replacingCharacters(in: range, with: s)
+        selection = NSRange(location: range.location + s.utf16.count, length: 0)
+        marked = ""
+    }
+    func setMarkedText(_ string: Any!, selectionRange: NSRange, replacementRange: NSRange) { marked = self.string(string) }
+    func selectedRange() -> NSRange { selection }
+    func markedRange() -> NSRange { NSRange(location: marked.isEmpty ? NSNotFound : selection.location, length: marked.utf16.count) }
+    func attributedSubstring(from range: NSRange) -> NSAttributedString! {
+        NSMaxRange(range) <= text.utf16.count ? NSAttributedString(string: (text as NSString).substring(with: range)) : nil
+    }
+    func length() -> Int { text.utf16.count }
+    func characterIndex(for point: NSPoint, tracking: IMKLocationToOffsetMappingMode, inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { 0 }
+    func attributes(forCharacterIndex index: Int, lineHeightRectangle rect: UnsafeMutablePointer<NSRect>!) -> [AnyHashable: Any]! {
+        rect?.pointee = NSRect(x: 300, y: 500, width: 1, height: 18)
+        return [:]
+    }
+    func validAttributesForMarkedText() -> [Any]! { [] }
+    func overrideKeyboard(withKeyboardNamed name: String!) {}
+    func selectMode(_ mode: String!) {}
+    func supportsUnicode() -> Bool { true }
+    func bundleIdentifier() -> String! { "local.orot.test" }
+    func windowLevel() -> CGWindowLevel { 0 }
+    func supportsProperty(_ property: TSMDocumentPropertyTag) -> Bool { false }
+    func uniqueClientIdentifierString() -> String! { "test" }
+    func string(from range: NSRange, actualRange: NSRangePointer!) -> String! { attributedSubstring(from: range)?.string }
+    func firstRect(forCharacterRange aRange: NSRange, actualRange: NSRangePointer!) -> NSRect { NSRect(x: 300, y: 500, width: 1, height: 18) }
+}
+
+let field = Field()
+let bridge = EngineBridge.shared
+let store = SettingsStore.shared
+var failed = 0
+
+func check(_ got: String, _ want: String, _ what: String) {
+    print("\(got == want ? "ok" : "WRONG") \(what): \(got)")
+    if got != want { failed += 1 }
+}
+
+func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = []) -> Bool {
+    let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+        characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+    return bridge.handle(event, client: field)
+}
+
+/// 글자를 친다. 입력기가 받지 않은 키는 앱처럼 직접 넣는다.
+func type(_ s: String) {
+    let digits: [Character: UInt16] = ["0": 29, "1": 18, "2": 19, "3": 20, ";": 41, ".": 47]
+    for c in s {
+        let code = c == " " ? KeyCode.space : digits[c] ?? qwertyLetterKeys.first { $0.value == c.lowercased().unicodeScalars.first!.value }!.key
+        if !key(code, String(c), c.isUppercase ? .shift : []) { field.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+    }
+}
+
+func open() -> Bool { key(KeyCode.returnKey, "\r", .option) }
+
+func run(_ what: String, _ want: String, korean: Bool = true, _ body: () -> Void) {
+    bridge.commit(client: field)
+    bridge.setMode(korean ? OrotModeID.hangul : OrotModeID.roman, client: field)
+    field.text = ""
+    field.selection = NSRange(location: 0, length: 0)
+    body()
+    bridge.commit(client: field)
+    check(field.text, want, what)
+}
+
+func shoot(_ view: some View, _ name: String) {
+    let host = NSHostingView(rootView: view.environment(\.colorScheme, .light))
+    host.frame = NSRect(origin: .zero, size: host.fittingSize)
+    let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: name))
+}
+
+_ = NSApplication.shared
+bridge.activate(client: field)
+check("\(store.modelLoaded)", "true", "모델을 읽는다")
+
+run("두벌식", "안녕 pr을 ") { type("dkssud prdmf ") }
+run("조합 중 한자", "學校 ") { type("gkrry"); _ = open(); type("2"); type(" ") }
+run("조사는 남는다", "學校에서 ") { type("gkrrydptj"); _ = open(); _ = key(KeyCode.downArrow, ""); _ = key(KeyCode.returnKey, "\r"); type(" ") }
+run("ESC는 닫기만 한다", "학교 ") { type("gkrry"); _ = open(); _ = key(KeyCode.escape, "\u{1b}"); type(" ") }
+run("다른 키는 창을 닫고 이어 친다", "학교가 ") { type("gkrry"); _ = open(); type("rk ") }
+run("선택한 글자를 다시 바꾼다", "hello world") {
+    field.text = "ㅗ디ㅣㅐ world"
+    field.selection = NSRange(location: 0, length: 4)
+    _ = open()
+    shoot(CandidateList(items: CandidatePanel.shared.items, selected: 0) { _ in }, "candidates-flip.png")
+    _ = key(KeyCode.space, " ")
+}
+run("기호", "※") { type("a"); _ = open(); shoot(CandidateList(items: CandidatePanel.shared.items, selected: 1) { _ in }, "candidates.png"); type("2") }
+run("바꿀 것이 없으면 앱이 받는다", "") { check("\(open())", "false", "⌥Return 통과") }
+check("\(bridge.addWord("ㅈㅅ", expansion: "죄송합니다"))", "true", "상용구 추가")
+check("\(bridge.addWord("두 말", expansion: ""))", "false", "낱말만 추가한다")
+run("상용구", "죄송합니다 ") { type("wt ") }
+
+let file = FileManager.default.temporaryDirectory.appendingPathComponent("orot-export.tsv")
+store.escToEnglish = false
+check("\(bridge.exportPersonal(to: file))", "true", "내보내기")
+store.escToEnglish = true
+bridge.removeLearnedWord(LearnedWordRow(id: "", key: "ㅈㅅ", ko: 0, en: 0, expansion: ""))
+run("지운 상용구", "ㅈㅅ ") { type("wt ") }
+check("\(bridge.importPersonal(from: file)) \(store.escToEnglish)", "true false", "가져오기")
+run("가져온 상용구", "죄송합니다 ") { type("wt ") }
+try! "아무 글".write(to: file, atomically: true, encoding: .utf8)
+check("\(bridge.importPersonal(from: file))", "false", "다른 파일은 받지 않는다")
+
+store.sebeolsik = true
+run("세벌식", "안녕 카 github에서 ") { type("jfshea 0f githubjcnt ") }
+store.sebeolsik = false
+let words = LearnedWordsState()
+words.reload()
+shoot(LearnedWordsView(state: words).frame(width: 520, height: 480), "words.png")
+exit(failed == 0 ? 0 : 1)

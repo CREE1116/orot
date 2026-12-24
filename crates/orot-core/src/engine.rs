@@ -267,6 +267,28 @@ impl<A: Advisor> OrotEngine<A> {
         self.raw_passthrough_token = false;
     }
 
+    /// 조합 중이던 글자를 사용자가 후보에서 고른 `text`로 바꿨다. 글자는 셸이 넣는다.
+    pub fn replace_composition(&mut self, text: &str) {
+        let keys = if self.held.is_empty() { self.raw_keys.clone() } else { Vec::new() };
+        let prev = self.prev_words.back().map(|p| p.text.clone());
+        self.abandon();
+        self.unconfirmed = None;
+        let hangul = |c: char| matches!(c, 'ㄱ'..='ㅣ' | '가'..='힣');
+        let mode = if text.chars().all(hangul) {
+            Mode::Korean
+        } else if text.chars().all(|c| c.is_ascii_alphabetic()) {
+            Mode::English
+        } else {
+            return; // 한자와 기호는 배울 말도, 이어 칠 말도 정해 주지 않는다
+        };
+        self.mode = mode;
+        self.prev_words.push_back(PrevWord { text: text.to_string(), mode });
+        if !keys.is_empty() && self.app_profile != AppProfile::Terminal {
+            self.unconfirmed =
+                Some(Feedback::Accepted { keys, text: text.to_string(), mode, prev, was_auto_changed: true });
+        }
+    }
+
     /// 포커스 이동·마우스 클릭·앱 전환 시 강제 확정 (`commitComposition`)
     pub fn force_commit(&mut self) -> EngineOutput {
         let committed = self.commit_internal(true);
@@ -1521,6 +1543,19 @@ mod tests {
         assert_eq!(sebeol(ko, "0f|cat, "), "카cat, ");
         // ⌫는 자모 하나씩
         assert_eq!(sebeol(ko, "kf3<w "), "갈 ");
+    }
+
+    #[test]
+    fn picking_a_candidate_replaces_the_word_and_its_language() {
+        let mut e = OrotEngine::with_advisor(HoldAdvisor);
+        type_letters(&mut e, "hello");
+        e.replace_composition("hello");
+        assert!(!e.is_composing() && e.mode() == Mode::English);
+        assert!(matches!(&e.unconfirmed, Some(Feedback::Accepted { text, .. }) if text == "hello"));
+        e.set_mode(Mode::Korean);
+        type_letters(&mut e, "gkrry");
+        e.replace_composition("學校");
+        assert!(!e.is_composing() && e.mode() == Mode::Korean && e.unconfirmed.is_none());
     }
 
     #[test]

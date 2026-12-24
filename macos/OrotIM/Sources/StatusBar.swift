@@ -322,6 +322,10 @@ final class StatusBarController: NSObject {
         return rect
     }
 
+    func caretRect(for client: IMKTextInput) -> NSRect {
+        caretAnchorRect(for: client) ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
+    }
+
     func showModeToast(manual: Bool, client: IMKTextInput? = nil) {
         // 입력 포커스가 없거나 유효한 텍스트 커서 좌표를 얻을 수 없으면 캡슐을 띄우지 않는다.
         guard let anchor = caretAnchorRect(for: client) else { return }
@@ -500,9 +504,9 @@ final class StatusBarController: NSObject {
         let view = LearnedWordsView(state: learnedState)
         let host = NSHostingController(rootView: view)
         let win = NSWindow(contentViewController: host)
-        win.title = "배운 단어"
+        win.title = "단어와 상용구"
         win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        win.setContentSize(NSSize(width: 480, height: 420))
+        win.setContentSize(NSSize(width: 520, height: 480))
         win.center()
         win.isReleasedWhenClosed = false
         learnedWindow = win
@@ -671,6 +675,7 @@ struct OrotSettingsView: View {
                     Text("두벌식").tag(false)
                     Text("세벌식 최종").tag(true)
                 }
+                Toggle("⌥Return으로 한자·기호·이모지·한/영 다시 바꾸기", isOn: binding({ store.candidateKey }, { store.candidateKey = $0 }))
                 Toggle("₩ 대신 ` 입력", isOn: binding({ store.backtickInKorean }, { store.backtickInKorean = $0 }))
                 Toggle("Caps Lock 쌍자음", isOn: binding({ store.capsLockDoubleJamo }, { store.capsLockDoubleJamo = $0 }))
                     .disabled(store.sebeolsik)
@@ -679,7 +684,7 @@ struct OrotSettingsView: View {
             } header: {
                 Text("입력 기능")
             } footer: {
-                Text("Caps Lock으로 ABC 전환을 끄고 입력 소스를 오롯으로 고정하면 지연 없이 전환됩니다.")
+                Text("⌥Return은 조합 중이거나 글자를 선택했을 때만 후보 창을 엽니다. 그 밖에는 앱이 받습니다.\nCaps Lock으로 ABC 전환을 끄고 입력 소스를 오롯으로 고정하면 지연 없이 전환됩니다.")
             }
 
             Section {
@@ -715,7 +720,7 @@ struct OrotSettingsView: View {
             Section {
                 Toggle("자주 쓰는 말 배우기 (이 Mac에만 저장)", isOn: binding({ store.learnWords }, { store.learnWords = $0 }))
                 HStack {
-                    Text("배운 단어")
+                    Text("단어와 상용구")
                     Spacer()
                     Text("\(store.learnedWordCount)개")
                         .foregroundStyle(.secondary)

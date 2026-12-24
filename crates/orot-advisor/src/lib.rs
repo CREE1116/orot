@@ -2,6 +2,9 @@
 //!
 //! 모델은 조언자일 뿐이다. 모델이 없거나 패닉해도 두벌식 입력과 한영전환은 `orot-core`만으로 계속된다.
 
+pub mod candidates;
+pub use candidates::{candidates, Candidate};
+
 use orot_core::{
     Advisor as CoreAdvisor, AdvisorContext as CoreContext, AppProfile, Feedback as CoreFeedback,
     KeyStroke, Layout, Mode, Suggestion as CoreSuggestion, SuggestionReason as CoreReason,
@@ -90,6 +93,42 @@ impl Model {
         each!(self, m => m.load_personal(path))
     }
 
+    /// 내보낸 파일을 합친다. 이미 있는 말과 상용구는 그대로 둔다.
+    pub fn merge_personal(&mut self, path: impl AsRef<Path>) -> io::Result<usize> {
+        match self {
+            Self::V6(m) => m.merge_personal(path),
+            Self::V5(_) => Err(io::ErrorKind::Unsupported.into()),
+        }
+    }
+
+    /// 사용자가 직접 넣은 말을 많이 쓴 말처럼 다룬다. 한 낱말이 아니면 false.
+    pub fn add_word(&mut self, word: &str) -> bool {
+        match self {
+            Self::V6(m) => m.add_word(word),
+            Self::V5(_) => false,
+        }
+    }
+
+    /// `key`만 치면 `text`로 풀어 쓴다. 빈 `text`는 지우라는 뜻이다.
+    pub fn set_snippet(&mut self, key: &str, text: &str) -> bool {
+        match self {
+            Self::V6(m) if text.is_empty() => m.remove_snippet(key),
+            Self::V6(m) => m.add_snippet(key, text),
+            Self::V5(_) => false,
+        }
+    }
+
+    fn has_snippet_text(&self, text: &str) -> bool {
+        matches!(self, Self::V6(m) if m.has_snippet_text(text))
+    }
+
+    fn snippet(&self, key: &str) -> Option<&str> {
+        match self {
+            Self::V6(m) => m.snippet(key),
+            Self::V5(_) => None,
+        }
+    }
+
     pub fn save_personal(&self, path: impl AsRef<Path>) -> io::Result<()> {
         each!(self, m => m.save_personal(path))
     }
@@ -168,6 +207,11 @@ impl ModelAdvisor {
         Ok(())
     }
 
+    /// 한자 키로 고를 후보들
+    pub fn candidates(&self, text: &str) -> Vec<Candidate> {
+        candidates(text, self.layout)
+    }
+
     fn active(&self) -> bool {
         self.model.is_some() && (self.auto_switch || self.typo_fix)
     }
@@ -190,6 +234,18 @@ impl ModelAdvisor {
             })
         })??;
         self.convert(sug)
+    }
+
+    /// 정해진 낱말이 상용구의 줄임말이면 풀어 쓴다. 자동 전환을 꺼도 된다.
+    fn expand(&self, keys: &[KeyStroke], mode: Mode, found: Option<CoreSuggestion>) -> Option<CoreSuggestion> {
+        let typed = || match mode {
+            Mode::Korean => self.layout.compose(&keys_to_string(keys)),
+            Mode::English => keys_to_string(keys),
+        };
+        let word = found.as_ref().map_or_else(typed, |s| s.text.clone());
+        let Some(text) = self.model.as_ref().and_then(|m| m.snippet(&word)) else { return found };
+        let mode = found.as_ref().map_or(mode, |s| s.mode);
+        Some(CoreSuggestion { text: text.to_string(), mode, reason: CoreReason::MixedLang, score: 1.0 })
     }
 
     fn convert(&self, sug: MlSuggestion) -> Option<CoreSuggestion> {
@@ -275,6 +331,10 @@ impl CoreAdvisor for ModelAdvisor {
     }
 
     fn is_ambiguous(&mut self, words: &[Vec<KeyStroke>], ctx: &CoreContext) -> bool {
+        // 상용구는 기다리지 않고 바로 푼다
+        if words.last().is_some_and(|w| self.expand(w, ctx.mode, None).is_some()) {
+            return false;
+        }
         let words: Vec<String> = words.iter().map(|w| keys_to_string(w)).collect();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         self.v6().is_some_and(|m| contained(|| with_ml_ctx(ctx, |c| m.is_ambiguous(&words, c))) == Some(true))
@@ -284,7 +344,11 @@ impl CoreAdvisor for ModelAdvisor {
         let keys: Vec<String> = words.iter().map(|w| keys_to_string(w)).collect();
         let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
         let found = self.v6().and_then(|m| contained(|| with_ml_ctx(ctx, |c| m.decide(&keys, c))));
-        found.map_or(vec![None; words.len()], |v| v.into_iter().map(|s| self.convert(s?)).collect())
+        let mut found = found.map_or(vec![None; words.len()], |v| v.into_iter().map(|s| self.convert(s?)).collect::<Vec<_>>());
+        if let (Some(last), Some(keys)) = (found.last_mut(), words.last()) {
+            *last = self.expand(keys, ctx.mode, last.take());
+        }
+        found
     }
 
     fn identifier_tail(&mut self, keys: &str) -> Option<String> {
@@ -296,7 +360,8 @@ impl CoreAdvisor for ModelAdvisor {
     }
 
     fn on_word_end(&mut self, ctx: &CoreContext) -> Option<CoreSuggestion> {
-        self.query(ctx, true)
+        let found = self.query(ctx, true);
+        self.expand(ctx.keys, ctx.mode, found)
     }
 
     fn feedback(&mut self, signal: CoreFeedback) {
@@ -307,6 +372,8 @@ impl CoreAdvisor for ModelAdvisor {
         let sig = match signal {
             // 한 음절씩 내보내는 앱에서는 확정된 글자가 낱말이 아니다
             CoreFeedback::Accepted { .. } if syllables => return,
+            // 상용구를 풀어 쓴 글은 친 말이 아니다
+            CoreFeedback::Accepted { was_auto_changed: true, ref text, .. } if model.has_snippet_text(text) => return,
             CoreFeedback::Accepted { keys, mode, text, prev, .. } => MlFeedback::Accepted {
                 keys: keys_to_string(&keys),
                 mode: to_ml_mode(mode),
@@ -394,6 +461,27 @@ mod tests {
                 Model::load_from_path(shipped()).unwrap(),
             )));
             assert_eq!(type_keys(&mut e, keys), want, "{keys}");
+        }
+    }
+
+    #[test]
+    fn snippets_expand_at_word_end() {
+        for (auto, layout, keys, want) in [
+            (true, Layout::Dubeolsik, "wt addr. dkssud wt ", "죄송합니다 서울시 중구. 안녕 죄송합니다 "),
+            (true, Layout::Sebeolsik, "ln addr. jfshea ln ", "죄송합니다 서울시 중구. 안녕 죄송합니다 "),
+            // 수동 모드의 영문은 앱이 직접 받으므로 한글 줄임말만 된다
+            (false, Layout::Dubeolsik, "wt dkssud wt ", "죄송합니다 안녕 죄송합니다 "),
+        ] {
+            let mut m = Model::load_from_path(shipped()).unwrap();
+            assert!(m.set_snippet("ㅈㅅ", "죄송합니다") && m.set_snippet("Addr", "서울시 중구"));
+            let mut a = ModelAdvisor::new(Some(m));
+            (a.auto_switch, a.typo_fix) = (auto, auto);
+            let mut e = OrotEngine::with_advisor(a);
+            e.set_layout(layout);
+            let got = type_keys(&mut e, keys) + &e.force_commit().commit.unwrap_or_default();
+            assert_eq!(got, want, "{auto} {layout:?}");
+            let m = e.advisor_mut().model.as_mut().unwrap();
+            assert!(m.set_snippet("ㅈㅅ", "") && !m.set_snippet("ㅈㅅ", ""));
         }
     }
 

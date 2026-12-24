@@ -1,0 +1,46 @@
+name: macOS Build
+
+on:
+  push:
+    branches: [master, "exp-**"]
+    paths: &paths
+      - "crates/orot-core/**"
+      - "crates/orot-ml/**"
+      - "crates/orot-advisor/**"
+      - "crates/orot-ffi/**"
+      - "macos/**"
+      - "models/model.orot"
+      - ".github/workflows/macos.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    strategy:
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Build the universal app and disk image
+        env:
+          OROT_ARCHS: arm64 x86_64
+        run: |
+          macos/package_dmg.sh
+          lipo build/OrotIM.app/Contents/MacOS/OrotIM -verify_arch arm64 x86_64
+          for arch in arm64 x86_64; do
+            vtool -arch $arch -show-build build/OrotIM.app/Contents/MacOS/OrotIM | grep -q 'minos 13.0'
+          done
+      - name: Type into a text field
+        run: macos/test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orot-${{ matrix.os }}
+          path: |
+            build/*.dmg
+            build/test/*.png

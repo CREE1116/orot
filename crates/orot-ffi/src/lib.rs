@@ -360,6 +360,54 @@ pub unsafe extern "C" fn orot_engine_remove_personal(
         .is_some_and(|m| m.remove_personal(k))
 }
 
+unsafe fn text<'a>(s: *const c_char) -> Option<&'a str> {
+    (!s.is_null()).then(|| CStr::from_ptr(s).to_str().ok())?
+}
+
+/// 내보낸 파일을 지금 배운 말에 합친다. 읽지 못하면 -1.
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_merge_personal(handle: *mut OrotEngineHandle, path: *const c_char) -> i32 {
+    let model = handle.as_mut().and_then(|h| h.inner.advisor_mut().model.as_mut());
+    model.zip(text(path)).and_then(|(m, p)| m.merge_personal(p).ok()).map_or(-1, |n| n as i32)
+}
+
+/// 한 낱말이 아니면 false
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_add_word(handle: *mut OrotEngineHandle, word: *const c_char) -> bool {
+    let model = handle.as_mut().and_then(|h| h.inner.advisor_mut().model.as_mut());
+    model.zip(text(word)).is_some_and(|(m, w)| m.add_word(w))
+}
+
+/// 상용구. `expansion`이 비면 지운다. 줄임말이 한 낱말이 아니면 false
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_set_snippet(
+    handle: *mut OrotEngineHandle,
+    key: *const c_char,
+    expansion: *const c_char,
+) -> bool {
+    let model = handle.as_mut().and_then(|h| h.inner.advisor_mut().model.as_mut());
+    model.zip(text(key)).zip(text(expansion)).is_some_and(|((m, k), t)| m.set_snippet(k, t))
+}
+
+/// 후보마다 `글자 US 설명 RS`. 없으면 NULL. `orot_string_free`로 돌려준다.
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_candidates(handle: *const OrotEngineHandle, source: *const c_char) -> *mut c_char {
+    let found = handle.as_ref().zip(text(source)).map(|(h, t)| h.inner.advisor().candidates(t)).unwrap_or_default();
+    if found.is_empty() {
+        return ptr::null_mut();
+    }
+    let rows: String = found.iter().map(|c| format!("{}\u{1f}{}\u{1e}", c.text, c.note)).collect();
+    CString::new(rows).map_or(ptr::null_mut(), CString::into_raw)
+}
+
+/// 조합 중이던 글자를 고른 후보로 바꿨다. 글자는 부른 쪽이 넣는다.
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_replace_composition(handle: *mut OrotEngineHandle, picked: *const c_char) {
+    if let Some((h, t)) = handle.as_mut().zip(text(picked)) {
+        h.inner.replace_composition(t);
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn orot_engine_clear_personal(handle: *mut OrotEngineHandle) {
     if let Some(m) = handle.as_mut().and_then(|h| h.inner.advisor_mut().model.as_mut()) {

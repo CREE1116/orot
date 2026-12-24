@@ -13,6 +13,10 @@ const MIN_COUNT: f32 = 2.0;
 /// 다 더해 이만큼 배우면 모두 반으로 줄인다. 오래 안 쓴 말은 이렇게 잊힌다
 const HALVE_AT: f32 = 20_000.0;
 const MAX_CHARS: usize = 40;
+/// 사용자가 직접 넣은 말은 이만큼 쓴 것으로 친다
+const ADDED: f32 = 30.0;
+const MAX_SNIPPETS: usize = 1_000;
+const MAX_SNIPPET_CHARS: usize = 1_000;
 
 pub(super) struct UserCounts {
     pub on: bool,
@@ -21,13 +25,19 @@ pub(super) struct UserCounts {
     /// `앞말 뒷말`, `앞말 `, ` 뒷말` → 횟수
     pairs: FastMap<String, f32>,
     pair_total: f32,
+    /// 상용구: 줄임말 → 풀어 쓸 글
+    pub snippets: std::collections::BTreeMap<String, String>,
 }
 
 /// 어느 OS에서나 배우는 것이 기본이다. 셸은 끄는 스위치만 잇는다
 impl Default for UserCounts {
     fn default() -> Self {
-        Self { on: true, words: FastMap::default(), total: 0.0, pairs: FastMap::default(), pair_total: 0.0 }
+        Self { on: true, words: FastMap::default(), total: 0.0, pairs: FastMap::default(), pair_total: 0.0, snippets: Default::default() }
     }
+}
+
+fn is_word(w: &str) -> bool {
+    (1..=MAX_CHARS).contains(&w.chars().count()) && w.chars().all(char::is_alphabetic)
 }
 
 fn is_tail(l: &str) -> bool {
@@ -89,10 +99,41 @@ impl UserCounts {
         for (l, r, n) in pairs {
             writeln!(f, "PAIR\t{l} {r}\t{n:.2}")?;
         }
+        for (k, v) in &self.snippets {
+            writeln!(f, "SNIP\t{k}\t{}", v.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t"))?;
+        }
         Ok(())
     }
 
+    /// 상용구를 넣는다. 줄임말은 한 번에 이어 치는 글자여야 한다.
+    pub fn add_snippet(&mut self, key: &str, text: &str) -> bool {
+        let ok = is_word(key) && !text.is_empty() && text.chars().count() <= MAX_SNIPPET_CHARS && !text.contains('\0');
+        let key = key.to_lowercase();
+        if !ok || self.snippets.len() >= MAX_SNIPPETS && !self.snippets.contains_key(&key) {
+            return false;
+        }
+        self.snippets.insert(key, text.replace('\r', ""));
+        true
+    }
+
+    /// 파일의 한 줄. 이미 아는 말은 건드리지 않으므로 다른 컴퓨터의 파일을 합칠 때도 쓴다.
     pub fn load_row(&mut self, parts: &[&str]) {
+        if let ["SNIP", key, text] = parts {
+            if !self.snippets.contains_key(&key.to_lowercase()) {
+                let mut plain = String::new();
+                let mut it = text.chars();
+                while let Some(c) = it.next() {
+                    plain.push(match if c == '\\' { it.next() } else { None } {
+                        Some('n') => '\n',
+                        Some('t') => '\t',
+                        Some(e) => e,
+                        None => c,
+                    });
+                }
+                self.add_snippet(key, &plain);
+            }
+            return;
+        }
         let [kind, key, n] = parts else { return };
         let Some(n) = n.parse::<f32>().ok().filter(|n| (MIN_COUNT..=HALVE_AT).contains(n)) else { return };
         if key.is_empty() || key.chars().count() > 2 * MAX_CHARS || self.total + n > 2.0 * HALVE_AT {
@@ -105,13 +146,14 @@ impl UserCounts {
                     self.total += n;
                 }
             }
-            ("PAIR", Some((l, r))) if !l.is_empty() && !r.is_empty() && !r.contains(' ') => self.add_pair(l, r, n),
+            ("PAIR", Some((l, r))) if !l.is_empty() && !r.is_empty() && !r.contains(' ') && !self.pairs.contains_key(*key) => self.add_pair(l, r, n),
             _ => {}
         }
     }
 
+    /// 배운 말을 모두 잊는다. 상용구는 배운 것이 아니라 사용자가 쓴 글이라 남긴다.
     pub fn clear(&mut self) {
-        *self = Self { on: self.on, ..Self::default() };
+        *self = Self { on: self.on, snippets: std::mem::take(&mut self.snippets), ..Self::default() };
     }
 }
 
@@ -189,6 +231,20 @@ impl V6Decoder {
             self.user.rebuild(|_, n| half(n), |_, _, n| half(n));
         }
         self.forget_recent();
+    }
+
+    /// 사용자가 직접 넣은 말. 많이 쓴 말과 똑같이 다룬다.
+    pub fn add_word(&mut self, word: &str) -> bool {
+        let word = word.to_lowercase();
+        if !is_word(&word) {
+            return false;
+        }
+        let n = self.user.words.entry(word).or_default();
+        let more = (ADDED - *n).max(0.0);
+        *n += more;
+        self.user.total += more;
+        self.forget_recent();
+        true
     }
 
     /// 그 말과 그 말에 조사가 붙은 꼴, 그 말이 든 짝을 모두 지운다.
@@ -291,6 +347,44 @@ mod tests {
         assert!(!fs::read_to_string(&path).unwrap().contains("서연"));
         fs::write(&path, "WORD\t가나\tNaN\nWORD\t\t3\nPAIR\t다\t3\nWORD\t라마\t1e30\nWORD\n").unwrap();
         assert_eq!(back.load_personal(&path).unwrap(), 0, "망가진 줄은 버린다");
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn added_words_work_at_once_in_both_modes() {
+        let mut m = model();
+        for (keys, word) in [("rmfo", "rmfo"), ("dhfht", "오롯"), ("gkcpt", "gkcpt")] {
+            assert!(m.add_word(word));
+            for mode in [Mode::Korean, Mode::English] {
+                assert_eq!(read(&m, keys, mode), word, "{mode:?}");
+            }
+        }
+        assert!(!m.add_word("두 말") && !m.add_word("a1") && !m.add_word(""));
+        assert!(m.remove_personal_word("rmfo"));
+        assert_eq!(read(&m, "rmfo", Mode::English), "그래");
+    }
+
+    #[test]
+    fn snippets_survive_files_and_merging() {
+        let path = std::env::temp_dir().join(format!("orot_snip_{}.tsv", std::process::id()));
+        let mut m = model();
+        assert!(m.user.add_snippet("ㅈㅅ", "죄송합니다.\n\t\\끝") && !m.user.add_snippet("a b", "x") && !m.user.add_snippet("a", ""));
+        for _ in 0..3 {
+            m.learn(Some("오늘"), "서연이가");
+        }
+        m.save_personal(&path).unwrap();
+        let mut other = model();
+        other.user.add_snippet("ㄱㅅ", "감사합니다");
+        for _ in 0..2 {
+            other.merge_personal(&path).unwrap();
+        }
+        assert_eq!(other.snippet("ㅈㅅ"), Some("죄송합니다.\n\t\\끝"));
+        assert_eq!(other.snippet("ㄱㅅ"), Some("감사합니다"), "가지고 있던 것은 그대로다");
+        assert_eq!((other.user.total, other.user.pair_total), (m.user.total, m.user.pair_total), "두 번 가져와도 같다");
+        other.clear_personal();
+        assert!(other.user.words.is_empty() && other.snippet("ㅈㅅ").is_some());
+        other.load_personal(&path).unwrap();
+        assert!(other.snippet("ㄱㅅ").is_none(), "파일을 읽으면 그 파일과 같아진다");
         fs::remove_file(&path).unwrap();
     }
 

@@ -74,6 +74,11 @@ size_t orot_engine_personal_count(const OrotEngineHandle *handle);
 char *orot_engine_dump_personal(const OrotEngineHandle *handle);
 bool orot_engine_remove_personal(OrotEngineHandle *handle, const char *key);
 void orot_engine_clear_personal(OrotEngineHandle *handle);
+int32_t orot_engine_merge_personal(OrotEngineHandle *handle, const char *path);
+bool orot_engine_add_word(OrotEngineHandle *handle, const char *word);
+bool orot_engine_set_snippet(OrotEngineHandle *handle, const char *key, const char *expansion); /* 빈 expansion은 지우기 */
+char *orot_engine_candidates(const OrotEngineHandle *handle, const char *text); /* 글자 \x1f 설명 \x1e ... */
+void orot_engine_replace_composition(OrotEngineHandle *handle, const char *picked);
 
 int32_t orot_engine_reload_model(OrotEngineHandle *handle, const char *path);
 char *orot_engine_model_label(const OrotEngineHandle *handle);
