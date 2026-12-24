@@ -61,6 +61,20 @@ fn main() {
             pump(gap);
         }
     }
+    /// 다른 창이 앞을 가로챘으면 누구인지 남기고 되찾는다
+    unsafe fn retake(top: HWND, edit: HWND) -> bool {
+        let front = GetForegroundWindow();
+        if front == top {
+            return false;
+        }
+        let mut b = [0u16; 64];
+        let n = GetClassNameW(front, &mut b);
+        println!("  front taken by {}", String::from_utf16_lossy(&b[..n as usize]));
+        click(200, 150);
+        let _ = SetFocus(edit);
+        pump(500);
+        true
+    }
     unsafe fn text(h: HWND) -> String {
         let mut b = [0u16; 256];
         let n = SendMessageW(h, WM_GETTEXT, WPARAM(256), LPARAM(b.as_mut_ptr() as isize)).0;
@@ -168,15 +182,8 @@ fn main() {
                         // 두 번째에는 이미 영문 모드라 친 그대로가 hello다
                         got == want || keys == "hello^ " && got == " hello"
                     };
-                    // 다른 창이 앞을 가로채 키를 가져갔으면 누구인지 남기고 한 번만 다시 친다
-                    let front = GetForegroundWindow();
-                    if !ok && !last && front != top {
-                        let mut b = [0u16; 64];
-                        let n = GetClassNameW(front, &mut b);
-                        println!("  front taken by {}", String::from_utf16_lossy(&b[..n as usize]));
-                        click(200, 150);
-                        let _ = SetFocus(edit);
-                        pump(500);
+                    // 키를 빼앗겼으면 한 번만 다시 친다
+                    if !ok && !last && retake(top, edit) {
                         stolen = true;
                         continue;
                     }
@@ -206,33 +213,39 @@ fn main() {
                 ("", "~학교", b'1', "1~학교"), // 선택하지 않았으면 열리지 않는다
             ];
             for (typed, selected, pick, want) in cases.into_iter().filter(|_| !sebeolsik) {
-                let _ = SetWindowTextW(edit, w!(""));
-                pump(30);
-                // 흔한 한글 낱말로 한글 모드를 만들고 조합을 끊는다
-                for ch in "DKSSUD ".bytes() {
-                    key(ch as u16, 60);
+                for first in [true, false] {
+                    let _ = SetWindowTextW(edit, w!(""));
+                    pump(30);
+                    // 흔한 한글 낱말로 한글 모드를 만들고 조합을 끊는다
+                    for ch in "DKSSUD ".bytes() {
+                        key(ch as u16, 60);
+                    }
+                    pump(200);
+                    // 빈 HSTRING은 NULL이라 글자를 지우지 않는다
+                    let _ = SetWindowTextW(edit, w!(""));
+                    let _ = SetWindowTextW(edit, &windows::core::HSTRING::from(selected));
+                    if !selected.is_empty() && !selected.starts_with('~') {
+                        SendMessageW(edit, windows::Win32::UI::Controls::EM_SETSEL, WPARAM(0), LPARAM(-1));
+                    }
+                    pump(100);
+                    for ch in typed.bytes() {
+                        key(ch.to_ascii_uppercase() as u16, 60);
+                    }
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(700));
+                        key(pick as u16, 0);
+                        std::thread::sleep(Duration::from_millis(400));
+                        key(VK_ESCAPE.0, 0);
+                    });
+                    key(VK_KANJI.0, 1600);
+                    let got = text(edit);
+                    if got != want && first && retake(top, edit) {
+                        continue;
+                    }
+                    println!("  {} hanja {typed:?}{selected:?} -> {got:?}", if got == want { "ok" } else { "WRONG" });
+                    failed |= got != want;
+                    break;
                 }
-                pump(200);
-                // 빈 HSTRING은 NULL이라 글자를 지우지 않는다
-                let _ = SetWindowTextW(edit, w!(""));
-                let _ = SetWindowTextW(edit, &windows::core::HSTRING::from(selected));
-                if !selected.is_empty() && !selected.starts_with('~') {
-                    SendMessageW(edit, windows::Win32::UI::Controls::EM_SETSEL, WPARAM(0), LPARAM(-1));
-                }
-                pump(100);
-                for ch in typed.bytes() {
-                    key(ch.to_ascii_uppercase() as u16, 60);
-                }
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(700));
-                    key(pick as u16, 0);
-                    std::thread::sleep(Duration::from_millis(400));
-                    key(VK_ESCAPE.0, 0);
-                });
-                key(VK_KANJI.0, 1600);
-                let got = text(edit);
-                println!("  {} hanja {typed:?}{selected:?} -> {got:?}", if got == want { "ok" } else { "WRONG" });
-                failed |= got != want;
             }
             let _ = DestroyWindow(top);
             pump(100);
