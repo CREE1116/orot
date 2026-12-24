@@ -6,6 +6,7 @@
 #include <fcitx-utils/log.h>
 #include <fcitx-utils/testing.h>
 #include <fcitx/addonmanager.h>
+#include <fcitx/candidatelist.h>
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/inputmethodmanager.h>
 #include <fcitx/inputpanel.h>
@@ -78,6 +79,29 @@ static void run(Instance *instance, bool model) {
     expect("나 ");
     type("sk");
     FCITX_ASSERT(send(space));
+
+    // 한자 키: 조합 중이거나 글자를 선택했을 때만 목록을 연다
+    const Key hanja(FcitxKey_Hangul_Hanja);
+    FCITX_ASSERT(!send(hanja));
+    type("gkrry");
+    FCITX_ASSERT(send(hanja));
+    FCITX_ASSERT(ic->inputPanel().candidateList()->size() > 2);
+    expect("學校");
+    FCITX_ASSERT(send(Key("3")));
+    FCITX_ASSERT(!ic->inputPanel().candidateList());
+    // ESC는 닫기만 하고, 다른 키는 닫고 이어 친다
+    type("gkrry");
+    FCITX_ASSERT(send(hanja) && send(Key(FcitxKey_Escape)) && send(hanja));
+    expect("학교가 ");
+    type("rk");
+    FCITX_ASSERT(send(space));
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    ic->surroundingText().setText("ㅗ디ㅣㅐ", 4, 0);
+    FCITX_ASSERT(send(hanja));
+    expect("hello");
+    FCITX_ASSERT(send(enter));
+    ic->surroundingText().invalidate();
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
 
     if (model) {
         expect("pr을 ");

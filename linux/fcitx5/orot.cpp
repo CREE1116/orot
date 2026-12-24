@@ -6,8 +6,11 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <utility>
 
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/iniparser.h>
@@ -17,6 +20,7 @@
 #include <fcitx-utils/utf8.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
+#include <fcitx/candidatelist.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputpanel.h>
@@ -31,6 +35,7 @@ using namespace std::chrono_literals;
 constexpr auto kDoubleTap = 320ms;
 constexpr auto kSaveInterval = 20s;
 constexpr size_t kContextChars = 64;
+constexpr size_t kMaxSelection = 200;
 
 FCITX_CONFIGURATION(
     OrotConfig,
@@ -41,6 +46,12 @@ FCITX_CONFIGURATION(
         {Key(FcitxKey_Hangul), Key(FcitxKey_Alt_R)},
         KeyListConstrain({KeyConstrainFlag::AllowModifierLess,
                           KeyConstrainFlag::AllowModifierOnly})};
+    KeyListOption candidateKey{
+        this,
+        "CandidateKey",
+        "한자·기호·이모지·한/영 다시 바꾸기 키",
+        {Key(FcitxKey_Hangul_Hanja), Key(FcitxKey_F9)},
+        KeyListConstrain({KeyConstrainFlag::AllowModifierLess})};
     Option<bool> manualMode{this, "ManualMode",
                             "수동 모드 (한/영 키 2연타로 전환)", false};
     Option<bool> autoSwitch{this, "AutoSwitch", "자동 한/영 전환", true};
@@ -75,6 +86,19 @@ bool isTerminal(std::string program) {
     return false;
 }
 
+class Choice final : public CandidateWord {
+public:
+    Choice(Text label, std::function<void(InputContext *)> pick)
+        : CandidateWord(std::move(label)), pick_(std::move(pick)) {}
+    void select(InputContext *ic) const override {
+        const auto pick = pick_; // 고르면 목록과 함께 이 객체도 사라진다
+        pick(ic);
+    }
+
+private:
+    std::function<void(InputContext *)> pick_;
+};
+
 class OrotEngine final : public InputMethodEngineV2 {
 public:
     explicit OrotEngine(Instance *instance)
@@ -94,7 +118,12 @@ public:
         if (event.isRelease()) {
             return;
         }
+        if (!event.rawKey().isModifier() && choose(ic, event.rawKey())) {
+            event.filterAndAccept();
+            return;
+        }
         if (event.key().checkKeyList(*config_.langSwitchKey)) {
+            closeCandidates(ic);
             switchLang(ic);
             event.filterAndAccept();
             return;
@@ -105,6 +134,10 @@ public:
         }
         lastSwitch_ = {};
         if (ic->capabilityFlags().testAny(CapabilityFlag::PasswordOrSensitive)) {
+            return;
+        }
+        if (event.key().checkKeyList(*config_.candidateKey) && openCandidates(ic)) {
+            event.filterAndAccept();
             return;
         }
         if (key.states().testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super})) {
@@ -140,6 +173,7 @@ public:
         orot_engine_abandon(engine_.get());
         lastSwitch_ = {};
         needsContext_ = true;
+        closeCandidates(event.inputContext());
         showPreedit(event.inputContext(), "");
     }
 
@@ -252,6 +286,111 @@ private:
         return press(ic, OROT_KEY_NAV_BOUNDARY);
     }
 
+    // 조합 중인 글자나 선택한 글자의 후보를 연다. 바꿀 것이 없으면 키를 앱에 넘긴다
+    bool openCandidates(InputContext *ic) {
+        const bool composing = !preedit_.empty();
+        std::string source = preedit_;
+        const auto &around = ic->surroundingText();
+        if (!composing && ic->capabilityFlags().test(CapabilityFlag::SurroundingText) &&
+            around.isValid()) {
+            source = around.selectedText();
+        }
+        if (source.empty() || utf8::length(source) > kMaxSelection) {
+            return false;
+        }
+        char *raw = orot_engine_candidates(engine_.get(), source.c_str());
+        if (!raw) {
+            return false;
+        }
+        std::istringstream rows(raw);
+        orot_string_free(raw);
+        auto list = std::make_unique<CommonCandidateList>();
+        list->setPageSize(9);
+        list->setSelectionKey(Key::keyListFromString("1 2 3 4 5 6 7 8 9"));
+        list->setLayoutHint(CandidateLayoutHint::Vertical);
+        list->setCursorPositionAfterPaging(CursorPositionAfterPaging::ResetToFirst);
+        for (std::string row; std::getline(rows, row, '\x1e');) {
+            const auto cut = row.find('\x1f');
+            const std::string text = row.substr(0, cut);
+            const std::string note = cut == std::string::npos ? "" : row.substr(cut + 1);
+            list->append<Choice>(Text(note.empty() ? text : text + "  " + note),
+                                 [this, text, composing](InputContext *ic) {
+                                     closeCandidates(ic);
+                                     ic->commitString(text);
+                                     if (composing) {
+                                         orot_engine_replace_composition(engine_.get(),
+                                                                         text.c_str());
+                                         showPreedit(ic, "");
+                                         showMode(ic);
+                                     }
+                                 });
+        }
+        list->setGlobalCursorIndex(0);
+        ic->inputPanel().setCandidateList(std::move(list));
+        ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+        return true;
+    }
+
+    void closeCandidates(InputContext *ic) {
+        if (ic->inputPanel().candidateList()) {
+            ic->inputPanel().setCandidateList(nullptr);
+            ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+        }
+    }
+
+    // 후보 목록의 키면 참. 다른 키면 목록을 닫고, 그 키는 평소대로 입력된다
+    bool choose(InputContext *ic, const Key &key) {
+        const auto list =
+            std::dynamic_pointer_cast<CommonCandidateList>(ic->inputPanel().candidateList());
+        if (!list) {
+            return false;
+        }
+        if (!key.states().testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super})) {
+            switch (const auto sym = key.sym()) {
+            case FcitxKey_Down:
+                list->nextCandidate();
+                break;
+            case FcitxKey_Up:
+                list->prevCandidate();
+                break;
+            case FcitxKey_Right:
+            case FcitxKey_Page_Down:
+            case FcitxKey_Tab:
+                if (list->hasNext()) {
+                    list->next();
+                }
+                break;
+            case FcitxKey_Left:
+            case FcitxKey_Page_Up:
+                if (list->hasPrev()) {
+                    list->prev();
+                }
+                break;
+            case FcitxKey_space:
+            case FcitxKey_Return:
+            case FcitxKey_KP_Enter:
+                list->candidate(std::max(list->cursorIndex(), 0)).select(ic);
+                return true;
+            case FcitxKey_Escape:
+                closeCandidates(ic);
+                return true;
+            default:
+                if (sym >= FcitxKey_1 && sym <= FcitxKey_9) {
+                    if (const int i = sym - FcitxKey_1; i < list->size()) {
+                        list->candidate(i).select(ic);
+                    }
+                    return true;
+                }
+                closeCandidates(ic);
+                return false;
+            }
+            ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+            return true;
+        }
+        closeCandidates(ic);
+        return false;
+    }
+
     void syncContext(InputContext *ic) {
         const auto &around = ic->surroundingText();
         if (!ic->capabilityFlags().test(CapabilityFlag::SurroundingText) || !around.isValid()) {
@@ -274,11 +413,15 @@ private:
         showPreedit(ic, result.preedit ? result.preedit : "");
         const bool consumed = result.consume_key;
         orot_result_free(result);
+        showMode(ic);
+        return consumed;
+    }
+
+    void showMode(InputContext *ic) {
         if (korean() != shownKorean_) {
             shownKorean_ = korean();
             ic->updateUserInterface(UserInterfaceComponent::StatusArea);
         }
-        return consumed;
     }
 
     void showPreedit(InputContext *ic, const std::string &text) {
