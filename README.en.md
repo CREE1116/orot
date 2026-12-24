@@ -9,7 +9,7 @@
 <br />
 
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
-[![Release](https://img.shields.io/badge/Release-v0.6.7-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.6.8-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
 [![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(Experimental)-242422?style=for-the-badge)](#platforms)
 [![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot-fonts/)
 
@@ -84,7 +84,7 @@ Orot shares one Rust core and `.orot` model across every desktop shell.
 | :--- | :---: | :--- | :--- | :--- |
 | **macOS** | ✅ Available | InputMethodKit (`OrotIM.app`) | Homebrew Cask / DMG / Source | macOS 13 or later, Apple silicon and Intel. Single input source, `한`/`A` menu bar, key details, Electron fix |
 | **Windows** | ✅ Available | TSF (`orot_tsf.dll` + `orot-daemon`) | Installer (`.exe`) | x64 and ARM64. Switch via `Win + Space`, auto-start daemon on login |
-| **Linux** | 🧪 Experimental | Fcitx5 addon | Build from source (`.deb`) | Wayland · X11, [install guide](linux/README.md) |
+| **Linux** | 🧪 Experimental | Fcitx5 addon | `.deb` | Wayland · X11, [install guide](linux/README.md) |
 
 ---
 
@@ -99,7 +99,7 @@ brew install --cask orot
 ```
 
 #### DMG / Build from source
-- **DMG**: Download `OrotIM-0.6.7-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest), open it, and double-click `OrotIM` to install. Later updates install from the menu bar → 업데이트 확인… (Check for updates).
+- **DMG**: Download `OrotIM-0.6.8-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest), open it, and double-click `OrotIM` to install. Later updates install from the menu bar → 업데이트 확인… (Check for updates).
 - **From source**:
   ```sh
   git clone https://github.com/CREE1116/orot.git && cd orot
@@ -129,7 +129,7 @@ brew install --cask orot
 ### Windows
 
 #### Installer (recommended)
-1. Download and run **`OrotIM-0.6.7-windows-x64-setup.exe`** from the [latest release](https://github.com/CREE1116/orot/releases/latest).  
+1. Download and run **`OrotIM-0.6.8-windows-x64-setup.exe`** from the [latest release](https://github.com/CREE1116/orot/releases/latest).  
    *(Registers the TSF input method and sets `orot-daemon` to start automatically on login.)*
 2. Select **`오롯 (Orot)`** from the taskbar language indicator or press **`Win + Space`**.
 
@@ -139,7 +139,14 @@ brew install --cask orot
 
 ### Linux (experimental)
 
-Build and install the Fcitx5 addon from source; see [linux/README.md](linux/README.md). Register **only Orot** in Fcitx5, or the language key will not work properly.
+Fcitx5 package for Ubuntu 24.04 and Debian 13. Download `fcitx5-orot_0.6.8_amd64.deb` (`arm64` on ARM) from the [latest release](https://github.com/CREE1116/orot/releases/latest).
+
+```sh
+sudo apt install ./fcitx5-orot_0.6.8_amd64.deb
+fcitx5 -r -d
+```
+
+See [linux/README.md](linux/README.md) for usage and building from source. Register **only Orot** in Fcitx5, or the language key will not work properly.
 
 ---
 
