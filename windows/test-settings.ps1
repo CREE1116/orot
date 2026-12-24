@@ -26,6 +26,8 @@ function Shoot($path) {
   $b.Save($path); $g.Dispose(); $b.Dispose()
 }
 function Click($id) { [void](Msg $id 0xF5) }
+# 목록의 줄을 고르고, 사람이 골랐을 때처럼 창에 알린다 (LB_SETCURSEL, LBN_SELCHANGE)
+function Pick($id, $row) { [void](Msg $id 0x186 $row); [void][W]::SendMessageW($win, 0x111, [IntPtr](0x10000 + $id), [W]::GetDlgItem($win, $id)); Start-Sleep -Milliseconds 200 }
 function Ini { Get-Content "$env:APPDATA\Orot\config.ini" -Raw -Encoding utf8 }
 function Bits($app) {
   $p = New-Object System.IO.Pipes.NamedPipeClientStream(".", "orot-ime-7-$((Get-Process -Id $PID).SessionId)", [System.IO.Pipes.PipeDirection]::InOut)
@@ -63,6 +65,21 @@ try {
   Click 119
   Check ((Ini) -match "learn_words=1") "다시 켤 수 있다"
   Click 131
+  Check ((Msg 140 0x18B) -eq 2) "한국어와 영어가 있다"
+  Check ((Msg 141 0x18B) -eq 2) "한국어의 자판이 보인다"
+  Pick 141 1
+  Check ((Ini) -match "`nsebeolsik=1") "한국어 자판을 세벌식으로 정한다"
+  Check (((Bits "x.exe") -band 33554432) -ne 0) "입력기도 세벌식을 받는다"
+  Shoot ($Shot -replace "\.png$", "-layouts.png")
+  Pick 141 0
+  Pick 140 1
+  Check ((Msg 141 0x18B) -eq 1) "영어를 누르면 영어 자판만 보인다"
+  Click 143
+  Check ((Ini) -match "languages=ko\r?\n") "영어를 뺀다"
+  Check (((Bits "x.exe") -shr 26) -eq 1) "입력기도 한국어만 쓴다"
+  Check (-not [W]::IsWindowEnabled([W]::GetDlgItem($win, 143))) "마지막 언어는 뺄 수 없다"
+  Click 142
+  Check ((Ini) -match "languages=ko\|en") "다시 넣는다"
 
   Click 133
   [void][W]::SetText([W]::GetDlgItem($win, 109), 0xC, [IntPtr]::Zero, "C:\Apps\Code.exe")

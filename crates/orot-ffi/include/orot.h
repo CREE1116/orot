@@ -55,6 +55,10 @@ bool orot_engine_has_model(const OrotEngineHandle *handle);
 void orot_engine_set_ml_options(OrotEngineHandle *handle, bool auto_switch, bool typo_fix, bool electron_one_syllable_safe);
 void orot_engine_set_learning(OrotEngineHandle *handle, bool enabled);
 void orot_engine_set_layout(OrotEngineHandle *handle, uint8_t layout); /* 0 두벌식, 1 세벌식 최종 */
+// 쓰는 언어. 둘 다이면 한국어와 영어를 오간다. 조합 중이 아닐 때 부른다.
+void orot_engine_set_languages(OrotEngineHandle *handle, bool korean, bool english);
+// 자판 그림에 적을 글자의 유니코드 번호. key는 QWERTY 글자다.
+uint32_t orot_layout_face(uint8_t layout, uint8_t key);
 void orot_engine_free(OrotEngineHandle *handle);
 void orot_engine_set_app_profile(OrotEngineHandle *handle, uint8_t profile);
 void orot_engine_set_esc_to_english(OrotEngineHandle *handle, bool enabled);

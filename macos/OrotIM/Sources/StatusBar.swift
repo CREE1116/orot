@@ -142,8 +142,9 @@ final class StatusBarController: NSObject {
         guard let item = statusItem else { return }
         let menu = NSMenu(title: "오롯")
 
-        for (title, korean) in [("한국어", true), ("영어", false)] {
-            let item = makeToggle(title, on: store.isKorean == korean, action: #selector(selectLanguage(_:)))
+        for language in store.languages {
+            let korean = language == .korean
+            let item = makeToggle(language.title, on: store.isKorean == korean, action: #selector(selectLanguage(_:)))
             item.representedObject = korean ? OrotModeID.hangul : OrotModeID.roman
             menu.addItem(item)
         }

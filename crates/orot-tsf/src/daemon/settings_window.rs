@@ -51,7 +51,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::update::{self, State};
 use crate::{exe_name, tray_icon, SNIPPET_MARK, TRAY};
-use orot_tsf::protocol::ToggleKey;
+use orot_core::Mode;
+use orot_tsf::protocol::{Opts, ToggleKey};
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// 보이는 쪽
@@ -109,13 +110,16 @@ const UPDATE: i32 = 116;
 const APPS_EMPTY: i32 = 117;
 const WORDS_EMPTY: i32 = 118;
 const LEARN_WORDS: i32 = 119;
-const SEBEOLSIK: i32 = 120;
 const NEW_WORD: i32 = 121;
 const NEW_TEXT: i32 = 122;
 const WORD_ADD: i32 = 123;
 const IMPORT: i32 = 124;
 const EXPORT: i32 = 125;
 const APP_PICK: i32 = 126;
+const LANGS: i32 = 140;
+const LAYOUTS: i32 = 141;
+const LANG_ADD: i32 = 142;
+const LANG_REMOVE: i32 = 143;
 /// 왼쪽 목록의 첫 번호. 쪽 번호를 더한다.
 const NAV: i32 = 130;
 // 글자만 있는 칸: 카드 위, 카드 밖
@@ -137,8 +141,8 @@ const TOGGLES: [(i32, usize, i32, &str); 6] = [
     (AUTO_SWITCH, INPUT, 126, "자동 한/영 전환"),
     (TYPO_FIX, INPUT, 172, "두벌식 오타 교정"),
     (LEARN_WORDS, INPUT, 218, "자주 쓰는 단어 학습"),
-    (ESC_ENGLISH, KEYS, 126, "ESC로 영문 전환"),
-    (CAPS_DOUBLE, KEYS, 172, "Caps Lock으로 쌍자음 입력"),
+    (ESC_ENGLISH, KEYS, 282, "ESC로 영문 전환"),
+    (CAPS_DOUBLE, KEYS, 328, "Caps Lock으로 쌍자음 입력"),
 ];
 const WIDTH: i32 = 740;
 const HEIGHT: i32 = 540;
@@ -147,10 +151,11 @@ const LEFT: i32 = SIDE_W + 28;
 const COL: i32 = WIDTH - LEFT - 28;
 const ROW: i32 = 46;
 /// 카드 (쪽, y, 높이)
-const CARDS: [(usize, i32, i32); 8] = [
+const CARDS: [(usize, i32, i32); 9] = [
     (INPUT, 80, ROW * 4),
     (INPUT, 316, ROW * 2),
-    (KEYS, 80, ROW * 3),
+    (KEYS, 80, 186),
+    (KEYS, 282, ROW * 2),
     (WORD, 80, 58),
     (WORD, 152, 312),
     (APP, 80, 58),
@@ -158,7 +163,7 @@ const CARDS: [(usize, i32, i32); 8] = [
     (GENERAL, 80, 58),
 ];
 /// 카드 안에서 줄을 나누는 선 (쪽, y)
-const DIVIDERS: [(usize, i32); 6] = [(INPUT, 126), (INPUT, 172), (INPUT, 218), (INPUT, 362), (KEYS, 126), (KEYS, 172)];
+const DIVIDERS: [(usize, i32); 6] = [(INPUT, 126), (INPUT, 172), (INPUT, 218), (INPUT, 362), (KEYS, 222), (KEYS, 328)];
 /// 글자를 치는 칸 (쪽, 번호, x, 너비, 안내)
 const EDITS: [(usize, i32, i32, i32, &str); 3] = [
     (WORD, NEW_WORD, LEFT + 14, 150, "단어"),
@@ -166,7 +171,10 @@ const EDITS: [(usize, i32, i32, i32, &str); 3] = [
     (APP, APP_NAME, LEFT + 14, 276, "code.exe"),
 ];
 
-const LAYOUTS: [&str; 2] = ["두벌식", "세벌식 최종"];
+/// 언어 목록의 너비
+const LANG_W: i32 = 190;
+const KOREAN: [&str; 2] = ["두벌식", "세벌식 최종"];
+const ENGLISH: [&str; 1] = ["QWERTY"];
 const TOGGLE_KEYS: [(ToggleKey, &str); 3] = [
     (ToggleKey::DoubleTap, "한/영 2연타"),
     (ToggleKey::Ctrl, "Ctrl + 한/영"),
@@ -367,8 +375,13 @@ unsafe fn build(hwnd: HWND, dpi: u32) {
         add(INPUT, BUTTON, "", tab, id, (end - 150, y + 8, 150, 30), BODY);
     }
 
-    add(KEYS, STATIC, "한국어 자판", 0, LABEL, (LEFT + 16, 93, 200, 20), BODY);
-    add(KEYS, BUTTON, "", tab, SEBEOLSIK, (end - 150, 88, 150, 30), BODY);
+    add(KEYS, LIST, "", list, LANGS, (LEFT + 6, 88, LANG_W - 12, 128), BODY);
+    add(KEYS, LIST, "", list, LAYOUTS, (LEFT + LANG_W + 6, 88, COL - LANG_W - 12, 128), BODY);
+    for id in [LANGS, LAYOUTS] {
+        send(hwnd, id, LB_SETITEMHEIGHT, 0, px(36, dpi) as isize);
+    }
+    add(KEYS, BUTTON, "추가", tab, LANG_ADD, (LEFT + 8, 230, 56, 28), BODY);
+    add(KEYS, BUTTON, "제거", tab, LANG_REMOVE, (LEFT + 70, 230, 56, 28), BODY);
 
     for (page, id, x, w, hint) in EDITS {
         add(page, EDIT, "", tab | ES_AUTOHSCROLL, id, (x + 10, 99, w - 20, 20), BODY);
@@ -494,6 +507,11 @@ unsafe fn draw_page(hwnd: HWND, dc: HDC) {
         r.bottom = r.top + px(1, dpi).max(1);
         fill(dc, &r, c(LINE));
     }
+    if page == KEYS {
+        let mut r = at(LEFT + LANG_W, 81, 1, 141);
+        r.right = r.left + px(1, dpi).max(1);
+        fill(dc, &r, c(LINE));
+    }
     for (_, _, x, w, _) in EDITS.into_iter().filter(|p| p.0 == page) {
         round_rect(dc, at(x, 94, w, 30), px(7, dpi), Some(c(FIELD)), line);
     }
@@ -541,7 +559,7 @@ unsafe fn draw_button(n: &NMCUSTOMDRAW) {
         text(dc, &label, r, SECTION, c(PAPER), DT_CENTER);
     } else {
         round_rect(dc, r, px(7, dpi), Some(if hot { c(WASH) } else { c(FIELD) }), Some((c(LINE), px(1, dpi))));
-        if matches!(id, TOGGLE_KEY | DOUBLE_TAP | APP_PICK | SEBEOLSIK) {
+        if matches!(id, TOGGLE_KEY | DOUBLE_TAP | APP_PICK) {
             text(dc, &label, inset(12), BODY, ink(c(INK)), DT_LEFT);
             text(dc, "▾", inset(10), BODY, ink(c(FAINT)), DT_RIGHT);
         } else {
@@ -627,9 +645,31 @@ unsafe fn fill_list(hwnd: HWND, id: i32, rows: &[String]) {
     if !rows.is_empty() {
         send(hwnd, id, LB_SETCURSEL, selected.min(rows.len() - 1), 0);
     }
-    let empty = if id == APPS { APPS_EMPTY } else { WORDS_EMPTY };
+    let empty = match id {
+        APPS => APPS_EMPTY,
+        WORDS => WORDS_EMPTY,
+        _ => return,
+    };
     show(hwnd, id, !rows.is_empty());
     show(hwnd, empty, rows.is_empty());
+}
+
+fn languages(o: &Opts) -> Vec<Mode> {
+    o.only.map_or(vec![Mode::Korean, Mode::English], |m| vec![m])
+}
+
+/// 왼쪽에서 고른 언어
+unsafe fn language(hwnd: HWND, o: &Opts) -> Mode {
+    let list = languages(o);
+    list[(send(hwnd, LANGS, LB_GETCURSEL, 0, 0).max(0) as usize).min(list.len() - 1)]
+}
+
+/// 고른 언어의 자판을 오른쪽에 보인다
+unsafe fn fill_layouts(hwnd: HWND, o: &Opts) {
+    let korean = language(hwnd, o) == Mode::Korean;
+    let rows: &[&str] = if korean { &KOREAN } else { &ENGLISH };
+    fill_list(hwnd, LAYOUTS, &rows.iter().map(|r| r.to_string()).collect::<Vec<_>>());
+    send(hwnd, LAYOUTS, LB_SETCURSEL, (korean && o.sebeolsik) as usize, 0);
 }
 
 unsafe fn row_text(list: HWND, i: usize) -> Option<String> {
@@ -694,7 +734,16 @@ unsafe fn refresh(hwnd: HWND) {
     ] {
         send(hwnd, id, BM_SETCHECK, on as usize, 0);
     }
-    enable(hwnd, AUTO_SWITCH, !o.manual_mode);
+    let langs = languages(&o).into_iter().map(|m| match m {
+        Mode::Korean => format!("한국어\t{}", KOREAN[o.sebeolsik as usize]),
+        Mode::English => format!("영어\t{}", ENGLISH[0]),
+    });
+    fill_list(hwnd, LANGS, &langs.collect::<Vec<_>>());
+    fill_layouts(hwnd, &o);
+    enable(hwnd, LANG_ADD, o.only.is_some());
+    enable(hwnd, LANG_REMOVE, o.only.is_none());
+    enable(hwnd, ESC_ENGLISH, o.only.is_none());
+    enable(hwnd, AUTO_SWITCH, !o.manual_mode && o.only.is_none());
     enable(hwnd, TYPO_FIX, !o.manual_mode && !o.sebeolsik);
     enable(hwnd, CAPS_DOUBLE, !o.sebeolsik);
     enable(hwnd, DOUBLE_TAP, o.toggle_key == ToggleKey::DoubleTap);
@@ -721,7 +770,7 @@ unsafe fn refresh(hwnd: HWND) {
         State::Installing => (version, "내려받는 중…".into(), false),
         State::Failed(why) => (why.to_string(), "다시 시도".into(), true),
     };
-    for (id, label) in [(MODEL, status), (UPDATE, action), (TOGGLE_KEY, key.into()), (DOUBLE_TAP, speed), (SEBEOLSIK, LAYOUTS[o.sebeolsik as usize].into())] {
+    for (id, label) in [(MODEL, status), (UPDATE, action), (TOGGLE_KEY, key.into()), (DOUBLE_TAP, speed)] {
         if let Ok(c) = GetDlgItem(hwnd, id) {
             let _ = SetWindowTextW(c, &HSTRING::from(label));
         }
@@ -771,9 +820,24 @@ unsafe fn on_command(hwnd: HWND, id: i32, code: u32) {
         (LEARN_WORDS, BN_CLICKED) => d.update(|c| c.opts.learn_words = checked()),
         (ESC_ENGLISH, BN_CLICKED) => d.update(|c| c.opts.esc_to_english = checked()),
         (CAPS_DOUBLE, BN_CLICKED) => d.update(|c| c.opts.caps_double = checked()),
-        (SEBEOLSIK, BN_CLICKED) => {
-            let Some(i) = pick(hwnd, id, LAYOUTS) else { return };
-            d.update(|c| c.opts.sebeolsik = i == 1);
+        (LANGS, LBN_SELCHANGE) => {
+            fill_layouts(hwnd, &d.config().opts);
+            return;
+        }
+        (LAYOUTS, LBN_SELCHANGE) => {
+            let i = send(hwnd, id, LB_GETCURSEL, 0, 0);
+            if language(hwnd, &d.config().opts) == Mode::Korean {
+                d.update(|c| c.opts.sebeolsik = i == 1);
+            }
+            // 목록이 알리는 중에 그 목록을 다시 채우지 않는다
+            let _ = PostMessageW(hwnd, WM_UPDATE_CHANGED, WPARAM(0), LPARAM(0));
+            return;
+        }
+        // shortcut: 언어가 둘뿐이라 추가는 빠진 하나를 넣는다. 셋이 되면 목록에서 고르게 한다
+        (LANG_ADD, BN_CLICKED) => d.update(|c| c.opts.only = None),
+        (LANG_REMOVE, BN_CLICKED) => {
+            let removed = language(hwnd, &d.config().opts);
+            d.update(|c| c.opts.only = Some(removed.toggle()));
         }
         (TOGGLE_KEY, BN_CLICKED) => {
             let Some(i) = pick(hwnd, id, TOGGLE_KEYS.map(|k| k.1)) else { return };

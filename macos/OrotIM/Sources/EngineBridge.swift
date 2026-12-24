@@ -96,6 +96,8 @@ final class EngineBridge {
         )
         orot_engine_set_learning(handle, settings.learnWords)
         orot_engine_set_layout(handle, settings.sebeolsik ? 1 : 0)
+        orot_engine_set_languages(handle, settings.languages.contains(.korean), settings.languages.contains(.english))
+        syncModeUI(mode: orot_engine_get_mode(handle))
     }
 
     deinit {
@@ -587,6 +589,12 @@ final class EngineBridge {
         }
 
         let capsWas = HIDMapper.shared.capsLock()
+
+        // 언어가 하나면 바꿀 것이 없으니 본래의 Caps Lock으로 쓴다
+        guard settings.languages.count > 1 else {
+            HIDMapper.shared.capsLock(set: !capsWas)
+            return true
+        }
 
         let useDoubleTap = (settings.manualToggleShortcut == "doubleTap")
         let now = ProcessInfo.processInfo.systemUptime

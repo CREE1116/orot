@@ -1,6 +1,15 @@
 import Cocoa
 import Combine
 
+/// 쓸 수 있는 언어. 언어마다 고를 수 있는 자판이 있다.
+enum Language: String, CaseIterable {
+    case korean = "ko", english = "en"
+
+    var title: String { self == .korean ? "한국어" : "영어" }
+    var badge: String { self == .korean ? "한" : "A" }
+    var layouts: [String] { self == .korean ? ["두벌식", "세벌식 최종"] : ["QWERTY"] }
+}
+
 /// 설정 저장소 (`local.orot` UserDefaults) 및 SwiftUI 갱신 모델.
 /// 단독 `swiftc` 빌드 호환을 위해 `@State` 대신 `ObservableObject`를 사용한다.
 final class SettingsStore: ObservableObject {
@@ -130,6 +139,21 @@ final class SettingsStore: ObservableObject {
             onMlOptionsChanged?()
             objectWillChange.send()
         }
+    }
+
+    /// 쓰는 언어. 하나뿐이면 한/영 키도 자동 전환도 하지 않는다
+    var languages: [Language] {
+        didSet {
+            defaults.set(languages.map(\.rawValue), forKey: "opt.languages")
+            onMlOptionsChanged?()
+            objectWillChange.send()
+        }
+    }
+
+    func layout(_ language: Language) -> Int { language == .korean && sebeolsik ? 1 : 0 }
+
+    func setLayout(_ language: Language, _ index: Int) {
+        if language == .korean { sebeolsik = index == 1 }
     }
 
     /// 두벌식 대신 세벌식 최종 자판
@@ -263,6 +287,8 @@ final class SettingsStore: ObservableObject {
         self.langDoubleTapMs = min(max(savedDoubleTap, 150), 600)
         self.autoLangSwitch = defaults.object(forKey: "opt.autoLangSwitch") as? Bool ?? true
         self.typoCorrection = defaults.object(forKey: "opt.typoCorrection") as? Bool ?? true
+        let languages = (defaults.stringArray(forKey: "opt.languages") ?? []).compactMap(Language.init)
+        self.languages = languages.isEmpty ? Language.allCases : languages
         self.sebeolsik = defaults.bool(forKey: "opt.sebeolsik")
         self.candidateKey = defaults.object(forKey: "opt.candidateKey") as? Bool ?? true
         self.learnWords = defaults.object(forKey: "opt.learnWords") as? Bool ?? true
@@ -290,6 +316,7 @@ final class SettingsStore: ObservableObject {
             ("caps_double", capsLockDoubleJamo),
         ]
         var rows = flags.map { "SET\t\($0.0)\t\($0.1 ? 1 : 0)" }
+        rows.append("SET\tlanguages\t\(languages.map(\.rawValue).joined(separator: "|"))")
         rows.append("SET\tdouble_tap_ms\t\(langDoubleTapMs)")
         rows += passthroughBundleIDs.sorted().map { "SET\texcluded_mac\t\($0)" }
         return rows.joined(separator: "\n") + "\n"
@@ -306,6 +333,9 @@ final class SettingsStore: ObservableObject {
             case "typo_fix": typoCorrection = on
             case "learn_words": learnWords = on
             case "sebeolsik": sebeolsik = on
+            case "languages":
+                let list = p[2].split(separator: "|").compactMap { Language(rawValue: String($0)) }
+                if !list.isEmpty { languages = list }
             case "esc_to_english": escToEnglish = on
             case "caps_double": capsLockDoubleJamo = on
             case "double_tap_ms": if let ms = Int(p[2]) { langDoubleTapMs = min(max(ms, 150), 600) }

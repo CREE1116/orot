@@ -139,6 +139,18 @@ for korean in [true, false, true] {
 }
 store.sebeolsik = false
 run("두벌식으로 돌린다", "안녕 ") { type("dkssud ") }
+// 언어를 하나만 쓰면 한/영 키로도 자동으로도 바뀌지 않는다
+let caps = HIDMapper.shared.capsLock()
+store.languages = [.korean]
+_ = key(KeyCode.f19, "")
+HIDMapper.shared.capsLock(set: caps)
+check("\(store.isKorean)", "true", "한국어만 쓸 때 한/영")
+run("한국어만", "안녕 ㅗ디ㅣㅐ ") { type("dkssud hello ") }
+store.languages = [.english]
+check("\(store.isKorean)", "false", "영어만 남기면 영어로")
+run("영어만", "dkssud ", korean: true) { type("dkssud ") }
+store.languages = Language.allCases
+run("다시 둘 다", "안녕 pr을 ") { type("dkssud prdmf ") }
 CTFontManagerRegisterFontsForURL(Bundle.main.url(forResource: "OrotSebeol-Serif", withExtension: "ttf")! as CFURL, .process, nil)
 let nav = SettingsNav()
 let words = LearnedWordsState()

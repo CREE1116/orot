@@ -231,6 +231,7 @@ impl Client {
         // 조합 중이면 다음 낱말부터 바꾼다
         if !self.engine.is_composing() {
             self.engine.set_layout(Layout::from_u8(self.opts().sebeolsik as u8));
+            self.engine.set_only(self.opts().only);
         }
     }
 

@@ -33,6 +33,8 @@ pub struct Opts {
     pub learn_words: bool,
     /// 두벌식 대신 세벌식 최종
     pub sebeolsik: bool,
+    /// 쓰는 언어가 하나뿐이면 그 언어
+    pub only: Option<Mode>,
 }
 
 impl Default for Opts {
@@ -48,6 +50,7 @@ impl Default for Opts {
             excluded: false,
             learn_words: true,
             sebeolsik: false,
+            only: None,
         }
     }
 }
@@ -72,6 +75,7 @@ impl Opts {
             | (self.double_tap_ms as u32) << 8
             | (self.learn_words as u32) << 24
             | (self.sebeolsik as u32) << 25
+            | self.only.map_or(0, |m| if m == Mode::Korean { 1 } else { 2 }) << 26
     }
 
     fn from_bits(b: u32) -> Self {
@@ -91,6 +95,11 @@ impl Opts {
             // 이전 버전 데몬은 이 비트를 켜지 않으므로 모르는 요청을 받지 않는다
             learn_words: b & 1 << 24 != 0,
             sebeolsik: b & 1 << 25 != 0,
+            only: match b >> 26 & 3 {
+                1 => Some(Mode::Korean),
+                2 => Some(Mode::English),
+                _ => None,
+            },
         }
     }
 }
@@ -451,6 +460,7 @@ mod tests {
                     toggle_key: ToggleKey::Ctrl,
                     double_tap_ms: 600,
                     sebeolsik: true,
+                    only: Some(Mode::English),
                     excluded: true,
                     ..Opts::default()
                 },

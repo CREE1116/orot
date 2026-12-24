@@ -59,6 +59,8 @@ pub struct OrotEngine<A: Advisor = NoopAdvisor> {
     lang_switch_undo: Option<(Mode, bool, Option<String>, Option<(SuggestionReason, Mode)>)>,
     /// ESC 누르면 영문 전환 여부
     esc_to_english: bool,
+    /// 쓰는 언어가 하나뿐이면 그 언어. 한/영 키도 자동 전환도 여기서 벗어나지 않는다
+    only: Option<Mode>,
     advisor: A,
     diag: DiagRing,
 }
@@ -96,6 +98,7 @@ impl<A: Advisor> OrotEngine<A> {
             erase_left: None,
             lang_switch_undo: None,
             esc_to_english: true,
+            only: None,
             advisor,
             diag: DiagRing::new(),
         }
@@ -111,6 +114,16 @@ impl<A: Advisor> OrotEngine<A> {
 
     pub fn set_app_profile(&mut self, profile: AppProfile) {
         self.app_profile = profile;
+    }
+
+    /// 한 언어만 쓰게 한다. `None`이면 한국어와 영어를 오간다.
+    pub fn set_only(&mut self, only: Option<Mode>) -> Option<EngineOutput> {
+        self.only = only;
+        only.filter(|&m| m != self.mode).map(|m| self.set_mode(m))
+    }
+
+    fn allowed(&self, mode: Mode) -> Mode {
+        self.only.unwrap_or(mode)
     }
 
     /// 한글 자판을 바꾼다. 조합 중이던 글자는 옛 자판으로 확정해 돌려준다.
@@ -194,7 +207,7 @@ impl<A: Advisor> OrotEngine<A> {
     pub fn set_mode(&mut self, mode: Mode) -> EngineOutput {
         let committed = self.commit_internal(false);
         let committed = self.release_held(committed);
-        self.mode = mode;
+        self.mode = self.allowed(mode);
         self.manual_switch = true;
         self.raw_passthrough_token = false;
         let out = EngineOutput {
@@ -380,7 +393,8 @@ impl<A: Advisor> OrotEngine<A> {
     /// 스페이스에서 확정하지 않고 다음 어절까지 미룰지
     fn should_hold(&mut self) -> bool {
         const MAX_HELD: usize = 2;
-        if self.manual_switch
+        if self.only.is_some()
+            || self.manual_switch
             || self.after_connector
             || self.auto_changed.is_some()
             || self.override_preedit.is_some()
@@ -675,7 +689,7 @@ impl<A: Advisor> OrotEngine<A> {
             self.override_preedit = None;
             self.lang_switch_undo = None;
             self.prev_words.clear();
-            self.mode = Mode::English;
+            self.mode = self.allowed(Mode::English);
             self.manual_switch = false;
             self.raw_passthrough_token = true;
             return EngineOutput {
@@ -715,7 +729,7 @@ impl<A: Advisor> OrotEngine<A> {
         let committed = self.commit_internal(true);
         self.prev_words.clear();
         let mut switched = false;
-        if self.esc_to_english && self.mode == Mode::Korean {
+        if self.esc_to_english && self.only.is_none() && self.mode == Mode::Korean {
             self.mode = Mode::English;
             switched = true;
         }
@@ -858,6 +872,15 @@ impl<A: Advisor> OrotEngine<A> {
     /// - 일반 입력 중에 누른 거라면: 지금까지 친 글자는 그대로 확정하고, 여기부터 반대 언어로 전환한다 (`shift` + 한영 + `가`).
     /// - 단어 사이면 모드만 전환한다.
     fn handle_lang_switch(&mut self) -> EngineOutput {
+        if self.only.is_some() {
+            return EngineOutput {
+                commit: None,
+                preedit: self.word_preedit(),
+                mode: self.mode,
+                consume_key: true,
+                sync_mode_icon: false,
+            };
+        }
         self.raw_passthrough_token = false;
         // 0.5초 길게 누르기 시 되돌릴 수 있게 직전 상태 저장
         self.lang_switch_undo = Some((
@@ -940,6 +963,9 @@ impl<A: Advisor> OrotEngine<A> {
     }
 
     fn apply_suggestion(&mut self, suggestion: Suggestion) {
+        if self.allowed(suggestion.mode) != suggestion.mode {
+            return;
+        }
         let orig_mode = self.mode;
         self.mode = suggestion.mode;
         self.override_preedit = Some(suggestion.text);
@@ -1556,6 +1582,34 @@ mod tests {
         type_letters(&mut e, "gkrry");
         e.replace_composition("學校");
         assert!(!e.is_composing() && e.mode() == Mode::Korean && e.unconfirmed.is_none());
+    }
+
+    #[test]
+    fn one_language_never_leaves_it() {
+        struct Flip;
+        impl Advisor for Flip {
+            fn on_word_end(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
+                Some(Suggestion { text: "X".into(), mode: ctx.mode.toggle(), reason: SuggestionReason::AutoLangSwitch, score: 1.0 })
+            }
+        }
+        for (only, want) in [(Mode::Korean, "안녕"), (Mode::English, "dkssud")] {
+            let mut e = OrotEngine::with_advisor(Flip);
+            e.set_only(Some(only));
+            for event in [KeyEvent::LangSwitch, KeyEvent::Escape] {
+                e.handle_key(event);
+                assert_eq!(e.mode(), only, "{event:?}");
+            }
+            e.set_mode(only.toggle());
+            type_letters(&mut e, "dkssud");
+            e.handle_key(KeyEvent::LangSwitch);
+            let commit = e.handle_key(KeyEvent::Space).commit.unwrap_or_default();
+            assert_eq!((commit.trim(), e.mode()), (want, only));
+            type_letters(&mut e, "http");
+            e.handle_key(KeyEvent::Punct(':'));
+            assert_eq!(e.mode(), only);
+            e.set_only(None);
+            assert_eq!(e.handle_key(KeyEvent::LangSwitch).mode, only.toggle());
+        }
     }
 
     #[test]

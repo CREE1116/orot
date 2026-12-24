@@ -73,6 +73,11 @@ impl Layout {
         }
     }
 
+    /// 자판 그림에 적을 글자
+    pub fn face(self, c: char) -> char {
+        self.compose(&c.to_string()).chars().next().unwrap_or_else(|| self.symbol(c))
+    }
+
     /// 한글을 이 자판으로 치려면 눌러야 하는 글쇠들. 두벌식은 모델의 `text_to_keys`가 맡는다.
     pub fn keys(self, text: &str) -> String {
         const CHO: &str = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
@@ -146,6 +151,13 @@ mod tests {
         ] {
             assert_eq!(Layout::Sebeolsik.compose(keys), want, "{keys}");
         }
+    }
+
+    #[test]
+    fn key_faces() {
+        let row = |l: Layout, keys: &str| keys.chars().map(|c| l.face(c)).collect::<String>();
+        assert_eq!(row(Layout::Dubeolsik, "1qwk;"), "1ㅂㅈㅏ;");
+        assert_eq!(row(Layout::Sebeolsik, "1qk;-"), "ㅎㅅㄱㅂ)");
     }
 
     #[test]

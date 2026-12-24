@@ -44,6 +44,13 @@ impl Config {
                 "auto_switch" => c.opts.auto_switch = on,
                 "typo_fix" => c.opts.typo_fix = on,
                 "sebeolsik" => c.opts.sebeolsik = on,
+                "languages" => {
+                    c.opts.only = match v {
+                        "ko" => Some(Mode::Korean),
+                        "en" => Some(Mode::English),
+                        _ => None,
+                    }
+                }
                 "learn_words" => c.opts.learn_words = on,
                 "esc_to_english" => c.opts.esc_to_english = on,
                 "caps_double" => c.opts.caps_double = on,
@@ -69,11 +76,16 @@ impl Config {
     fn to_ini(&self) -> String {
         let o = &self.opts;
         format!(
-            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nlearn_words={}\nsebeolsik={}\nesc_to_english={}\ncaps_double={}\ntoggle_key={}\ndouble_tap_ms={}\nexcluded={}\n",
+            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nlearn_words={}\nlanguages={}\nsebeolsik={}\nesc_to_english={}\ncaps_double={}\ntoggle_key={}\ndouble_tap_ms={}\nexcluded={}\n",
             u8::from(o.manual_mode),
             u8::from(o.auto_switch),
             u8::from(o.typo_fix),
             u8::from(o.learn_words),
+            match o.only {
+                Some(Mode::Korean) => "ko",
+                Some(Mode::English) => "en",
+                None => "ko|en",
+            },
             u8::from(o.sebeolsik),
             u8::from(o.esc_to_english),
             u8::from(o.caps_double),

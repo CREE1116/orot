@@ -139,7 +139,7 @@ struct OrotSettingsView: View {
                 }
             ))
             Rule()
-            SwitchRow(title: "자동 한/영 전환", enabled: !store.manualMode,
+            SwitchRow(title: "자동 한/영 전환", enabled: !store.manualMode && store.languages.count > 1,
                       isOn: binding({ store.autoLangSwitch }, { store.autoLangSwitch = $0 }))
             Rule()
             SwitchRow(title: "두벌식 오타 교정", enabled: !store.manualMode && !store.sebeolsik,
@@ -179,24 +179,15 @@ struct OrotSettingsView: View {
 
     @ViewBuilder private var keysPage: some View {
         PageTitle(title: "키보드")
-        Card(title: "언어별 자판") {
-            Row(title: "한국어") {
-                Picker("한국어 자판", selection: binding({ store.sebeolsik }, { store.sebeolsik = $0 })) {
-                    Text("두벌식").tag(false)
-                    Text("세벌식 최종").tag(true)
-                }
-                .labelsHidden().fixedSize()
-            }
-            Rule()
-            Row(title: "영어") { Text("QWERTY").font(.system(size: 13)).foregroundStyle(Theme.soft) }
-        }
+        Card(title: "언어") { LanguagePane(store: store) }
         Card {
             SwitchRow(title: "⌥Return으로 한자·기호 변환",
                       isOn: binding({ store.candidateKey }, { store.candidateKey = $0 }))
             Rule()
             SwitchRow(title: "₩ 대신 ` 입력", isOn: binding({ store.backtickInKorean }, { store.backtickInKorean = $0 }))
             Rule()
-            SwitchRow(title: "ESC로 영문 전환", isOn: binding({ store.escToEnglish }, { store.escToEnglish = $0 }))
+            SwitchRow(title: "ESC로 영문 전환", enabled: store.languages.count > 1,
+                      isOn: binding({ store.escToEnglish }, { store.escToEnglish = $0 }))
         }
         Card(title: "Caps Lock") {
             SwitchRow(title: "길게 눌러 대문자 고정", isOn: binding({ store.capsLockLongPress }, { store.capsLockLongPress = $0 }))
@@ -344,6 +335,118 @@ struct OrotSettingsView: View {
 
 func openKeyboardSettings() {
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+}
+
+/// 왼쪽에서 언어를 고르면 오른쪽에 그 언어의 자판이 나온다. 맥의 입력 소스 창과 같은 짜임이다.
+struct LanguagePane: View {
+    @ObservedObject var store: SettingsStore
+    @StateObject private var picked = Picked()
+
+    final class Picked: ObservableObject { @Published var language = Language.korean }
+
+    private var language: Language { store.languages.contains(picked.language) ? picked.language : store.languages[0] }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                VStack(spacing: 2) {
+                    ForEach(store.languages, id: \.self, content: row)
+                    Spacer(minLength: 0)
+                }
+                .padding(6)
+                Rule()
+                HStack(spacing: 0) {
+                    Menu {
+                        ForEach(Language.allCases.filter { !store.languages.contains($0) }, id: \.self) { new in
+                            Button(new.title) {
+                                store.languages = Language.allCases.filter { store.languages.contains($0) || $0 == new }
+                                picked.language = new
+                            }
+                        }
+                    } label: { Image(systemName: "plus") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30, height: 24)
+                        .disabled(store.languages.count == Language.allCases.count)
+                        .accessibilityLabel("언어 추가")
+                    Button { store.languages.removeAll { $0 == language } } label: {
+                        Image(systemName: "minus").frame(width: 30, height: 24).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(store.languages.count < 2).accessibilityLabel("언어 제거")
+                    Spacer()
+                }
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.ink)
+                .padding(.horizontal, 4).padding(.vertical, 2)
+            }
+            .frame(width: 168)
+            Rectangle().fill(Theme.rule).frame(width: 1)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(language.layouts.enumerated()), id: \.offset) { i, name in
+                    let on = store.layout(language) == i
+                    Button { store.setLayout(language, i) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).opacity(on ? 1 : 0)
+                            Text(name).font(.system(size: 13, weight: on ? .semibold : .regular))
+                            Spacer()
+                        }
+                        .foregroundStyle(Theme.ink).padding(.horizontal, 8).frame(height: 30).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                }
+                Spacer(minLength: 0)
+                KeyFaces(layout: language == .korean ? UInt8(store.layout(language)) : nil)
+            }
+            .padding(10)
+        }
+        .frame(height: 232)
+    }
+
+    private func row(_ item: Language) -> some View {
+        let on = item == language
+        return Button { picked.language = item } label: {
+            HStack(spacing: 10) {
+                Text(item.badge).font(.system(size: 12, weight: .semibold))
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.wash))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.title).font(.system(size: 13, weight: .medium))
+                    Text(item.layouts[store.layout(item)]).font(.system(size: 11)).foregroundStyle(Theme.soft)
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 8).frame(height: 42)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? Theme.wash : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// 자판 그림. `nil`은 QWERTY다.
+struct KeyFaces: View {
+    let layout: UInt8?
+    private let rows = ["1234567890-=", "qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,./"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                HStack(spacing: 3) {
+                    ForEach(Array(row.utf8), id: \.self) { key in
+                        Text(face(key)).font(.system(size: 12)).foregroundStyle(Theme.ink)
+                            .frame(width: 23, height: 24)
+                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.wash))
+                    }
+                }
+                .padding(.leading, [0, 11, 17, 29][i])
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
+    }
+
+    private func face(_ key: UInt8) -> String {
+        guard let layout else { return String(UnicodeScalar(key)).uppercased() }
+        return UnicodeScalar(orot_layout_face(layout, key)).map(String.init) ?? ""
+    }
 }
 
 struct RemoveButton: View {

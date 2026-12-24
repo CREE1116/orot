@@ -128,6 +128,20 @@ pub unsafe extern "C" fn orot_engine_set_layout(handle: *mut OrotEngineHandle, l
     }
 }
 
+/// 쓰는 언어. 둘 다이거나 둘 다 아니면 한국어와 영어를 오간다. 조합 중이 아닐 때 부른다.
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_set_languages(handle: *mut OrotEngineHandle, korean: bool, english: bool) {
+    if let Some(h) = handle.as_mut() {
+        h.inner.set_only((korean != english).then_some(if korean { Mode::Korean } else { Mode::English }));
+    }
+}
+
+/// 자판 그림에 적을 글자의 유니코드 번호. `key`는 QWERTY 글자다.
+#[no_mangle]
+pub extern "C" fn orot_layout_face(layout: u8, key: u8) -> u32 {
+    Layout::from_u8(layout).face(key as char) as u32
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn orot_engine_free(handle: *mut OrotEngineHandle) {
     if !handle.is_null() {
