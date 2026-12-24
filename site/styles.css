@@ -192,6 +192,7 @@ code, pre { font-family: var(--mono); }
   padding: 9px 18px;
   border-radius: 8px;
   font-size: 14px;
+  line-height: 1.6;
   font-weight: 600;
   border: 1px solid var(--ink);
   background: var(--ink);
@@ -721,6 +722,22 @@ button.keycap:hover {
   line-height: 1.55;
 }
 
+.os-card.mine { border-color: var(--ink); }
+.dl-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 0;
+}
+.install-sheet .dl-row { margin: 0 0 18px; }
+.dl-note {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.dl-note a { color: var(--ink-2); border-bottom: 1px solid var(--rule-strong); }
+.dl-note a:hover { color: var(--ink); }
+
 /* Typeface Spotlight Banner (on Main Page) */
 .font-spotlight {
   background: var(--ink);
@@ -932,6 +949,9 @@ button.keycap:hover {
   .sheet-body { padding: 24px 20px; }
   .font-spotlight { padding: 28px 24px; }
   .hide-sm { display: none; }
+}
+@media (max-width: 480px) {
+  .brand span { display: none; }
 }
 
 /* Typewriter Head-Strike Tactile Pulse & Sound Toggle */

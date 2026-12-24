@@ -1,6 +1,6 @@
 # Orot (오롯)
 
-> Thoughts in one unbroken flow — a lightweight, 100% local macOS Korean/English input method (Rust core + Swift InputMethodKit).
+> Thoughts in one unbroken flow — a lightweight, 100% local Korean/English input method for macOS, Windows and Linux (shared Rust core, native shells).
 
 ## Core Goals
 1. **Dubeolsik Typo Mitigation**: Non-neural probabilistic error model trained on PC QWERTY Korean typo pairs to catch frequent Shift misses (`햇다` -> `했다`), adjacent key slips, and transpositions without corrupting valid input.
@@ -11,7 +11,10 @@
 - `crates/orot-core`: Cross-platform Rust core (Dubeolsik composer, macOS-style backspace, `Advisor` trait, engine, ring-buffer diagnostics).
 - `crates/orot-ffi`: Static C FFI bridge (`liborot_ffi.a`).
 - `macos/OrotIM`: Thin Swift `InputMethodKit` shell with menubar `한`/`A` status item, Settings window, and 3-step onboarding.
+- `crates/orot-tsf`: Windows TSF text service and daemon (x64, ARM64).
+- `linux/fcitx5`: Fcitx5 addon (experimental).
 
 ## Links
+- Downloads: https://github.com/CREE1116/orot/releases/latest
 - Repository: https://github.com/CREE1116/orot
 - Website: https://cree1116.github.io/orot/
