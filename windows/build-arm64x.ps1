@@ -17,11 +17,14 @@ try {
   Set-Content empty.c ""
   Tool cl.exe /c /Foempty_arm64.obj empty.c
   Tool cl.exe /c /arm64EC /Foempty_ec.obj empty.c
+  # 링커는 넘길 이름도 실제 DLL의 것으로 확인하므로 가져오기 라이브러리를 함께 준다
+  $names = "DllGetClassObject", "DllCanUnloadNow", "DllRegisterServer", "DllUnregisterServer"
   foreach ($arch in "arm64", "x64") {
-    $names = "DllGetClassObject", "DllCanUnloadNow", "DllRegisterServer", "DllUnregisterServer"
-    Set-Content "$arch.def" (@("EXPORTS") + ($names | ForEach-Object { "  $_ = orot_$arch.$_ PRIVATE" }))
+    Set-Content "orot_$arch.def" (@("LIBRARY orot_$arch", "EXPORTS") + ($names | ForEach-Object { "  $_" }))
+    Tool link.exe /lib "/machine:$arch" "/def:orot_$arch.def" "/out:orot_$arch.lib" /ignore:4104
+    Set-Content "$arch.def" (@("EXPORTS") + ($names | ForEach-Object { "  $_ = orot_$arch.$_" }))
   }
-  Tool link.exe /dll /noentry /machine:arm64x /defArm64Native:arm64.def /def:x64.def /ignore:4104 empty_arm64.obj empty_ec.obj "/out:$out\orot_tsf.dll"
+  Tool link.exe /dll /noentry /machine:arm64x /defArm64Native:arm64.def /def:x64.def /ignore:4104 empty_arm64.obj empty_ec.obj orot_arm64.lib orot_x64.lib "/out:$out\orot_tsf.dll"
 } finally { Pop-Location }
 $arm = "$root\target\aarch64-pc-windows-msvc\release"
 Copy-Item "$arm\orot_tsf.dll" "$out\orot_arm64.dll"
