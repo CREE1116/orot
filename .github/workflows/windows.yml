@@ -169,16 +169,12 @@ jobs:
           Start-Sleep 3
           if (-not (Get-Process orot-daemon)) { throw "daemon is not running" }
           # 이 기계는 첫 로그인 안내가 전체 화면으로 떠 있어 다른 창이 글자를 받지 못한다
-          # 닫으면 뒤이어 뜨는 안내는 Enter로 넘긴다
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public static class F{[DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassNameW(IntPtr h,StringBuilder s,int n);public static string Front(){var s=new StringBuilder(200);GetClassNameW(GetForegroundWindow(),s,200);return s.ToString();}}'
-          for ($i = 0; $i -lt 20; $i++) {
-            Start-Sleep 2
-            Write-Host "front: $([F]::Front())"
-            if ([F]::Front() -eq "Windows.UI.Core.CoreWindow") { [System.Windows.Forms.SendKeys]::SendWait("{ENTER}") } elseif ($i -ge 5) { break }
-          }
+          Start-Sleep 5
+          $exes = Get-ChildItem win-typing -Recurse -Filter win_typing.exe
+          # 뒤이어 뜨는 안내는 글자를 한참 쳐야 닫힌다. 연습으로 한 번 돌리고, 결과는 아래에서만 본다
+          & $exes[0].FullName *> $null
           $failed = @()
-          foreach ($exe in Get-ChildItem win-typing -Recurse -Filter win_typing.exe) {
+          foreach ($exe in $exes) {
             Write-Host "=== $($exe.FullName)"
             & $exe.FullName 2>&1 | Out-Host
             if ($LASTEXITCODE -ne 0) { $failed += $exe.FullName }
