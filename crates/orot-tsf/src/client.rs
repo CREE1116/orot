@@ -219,6 +219,11 @@ impl Client {
             && !self.engine.advisor().wants_english_preedit()
     }
 
+    /// 작업 표시줄에 보일 상태: 한/영, 수동 모드인가
+    pub fn shown(&self) -> (Mode, bool) {
+        (self.engine.mode(), self.opts().manual_mode)
+    }
+
     /// 자동/수동 모드를 바꾼다. 한/영은 그대로 둔다.
     pub fn toggle_manual(&mut self) {
         self.last_lang_switch = None;

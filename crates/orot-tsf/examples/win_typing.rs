@@ -253,6 +253,29 @@ fn main() {
                     break;
                 }
             }
+            // 한/영을 빠르게 두 번 누르면 수동이 되고 그 표시가 보인다. 수동에서는 hello를 영문으로 바꾸지 않는다
+            for (label, want) in [("수동", "ㅗ디ㅣㅐ "), ("자동", "hello ")].into_iter().filter(|_| !sebeolsik) {
+                for first in [true, false] {
+                    let _ = SetWindowTextW(edit, w!(""));
+                    if first {
+                        key(VK_HANGUL.0, 60);
+                        key(VK_HANGUL.0, 300);
+                    }
+                    let toast = FindWindowW(w!("OrotToastClass"), PCWSTR::null()).unwrap_or_default();
+                    let seen = !first || IsWindowVisible(toast).as_bool() && text(toast) == label;
+                    for ch in "HELLO ".bytes() {
+                        key(ch as u16, 60);
+                    }
+                    pump(250);
+                    let got = text(edit);
+                    if got != want && first && retake(top, edit) {
+                        continue;
+                    }
+                    println!("  {} {label} shown {seen} -> {got:?}", if seen && got == want { "ok" } else { "WRONG" });
+                    failed |= !seen || got != want;
+                    break;
+                }
+            }
             let _ = DestroyWindow(top);
             pump(100);
         }

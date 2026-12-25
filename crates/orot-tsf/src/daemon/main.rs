@@ -9,6 +9,8 @@
 
 #[cfg(windows)]
 mod settings_window;
+#[cfg(windows)]
+mod toast;
 #[cfg(any(windows, test))]
 mod update;
 
@@ -282,10 +284,13 @@ impl Daemon {
             }
             Request::OpenMenu => {
                 #[cfg(windows)]
-                open_settings_menu();
+                // 트레이와 같은 메뉴를 커서 위치에 띄운다
+                post_to_tray(WM_TRAY, 0, windows::Win32::UI::WindowsAndMessaging::WM_RBUTTONUP);
             }
             Request::ToggleManual => {
                 self.update(|c| c.opts.manual_mode ^= true);
+                #[cfg(windows)]
+                post_to_tray(WM_MODE, self.config().opts.manual_mode as usize, 0);
             }
             Request::WordEnd {
                 keys,
@@ -428,17 +433,30 @@ static TRAY: std::sync::OnceLock<Arc<Daemon>> = std::sync::OnceLock::new();
 static TRAY_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 #[cfg(windows)]
 const WM_TRAY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
-
-/// 작업 표시줄의 가/A를 우클릭했을 때 트레이와 같은 설정 메뉴를 커서 위치에 띄운다.
+/// 자동/수동을 단축키로 바꿨다. WPARAM이 1이면 수동
 #[cfg(windows)]
-fn open_settings_menu() {
+const WM_MODE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
+
+/// 창은 트레이 스레드의 것이라 메시지로 부탁한다.
+#[cfg(windows)]
+fn post_to_tray(msg: u32, wparam: usize, lparam: u32) {
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_RBUTTONUP};
+    use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
     let hwnd = TRAY_HWND.load(Ordering::Relaxed);
     if hwnd != 0 {
-        let _ = unsafe {
-            PostMessageW(HWND(hwnd as *mut _), WM_TRAY, WPARAM(0), LPARAM(WM_RBUTTONUP as isize))
-        };
+        let _ = unsafe { PostMessageW(HWND(hwnd as *mut _), msg, WPARAM(wparam), LPARAM(lparam as isize)) };
+    }
+}
+
+/// 키를 받지 못하는 메뉴나 창은 밖을 눌러도 닫히지 않는다. 앞에 있는 앱이 아니면 윈도우가 앞으로 보내 주지
+/// 않으므로, 움직임 없는 마우스 입력을 하나 보내 자격을 얻는다.
+#[cfg(windows)]
+unsafe fn bring_to_front(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT};
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    if !SetForegroundWindow(hwnd).as_bool() {
+        SendInput(&[INPUT::default()], std::mem::size_of::<INPUT>() as i32);
+        let _ = SetForegroundWindow(hwnd);
     }
 }
 
@@ -540,10 +558,10 @@ fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
         };
         use windows::Win32::UI::WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-            DispatchMessageW, GetCursorPos, GetMessageW, IsDialogMessageW, PostQuitMessage,
-            RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
+            DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, IsDialogMessageW, PostQuitMessage,
+            RegisterClassW, SendMessageW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
             RegisterWindowMessageW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
-            TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP,
+            TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP,
             WNDCLASSW, WINDOW_EX_STYLE, WINDOW_STYLE,
         };
 
@@ -566,6 +584,10 @@ fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
             match msg {
                 m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
                     add_tray_icon(hwnd);
+                    LRESULT(0)
+                }
+                WM_MODE => {
+                    toast::show(if wparam.0 == 1 { w!("수동") } else { w!("자동") });
                     LRESULT(0)
                 }
                 WM_TRAY if matches!(lparam.0 as u32, WM_LBUTTONUP | NIN_BALLOONUSERCLICK) => {
@@ -593,10 +615,11 @@ fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
 
                         let mut pt = POINT::default();
                         let _ = GetCursorPos(&mut pt);
-                        let _ = SetForegroundWindow(hwnd);
-                        let _ = TrackPopupMenu(
+                        let before = GetForegroundWindow();
+                        bring_to_front(hwnd);
+                        let picked = TrackPopupMenu(
                             hmenu,
-                            TPM_LEFTALIGN | TPM_BOTTOMALIGN,
+                            TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
                             pt.x,
                             pt.y,
                             0,
@@ -604,6 +627,11 @@ fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
                             None,
                         );
                         let _ = DestroyMenu(hmenu);
+                        SendMessageW(hwnd, WM_COMMAND, WPARAM(picked.0 as usize), LPARAM(0));
+                        // 보이지 않는 이 창이 앞에 남으면 치던 앱에 글자가 들어가지 않는다
+                        if GetForegroundWindow() == hwnd {
+                            let _ = SetForegroundWindow(before);
+                        }
                     }
                     LRESULT(0)
                 }

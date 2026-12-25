@@ -469,6 +469,12 @@ impl OrotTextService {
         }
     }
 
+    /// 한/영과 자동/수동을 작업 표시줄에 맞춘다.
+    fn show_state(&self) {
+        let shown = self.client.borrow().shown();
+        self.indicator.show(shown);
+    }
+
     fn is_composing(&self) -> bool {
         self.client.borrow_mut().engine().is_composing()
     }
@@ -544,8 +550,7 @@ impl OrotTextService {
         }
         if !composing.is_empty() {
             self.client.borrow_mut().engine().replace_composition(&text);
-            let mode = self.client.borrow_mut().engine().mode();
-            self.indicator.show(mode);
+            self.show_state();
         }
         if self.is_single(ctx) {
             let mode = self.client.borrow_mut().engine().mode();
@@ -643,8 +648,8 @@ impl OrotTextService {
         }
         // 조합 밖의 경계 키는 앱이 직접 받지만(터미널 호환), 엔진도 알아야 한다: ESC 영문 전환, 줄바꿈, `/`
         self.boundary_moved(event);
-        let mode = self.client.borrow_mut().handle_key(event).mode;
-        self.indicator.show(mode);
+        self.client.borrow_mut().handle_key(event);
+        self.show_state();
         false
     }
 
@@ -692,6 +697,7 @@ impl OrotTextService {
             // 누르고 있을 때의 반복 입력은 무시한다
             if lparam.0 & (1 << 30) == 0 {
                 self.client.borrow_mut().toggle_manual();
+                self.show_state();
             }
             return true;
         }
@@ -706,7 +712,7 @@ impl OrotTextService {
         }
         self.boundary_moved(event);
         let out = self.client.borrow_mut().handle_key(event);
-        self.indicator.show(out.mode);
+        self.show_state();
         let consumed = out.consume_key;
         if self.is_single(ctx) {
             return self.key_down_single(sink, ctx, wparam, lparam, out);
@@ -836,7 +842,10 @@ impl ITfTextInputProcessor_Impl for OrotTextService_Impl {
         if let Err(e) = self.add_mode_button(tm) {
             diag_log(&format!("AddItem err={e:?}"));
         }
-        guarded((), || self.client.borrow_mut().refresh_opts());
+        guarded((), || {
+            self.client.borrow_mut().refresh_opts();
+            self.show_state();
+        });
         Ok(())
     }
 
@@ -886,6 +895,7 @@ impl ITfKeyEventSink_Impl for OrotTextService_Impl {
             self.cut_off.set(0);
             if fforeground.as_bool() {
                 self.client.borrow_mut().refresh_opts();
+                self.show_state();
             }
         });
         Ok(())

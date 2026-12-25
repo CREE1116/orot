@@ -46,15 +46,17 @@ use windows::Win32::UI::Controls::Dialogs::{
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForSystem, SystemParametersInfoForDpi,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::update::{self, State};
-use crate::{exe_name, tray_icon, SNIPPET_MARK, TRAY};
+use crate::{bring_to_front, exe_name, tray_icon, SNIPPET_MARK, TRAY};
 use orot_core::Mode;
 use orot_tsf::protocol::{Opts, ToggleKey};
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// 다른 창으로 갔다 돌아올 때 되찾을 컨트롤
+static FOCUS: AtomicIsize = AtomicIsize::new(0);
 /// 보이는 쪽
 static PAGE_NOW: AtomicUsize = AtomicUsize::new(0);
 static DARK: AtomicUsize = AtomicUsize::new(0);
@@ -195,7 +197,7 @@ pub fn window() -> Option<HWND> {
 pub unsafe fn open() {
     if let Some(hwnd) = window() {
         let _ = ShowWindow(hwnd, SW_RESTORE);
-        let _ = SetForegroundWindow(hwnd);
+        bring_to_front(hwnd);
         return;
     }
     let _ = InitCommonControlsEx(&INITCOMMONCONTROLSEX {
@@ -299,7 +301,7 @@ pub unsafe fn open() {
     build(hwnd, dpi);
     show_page(hwnd, PAGE_NOW.load(Ordering::Relaxed));
     let _ = ShowWindow(hwnd, SW_SHOW);
-    let _ = SetForegroundWindow(hwnd);
+    bring_to_front(hwnd);
 }
 
 /// 업데이트 스레드가 상태를 바꿨을 때 부른다. 창은 트레이 스레드의 것이라 메시지로 알린다.
@@ -314,11 +316,11 @@ fn font(i: usize) -> HFONT {
     HFONT(FONTS[i].load(Ordering::Relaxed) as *mut c_void)
 }
 
-fn rgb(v: u32) -> COLORREF {
+pub fn rgb(v: u32) -> COLORREF {
     COLORREF((v & 0xFF) << 16 | v & 0xFF00 | v >> 16)
 }
 
-fn px(v: i32, dpi: u32) -> i32 {
+pub fn px(v: i32, dpi: u32) -> i32 {
     v * dpi as i32 / 96
 }
 
@@ -776,6 +778,14 @@ unsafe fn refresh(hwnd: HWND) {
         }
     }
     enable(hwnd, UPDATE, ready);
+    // 누른 버튼이 꺼지거나 숨으면 키가 갈 곳이 없어 Tab과 ESC도 듣지 않는다
+    if GetActiveWindow() == hwnd && !takes_keys(GetFocus()) {
+        let _ = SetFocus(hwnd);
+    }
+}
+
+unsafe fn takes_keys(w: HWND) -> bool {
+    IsWindowVisible(w).as_bool() && IsWindowEnabled(w).as_bool()
 }
 
 /// 창이 떠 있는 앱들의 실행 파일 이름
@@ -933,9 +943,20 @@ unsafe extern "system" fn wnd_proc(
             }
             LRESULT(0)
         }
-        WM_ACTIVATE if wparam.0 & 0xFFFF != 0 => {
-            refresh(hwnd);
-            DefWindowProcW(hwnd, msg, wparam, lparam)
+        WM_ACTIVATE => {
+            if wparam.0 & 0xFFFF == 0 {
+                FOCUS.store(GetFocus().0 as isize, Ordering::Relaxed);
+            } else {
+                refresh(hwnd);
+                let last = HWND(FOCUS.load(Ordering::Relaxed) as *mut c_void);
+                let _ = SetFocus(if IsChild(hwnd, last).as_bool() && takes_keys(last) { last } else { hwnd });
+            }
+            LRESULT(0)
+        }
+        // 빈 곳을 누르면 글자 칸에서 나온다
+        WM_LBUTTONDOWN => {
+            let _ = SetFocus(hwnd);
+            LRESULT(0)
         }
         WM_UPDATE_CHANGED => {
             refresh(hwnd);

@@ -107,6 +107,10 @@ jobs:
         shell: pwsh
         run: ./windows/test-settings.ps1 -Daemon (Resolve-Path target/release/orot-daemon.exe) -Model (Resolve-Path models/model.orot) -Shot "$PWD/settings.png"
 
+      - name: Click in and out of the menu and settings window
+        shell: pwsh
+        run: ./windows/test-focus.ps1 -Daemon (Resolve-Path target/release/orot-daemon.exe) -Model (Resolve-Path models/model.orot) -Shot "$PWD/settings-focus.png"
+
       - name: Upload settings window screenshot
         if: always()
         uses: actions/upload-artifact@v4

@@ -33,6 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 #[derive(Default)]
 pub struct Indicator {
     english: Cell<bool>,
+    manual: Cell<bool>,
     sink: RefCell<Option<ITfLangBarItemSink>>,
     /// 앱과 윈도우가 한/영 상태를 읽는 곳과 우리 클라이언트 ID
     conversion: RefCell<Option<(ITfCompartment, u32)>>,
@@ -69,10 +70,13 @@ impl Indicator {
         }
     }
 
-    pub fn show(&self, mode: Mode) {
+    pub fn show(&self, (mode, manual): (Mode, bool)) {
         let english = mode == Mode::English;
-        if self.english.replace(english) != english {
+        let switched = self.english.replace(english) != english;
+        if switched {
             self.publish_mode();
+        }
+        if self.manual.replace(manual) != manual || switched {
             let sink = self.sink.borrow().clone();
             if let Some(s) = sink {
                 let _ = unsafe { s.OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP) };
@@ -125,11 +129,9 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     }
 
     fn GetTooltipString(&self) -> windows::core::Result<BSTR> {
-        Ok(BSTR::from(if self.indicator.english.get() {
-            "오롯: 영문 (우클릭: 설정)"
-        } else {
-            "오롯: 한글 (우클릭: 설정)"
-        }))
+        let lang = if self.indicator.english.get() { "영문" } else { "한글" };
+        let mode = if self.indicator.manual.get() { "수동" } else { "자동" };
+        Ok(BSTR::from(format!("오롯: {lang} · {mode} (우클릭: 설정)")))
     }
 }
 
@@ -143,11 +145,14 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
         if click == TF_LBI_CLK_LEFT {
             guarded((), || {
                 // 조합 중이면 편집 세션이 필요하므로 건드리지 않는다
-                let mode = self.client.try_borrow_mut().ok().and_then(|mut c| {
-                    (!c.engine().is_composing()).then(|| c.handle_key(KeyEvent::LangSwitch).mode)
+                let shown = self.client.try_borrow_mut().ok().and_then(|mut c| {
+                    (!c.engine().is_composing()).then(|| {
+                        c.handle_key(KeyEvent::LangSwitch);
+                        c.shown()
+                    })
                 });
-                if let Some(mode) = mode {
-                    self.indicator.show(mode);
+                if let Some(shown) = shown {
+                    self.indicator.show(shown);
                 }
             });
         } else if click == TF_LBI_CLK_RIGHT {
@@ -172,7 +177,7 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
 
     fn GetIcon(&self) -> windows::core::Result<HICON> {
         guarded(Err(E_FAIL.into()), || unsafe {
-            draw_icon(self.indicator.label())
+            draw_icon(self.indicator.label(), self.indicator.manual.get())
         })
     }
 
@@ -223,8 +228,8 @@ fn taskbar_is_light() -> bool {
     v == 1
 }
 
-/// 글자 하나를 32비트 알파 아이콘으로 그린다. 받은 쪽(TSF)이 아이콘을 해제한다.
-unsafe fn draw_icon(label: &str) -> windows::core::Result<HICON> {
+/// 글자 하나를 32비트 알파 아이콘으로 그린다. 수동 모드에서는 맥처럼 흐리다. 받은 쪽(TSF)이 아이콘을 해제한다.
+unsafe fn draw_icon(label: &str, faint: bool) -> windows::core::Result<HICON> {
     let size = GetSystemMetrics(SM_CXSMICON).clamp(16, 64);
     let bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
@@ -263,7 +268,7 @@ unsafe fn draw_icon(label: &str) -> windows::core::Result<HICON> {
     // 검은 바탕의 흰 글자 밝기를 알파로 쓴다 (색은 알파를 미리 곱한 값)
     let light = taskbar_is_light();
     for px in std::slice::from_raw_parts_mut(bits as *mut u32, (size * size) as usize) {
-        let a = (*px >> 8) & 0xFF;
+        let a = ((*px >> 8) & 0xFF) * if faint { 45 } else { 100 } / 100;
         *px = if light { a << 24 } else { a * 0x0101_0101 };
     }
     CreateIconIndirect(&ICONINFO {
