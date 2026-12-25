@@ -462,17 +462,14 @@ final class EngineBridge {
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_SPACE), 0, shift)
             return apply(res, to: client, src: "space", key: "Space")
         case KeyCode.returnKey, KeyCode.enterPad:
+            let composing = !lastMarkedText.isEmpty
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_ENTER), 0, shift)
-            return apply(res, to: client, src: "enter", key: "Enter")
+            let consumed = apply(res, to: client, src: "enter", key: "Enter")
+            return composing ? resendAfterCommit(kc, shift: shift) : consumed
         case KeyCode.tab:
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_TAB), 0, shift)
             let consumed = apply(res, to: client, src: "tab", key: "Tab")
-            // 조합 중 Tab으로 방금 확정한 경우: 같은 틱 경합을 피하기 위해
-            // 다음 런루프 틱에 synthetic Tab 1회를 분리 전달한다.
-            if consumed {
-                postDeferredTab(shift: shift)
-            }
-            return consumed
+            return consumed && resendAfterCommit(kc, shift: shift)
         case KeyCode.backspace:
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_BACKSPACE), 0, shift)
             return apply(res, to: client, src: "bs", key: "BS")
@@ -684,11 +681,14 @@ final class EngineBridge {
         return result.consume_key
     }
 
-    private func postDeferredTab(shift: Bool) {
+    /// 확정과 같은 틱에 온 Enter·Tab으로 `/` 메뉴의 항목을 고르면 친 글자가 함께 남는 앱이 있다. 키를 가져가고 잠시 뒤에 다시 보낸다.
+    /// 손쉬운 사용 권한이 없으면 다시 보낸 키가 사라지므로 false를 돌려주어 앱이 바로 받게 한다.
+    private func resendAfterCommit(_ code: UInt16, shift: Bool) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
             guard let src = CGEventSource(stateID: .hidSystemState),
-                  let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(KeyCode.tab), keyDown: true),
-                  let up = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(KeyCode.tab), keyDown: false) else {
+                  let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code), keyDown: true),
+                  let up = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code), keyDown: false) else {
                 return
             }
             if shift {
@@ -698,6 +698,7 @@ final class EngineBridge {
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
         }
+        return true
     }
 
     private func updateActiveApp(for client: IMKTextInput?) {

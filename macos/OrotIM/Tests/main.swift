@@ -109,6 +109,16 @@ check("\(bridge.addWord("ㅈㅅ", expansion: "죄송합니다"))", "true", "상�
 check("\(bridge.addWord("두 말", expansion: ""))", "false", "낱말만 추가한다")
 run("상용구", "죄송합니다 ") { type("wt ") }
 
+// 조합 중의 Enter와 Tab은 확정한 뒤 다시 보낸다. 권한이 없으면 앱이 바로 받는다
+for (name, code, chars) in [("Enter", KeyCode.returnKey, "\r"), ("Tab", KeyCode.tab, "\t")] {
+    run("조합 중 \(name)", "안녕") {
+        type("dkssud")
+        check("\(key(code, chars))", "\(AXIsProcessTrusted())", "\(name)를 다시 보낸다")
+        check(field.text, "안녕", "\(name) 전에 확정한다")
+        check("\(key(code, chars))", "false", "조합이 없으면 앱이 받는다")
+    }
+}
+
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("orot-export.tsv")
 store.escToEnglish = false
 check("\(bridge.exportPersonal(to: file))", "true", "내보내기")
