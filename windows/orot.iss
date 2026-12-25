@@ -1,6 +1,6 @@
 ; 오롯(Orot) Windows TSF IME Inno Setup 설치 스크립트
 #define AppName "오롯 (Orot)"
-#define AppVersion "0.6.8"
+#define AppVersion "0.6.9"
 #define AppPublisher "Orot"
 #define AppURL "https://cree1116.github.io/orot/"
 
