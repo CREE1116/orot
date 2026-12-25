@@ -9,7 +9,7 @@
 <br />
 
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
-[![Release](https://img.shields.io/badge/Release-v0.6.9-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.6.10-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
 [![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(Experimental)-242422?style=for-the-badge)](#platforms)
 [![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot-fonts/)
 
@@ -99,7 +99,7 @@ brew install --cask orot
 ```
 
 #### DMG / Build from source
-- **DMG**: Download `OrotIM-0.6.9-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest), open it, and double-click `OrotIM` to install. Later updates install from the menu bar → 업데이트 확인… (Check for updates).
+- **DMG**: Download `OrotIM-0.6.10-macos.dmg` from the [latest release](https://github.com/CREE1116/orot/releases/latest), open it, and double-click `OrotIM` to install. Later updates install from the menu bar → 업데이트 확인… (Check for updates).
 - **From source**:
   ```sh
   git clone https://github.com/CREE1116/orot.git && cd orot
@@ -129,7 +129,7 @@ brew install --cask orot
 ### Windows
 
 #### Installer (recommended)
-1. Download and run **`OrotIM-0.6.9-windows-x64-setup.exe`** from the [latest release](https://github.com/CREE1116/orot/releases/latest).  
+1. Download and run **`OrotIM-0.6.10-windows-x64-setup.exe`** from the [latest release](https://github.com/CREE1116/orot/releases/latest).  
    *(Registers the TSF input method and sets `orot-daemon` to start automatically on login.)*
 2. Select **`오롯 (Orot)`** from the taskbar language indicator or press **`Win + Space`**.
 
@@ -139,10 +139,10 @@ brew install --cask orot
 
 ### Linux (experimental)
 
-Fcitx5 package for Ubuntu 24.04 and Debian 13. Download `fcitx5-orot_0.6.9_amd64.deb` (`arm64` on ARM) from the [latest release](https://github.com/CREE1116/orot/releases/latest).
+Fcitx5 package for Ubuntu 24.04 and Debian 13. Download `fcitx5-orot_0.6.10_amd64.deb` (`arm64` on ARM) from the [latest release](https://github.com/CREE1116/orot/releases/latest).
 
 ```sh
-sudo apt install ./fcitx5-orot_0.6.9_amd64.deb
+sudo apt install ./fcitx5-orot_0.6.10_amd64.deb
 fcitx5 -r -d
 ```
 
