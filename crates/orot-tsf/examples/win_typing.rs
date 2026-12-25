@@ -254,10 +254,10 @@ fn main() {
                 }
             }
             // 한/영을 빠르게 두 번 누르면 수동이 되고 그 표시가 보인다. 수동에서는 hello를 영문으로 바꾸지 않는다
-            for (label, want) in [("수동", "ㅗ디ㅣㅐ "), ("자동", "hello ")].into_iter().filter(|_| !sebeolsik) {
+            for (label, want) in [("수동", "안녕 ㅗ디ㅣㅐ "), ("자동", "안녕 hello ")].into_iter().filter(|_| !sebeolsik) {
                 for first in [true, false] {
                     // 앞의 ESC가 영문으로 바꿔 두었을 수 있다
-                    if first && label == "수동" {
+                    if label == "수동" && first {
                         for ch in "DKSSUD ".bytes() {
                             key(ch as u16, 60);
                         }
@@ -270,7 +270,8 @@ fn main() {
                     }
                     let toast = FindWindowW(w!("OrotToastClass"), PCWSTR::null()).unwrap_or_default();
                     let seen = !first || IsWindowVisible(toast).as_bool() && text(toast) == label;
-                    for ch in "HELLO ".bytes() {
+                    // 한/영을 누른 바로 다음 낱말은 자동에서도 고른 언어 그대로라, 그다음 낱말을 본다
+                    for ch in "DKSSUD HELLO ".bytes() {
                         key(ch as u16, 60);
                     }
                     pump(250);
