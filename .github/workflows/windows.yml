@@ -168,6 +168,11 @@ jobs:
           Get-ChildItem "$env:ProgramFiles\Orot" | Out-Host
           Start-Sleep 3
           if (-not (Get-Process orot-daemon)) { throw "daemon is not running" }
+          # 시험하는 동안 이 기계가 WSL을 갱신하며 터미널 창을 앞에 띄운다. 대신 바로 끝나는 프로그램이 돌게 한다
+          $ifeo = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe"
+          $null = New-Item $ifeo -Force
+          Set-ItemProperty $ifeo Debugger "$env:SystemRoot\System32\systray.exe"
+          Get-Process wsl -ErrorAction SilentlyContinue | Stop-Process -Force
           # 이 기계는 첫 로그인 안내, 검색, 시작 메뉴가 차례로 앞에 떠 있어 다른 창이 글자를 받지 못한다. 모두 닫는다
           Add-Type 'using System;using System.Runtime.InteropServices;public static class F{[DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);public static uint Pid(){uint p;GetWindowThreadProcessId(GetForegroundWindow(),out p);return p;}}'
           for ($i = 0; $i -lt 10; $i++) {

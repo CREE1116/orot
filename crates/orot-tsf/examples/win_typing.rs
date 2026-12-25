@@ -211,6 +211,7 @@ fn main() {
                 ("gkrry", "", VK_ESCAPE.0 as u8, "학교"),
                 ("", "ㅗ디ㅣㅐ", b'1', "hello"),
                 ("", "~학교", b'1', "1~학교"), // 선택하지 않았으면 열리지 않는다
+                ("gkrry", "", b'3', "學校"), // 앱이 한자 키를 받은 뒤에도 그대로 쳐진다
             ];
             for (typed, selected, pick, want) in cases.into_iter().filter(|_| !sebeolsik) {
                 for first in [true, false] {
@@ -231,13 +232,18 @@ fn main() {
                     for ch in typed.bytes() {
                         key(ch.to_ascii_uppercase() as u16, 60);
                     }
-                    std::thread::spawn(move || {
+                    let picker = std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_millis(700));
                         key(pick as u16, 0);
                         std::thread::sleep(Duration::from_millis(400));
                         key(VK_ESCAPE.0, 0);
                     });
                     key(VK_KANJI.0, 1600);
+                    // 기계가 느려 늦게 누른 Esc가 다음 시험에 섞이지 않게 한다
+                    while !picker.is_finished() {
+                        pump(100);
+                    }
+                    pump(100);
                     let got = text(edit);
                     if got != want && first && retake(top, edit) {
                         continue;
