@@ -14,7 +14,10 @@ final class CandidatePanel {
     private(set) var items: [Candidate] = []
     private(set) var selected = 0
     private var anchor = NSRect.zero
+    private var opened = 0
+    private var shown = false
     private var onPick: ((Candidate) -> Void)?
+    private var onCancel: (() -> Void)?
 
     private lazy var panel: NSPanel = {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -28,24 +31,43 @@ final class CandidatePanel {
 
     var isOpen: Bool { onPick != nil }
 
-    func open(_ items: [Candidate], near anchor: NSRect, onPick: @escaping (Candidate) -> Void) {
+    /// 키는 바로 받기 시작하고, 창은 이번 키의 답을 앱에 돌려준 뒤에 띄운다.
+    /// 앱은 답을 기다리며 멈춰 있어서, 그 전에 커서 위치를 물으면 서로 기다린다.
+    func open(_ items: [Candidate], near anchor: @escaping () -> NSRect, onCancel: @escaping () -> Void, onPick: @escaping (Candidate) -> Void) {
+        close()
         self.items = items
-        self.anchor = anchor
         self.onPick = onPick
+        self.onCancel = onCancel
         selected = 0
-        show()
+        opened += 1
+        let id = opened
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isOpen, self.opened == id else { return }
+            self.anchor = anchor()
+            self.shown = true
+            self.show()
+        }
     }
 
+    /// 고르지 않고 닫는다
     func close() {
+        let cancel = onCancel
+        dismiss()
+        cancel?()
+    }
+
+    private func dismiss() {
         onPick = nil
+        onCancel = nil
         items = []
+        shown = false
         panel.orderOut(nil)
     }
 
     func pick(_ index: Int) {
         guard items.indices.contains(index), let done = onPick else { return }
         let item = items[index]
-        close()
+        dismiss()
         done(item)
     }
 
@@ -73,7 +95,7 @@ final class CandidatePanel {
     private func move(to index: Int) {
         guard items.indices.contains(index) else { return }
         selected = index
-        show()
+        if shown { show() }
     }
 
     private func show() {

@@ -103,6 +103,13 @@ run("선택한 글자를 다시 바꾼다", "hello world") {
     shoot(CandidateList(items: CandidatePanel.shared.items, selected: 0) { _ in }, "candidates-flip.png")
     _ = key(KeyCode.space, " ")
 }
+run("선택한 글자를 두고 닫으면 그대로다", "학교 world") {
+    field.text = "학교 world"
+    field.selection = NSRange(location: 0, length: 2)
+    check("\(open()) \(field.marked)", "true 학교", "선택한 글자를 조합으로 바꾼다")
+    _ = key(KeyCode.escape, "\u{1b}")
+}
+run("창이 뜨기 전에 친 키도 후보를 고른다", "學校") { type("gkrry"); _ = open(); check("\(CandidatePanel.shared.isOpen)", "true", "바로 키를 받는다"); type("3") }
 run("기호", "※") { type("a"); _ = open(); shoot(CandidateList(items: CandidatePanel.shared.items, selected: 1) { _ in }, "candidates.png"); type("2") }
 run("바꿀 것이 없으면 앱이 받는다", "") { check("\(open())", "false", "⌥Return 통과") }
 check("\(bridge.addWord("ㅈㅅ", expansion: "죄송합니다"))", "true", "상용구 추가")

@@ -331,15 +331,19 @@ final class StatusBarController: NSObject {
         return rect
     }
 
-    func caretRect(for client: IMKTextInput) -> NSRect {
-        caretAnchorRect(for: client) ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
+    /// 조합 중인 글자의 자리. 앱이 바로 알려 주면 느린 손쉬운 사용 조회를 하지 않는다.
+    func compositionRect(for client: IMKTextInput) -> NSRect {
+        var rect = NSRect.zero
+        _ = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &rect)
+        if rect.height >= 6, rect.height <= 80, rect.origin != .zero { return rect }
+        return caretAnchorRect(for: client) ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
     }
 
     func showModeToast(manual: Bool, client: IMKTextInput? = nil) {
-        // 입력 포커스가 없거나 유효한 텍스트 커서 좌표를 얻을 수 없으면 캡슐을 띄우지 않는다.
-        guard let anchor = caretAnchorRect(for: client) else { return }
+        // 키를 처리하는 동안 커서 위치를 물으면 답을 기다리는 앱과 서로 기다린다.
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            // 입력 포커스가 없거나 유효한 텍스트 커서 좌표를 얻을 수 없으면 캡슐을 띄우지 않는다.
+            guard let self, let anchor = self.caretAnchorRect(for: client) else { return }
             self.toastHideWork?.cancel()
 
             let label = manual ? "수동" : "자동"

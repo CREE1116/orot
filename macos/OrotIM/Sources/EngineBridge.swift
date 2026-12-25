@@ -511,10 +511,10 @@ final class EngineBridge {
 
     /// 조합 중인 글자나 선택한 글자의 후보를 연다. 바꿀 것이 없으면 false라서 키는 앱으로 간다.
     private func openCandidates(client: IMKTextInput) -> Bool {
-        let composing = lastMarkedText
-        let selection = client.selectedRange()
-        var source = composing
-        if composing.isEmpty {
+        let composing = !lastMarkedText.isEmpty
+        var source = lastMarkedText
+        if !composing {
+            let selection = client.selectedRange()
             guard selection.location != NSNotFound, (1...200).contains(selection.length) else { return false }
             source = client.attributedSubstring(from: selection)?.string ?? ""
         }
@@ -524,15 +524,22 @@ final class EngineBridge {
             let p = row.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
             return Candidate(text: p[0], note: p.count > 1 ? p[1] : "")
         }
-        CandidatePanel.shared.open(items, near: StatusBarController.shared.caretRect(for: client)) { [weak self] picked in
-            guard let self else { return }
-            if composing.isEmpty {
-                client.insertText(picked.text, replacementRange: selection)
-                return
-            }
-            // 조합 중이던 글자를 대신한다
-            client.insertText(picked.text, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+        let here = NSRange(location: NSNotFound, length: NSNotFound)
+        if !composing {
+            // 선택한 글자를 조합 중인 글자로 바꾼다. 조합이 없으면 크롬 계열은 입력기가 받은 Return도 앱에서 다시 처리한다
+            client.setMarkedText(source, selectionRange: NSRange(location: source.utf16.count, length: 0), replacementRange: here)
+            lastMarkedText = source
+        }
+        CandidatePanel.shared.open(items, near: { StatusBarController.shared.compositionRect(for: client) }, onCancel: { [weak self] in
+            // 선택했던 글자는 엔진이 모르므로 여기서 되돌려 놓는다
+            guard let self, !composing else { return }
+            client.insertText(source, replacementRange: here)
             self.lastMarkedText = ""
+        }) { [weak self] picked in
+            guard let self else { return }
+            client.insertText(picked.text, replacementRange: here)
+            self.lastMarkedText = ""
+            guard composing else { return }
             picked.text.withCString { orot_engine_replace_composition(self.handle, $0) }
             self.syncModeUI(mode: orot_engine_get_mode(self.handle))
         }

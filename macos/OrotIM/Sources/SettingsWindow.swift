@@ -181,7 +181,7 @@ struct OrotSettingsView: View {
         PageTitle(title: "키보드")
         Card(title: "언어") { LanguagePane(store: store) }
         Card {
-            SwitchRow(title: "⌥Return으로 한자·기호 변환",
+            SwitchRow(title: "Option + Return으로 한자·기호 변환",
                       isOn: binding({ store.candidateKey }, { store.candidateKey = $0 }))
             Rule()
             SwitchRow(title: "₩ 대신 ` 입력", isOn: binding({ store.backtickInKorean }, { store.backtickInKorean = $0 }))
