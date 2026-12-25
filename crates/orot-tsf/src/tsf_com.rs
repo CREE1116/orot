@@ -61,6 +61,9 @@ use windows::Win32::UI::TextServices::{
     ITfLangBarItemButton,
     ITfLangBarItemMgr,
     InputScope,
+    ITfSource,
+    ITfThreadFocusSink,
+    ITfThreadFocusSink_Impl,
     GUID_COMPARTMENT_EMPTYCONTEXT,
     GUID_COMPARTMENT_KEYBOARD_DISABLED,
     GUID_PROP_INPUTSCOPE,
@@ -427,7 +430,7 @@ impl ITfEditSession_Impl for OrotEditSession_Impl {
     }
 }
 
-#[implement(ITfTextInputProcessor, ITfTextInputProcessorEx, ITfKeyEventSink, ITfCompositionSink)]
+#[implement(ITfTextInputProcessor, ITfTextInputProcessorEx, ITfKeyEventSink, ITfCompositionSink, ITfThreadFocusSink)]
 pub struct OrotTextService {
     client_id: Cell<u32>,
     thread_mgr: RefCell<Option<ITfThreadMgr>>,
@@ -435,6 +438,8 @@ pub struct OrotTextService {
     client: Rc<RefCell<Client>>,
     indicator: Rc<Indicator>,
     button: RefCell<Option<ITfLangBarItemButton>>,
+    /// 앱이 앞으로 나올 때를 알려 주는 연결
+    focus_cookie: Cell<Option<u32>>,
     /// 커서가 옮겨졌을 수 있어 다음 단어 전에 앞 문맥을 다시 읽어야 하는가
     needs_context: Cell<bool>,
     /// `OnTestKeyDown`에서 읽은 비밀번호 칸 여부. 바로 뒤따르는 `OnKeyDown`이 한 번만 쓴다.
@@ -459,6 +464,7 @@ impl OrotTextService {
             client: Rc::new(RefCell::new(Client::new(call_daemon))),
             indicator: Rc::default(),
             button: RefCell::new(None),
+            focus_cookie: Cell::new(None),
             needs_context: Cell::new(true),
             probed_password: Cell::new(None),
             cut_off: Cell::new(0),
@@ -473,6 +479,16 @@ impl OrotTextService {
     fn show_state(&self) {
         let shown = self.client.borrow().shown();
         self.indicator.show(shown);
+    }
+
+    /// 다른 앱이나 메뉴에서 바꾼 설정을 받아 온다.
+    fn refresh_state(&self) {
+        guarded((), || {
+            if let Ok(mut c) = self.client.try_borrow_mut() {
+                c.refresh_opts();
+            }
+            self.show_state();
+        });
     }
 
     fn is_composing(&self) -> bool {
@@ -842,10 +858,15 @@ impl ITfTextInputProcessor_Impl for OrotTextService_Impl {
         if let Err(e) = self.add_mode_button(tm) {
             diag_log(&format!("AddItem err={e:?}"));
         }
-        guarded((), || {
-            self.client.borrow_mut().refresh_opts();
-            self.show_state();
-        });
+        let focus = unsafe {
+            self.cast::<ITfThreadFocusSink>()
+                .and_then(|sink| tm.cast::<ITfSource>()?.AdviseSink(&ITfThreadFocusSink::IID, &sink))
+        };
+        match focus {
+            Ok(cookie) => self.focus_cookie.set(Some(cookie)),
+            Err(e) => diag_log(&format!("focus sink err={e:?}")),
+        }
+        self.refresh_state();
         Ok(())
     }
 
@@ -857,6 +878,9 @@ impl ITfTextInputProcessor_Impl for OrotTextService_Impl {
             unsafe {
                 if let (Some(b), Ok(m)) = (button, tm.cast::<ITfLangBarItemMgr>()) {
                     let _ = m.RemoveItem(&b);
+                }
+                if let (Some(cookie), Ok(source)) = (self.focus_cookie.take(), tm.cast::<ITfSource>()) {
+                    let _ = source.UnadviseSink(cookie);
                 }
                 if let Ok(ks) = tm.cast::<ITfKeystrokeMgr>() {
                     let _ = ks.UnadviseKeyEventSink(self.client_id.get());
@@ -880,6 +904,18 @@ impl ITfTextInputProcessorEx_Impl for OrotTextService_Impl {
             *self.client.borrow_mut() = Client::new(|_| None);
         }
         self.Activate(ptim, tid)
+    }
+}
+
+/// 입력칸이 그대로면 `OnSetFocus`는 오지 않는다. 앱이 다시 앞으로 나온 것은 여기로만 안다.
+impl ITfThreadFocusSink_Impl for OrotTextService_Impl {
+    fn OnSetThreadFocus(&self) -> windows::core::Result<()> {
+        self.refresh_state();
+        Ok(())
+    }
+
+    fn OnKillThreadFocus(&self) -> windows::core::Result<()> {
+        Ok(())
     }
 }
 

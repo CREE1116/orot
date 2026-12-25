@@ -13,7 +13,8 @@ fn main() {
     use windows::Win32::System::LibraryLoader::LoadLibraryW;
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     use windows::Win32::UI::TextServices::{
-        CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr, TF_IPPMF_FORSESSION,
+        CLSID_TF_InputProcessorProfiles, CLSID_TF_LangBarItemMgr, ITfInputProcessorProfileMgr,
+        ITfLangBarItemMgr, GUID_LBI_INPUTMODE, TF_IPPMF_FORSESSION,
         TF_PROFILETYPE_INPUTPROCESSOR,
     };
     use windows::Win32::UI::WindowsAndMessaging::*;
@@ -266,10 +267,14 @@ fn main() {
                     let _ = SetWindowTextW(edit, w!(""));
                     if first {
                         key(VK_HANGUL.0, 60);
-                        key(VK_HANGUL.0, 300);
+                        key(VK_HANGUL.0, 0);
                     }
-                    let toast = FindWindowW(w!("OrotToastClass"), PCWSTR::null()).unwrap_or_default();
-                    let seen = !first || IsWindowVisible(toast).as_bool() && text(toast) == label;
+                    // 느린 기계에서는 처음 뜨기까지 시간이 걸린다
+                    let seen = !first || (0..20).any(|_| {
+                        pump(100);
+                        let toast = FindWindowW(w!("OrotToastClass"), PCWSTR::null()).unwrap_or_default();
+                        IsWindowVisible(toast).as_bool() && text(toast) == label
+                    });
                     // 한/영을 누른 바로 다음 낱말은 자동에서도 고른 언어 그대로라, 그다음 낱말을 본다
                     for ch in "DKSSUD HELLO ".bytes() {
                         key(ch as u16, 60);
@@ -283,6 +288,23 @@ fn main() {
                     failed |= !seen || got != want;
                     break;
                 }
+            }
+            // 다른 앱에서 바꾼 자동/수동이, 이 창으로 돌아오면 키를 치지 않아도 표시에 반영된다
+            for want in ["수동", "자동"].into_iter().filter(|_| !sebeolsik) {
+                let tip = || {
+                    let bar: ITfLangBarItemMgr = CoCreateInstance(&CLSID_TF_LangBarItemMgr, None, CLSCTX_INPROC_SERVER).expect("lang bar");
+                    bar.GetItem(&GUID_LBI_INPUTMODE).and_then(|i| i.GetTooltipString()).map(|t| t.to_string()).unwrap_or_default()
+                };
+                click(900, 600);
+                pump(300);
+                let away = GetForegroundWindow() != top;
+                assert!(orot_tsf::pipe::call("T\n").is_ok(), "daemon");
+                click(200, 150);
+                pump(500);
+                let got = tip();
+                let ok = away && got.contains(want);
+                println!("  {} changed elsewhere (away {away}) -> {got:?}", if ok { "ok" } else { "WRONG" });
+                failed |= !ok;
             }
             let _ = DestroyWindow(top);
             pump(100);
