@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>오롯 문서</title>
+  <meta name="description" content="오롯 입력기의 설치 방법, 사용법, 작동 원리, 벤치마크." />
+  <link rel="icon" type="image/svg+xml" href="../assets/AppIcon.svg?v=2" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('orot-theme'); } catch (e) {}
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <link rel="stylesheet" href="docs.css" />
+  <script src="docs.js" defer></script>
+</head>
+<body>
+  <header><a href="../">오롯</a> <a href="./">문서</a></header>
+  <nav id="side" aria-label="문서 차례"></nav>
+  <main>
+    <h1>오롯 문서</h1>
+    <p>오롯은 한/영 전환과 오타를 자동으로 고치는 한글 입력기입니다. macOS와 Windows에서 사용할 수 있고, Linux는 시험판을 제공합니다.</p>
+
+    <h2>시작하기</h2>
+    <ul>
+      <li><a href="install.html">오롯 설치하기</a>: 운영체제별로 설치하고 입력 소스에 추가합니다.</li>
+      <li><a href="usage.html">기본 사용법</a>: 자동 변환을 되돌리는 방법과 단축키를 확인합니다.</li>
+    </ul>
+
+    <h2>작동 원리</h2>
+    <ul>
+      <li><a href="how.html">입력을 변환하는 과정</a>: 키를 누른 뒤 글자가 확정되기까지의 전체 과정입니다.</li>
+      <li><a href="score.html">후보를 만들고 점수를 계산하는 방법</a>: 여러 해석 가운데 하나를 고르는 기준입니다.</li>
+      <li><a href="context.html">문맥을 반영하는 방법</a>: 앞뒤 낱말로 결과를 정하는 방법입니다.</li>
+      <li><a href="typo.html">오타를 고치는 방법</a>: 고치는 오타와 고치지 않는 오타입니다.</li>
+    </ul>
+
+    <h2>정확도</h2>
+    <ul>
+      <li><a href="benchmark.html">벤치마크</a>: 측정 결과와 측정 방법입니다.</li>
+      <li><a href="compare.html">다른 입력기와 비교</a>: 공개된 다른 한글 입력기와의 차이입니다.</li>
+    </ul>
+    <nav id="pager" aria-label="앞뒤 문서"></nav>
+  </main>
+</body>
+</html>

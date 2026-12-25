@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>기본 사용법 · 오롯 문서</title>
+  <meta name="description" content="오롯의 자동 변환, 되돌리기, 한자 입력, 단축키 사용법." />
+  <link rel="icon" type="image/svg+xml" href="../assets/AppIcon.svg?v=2" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('orot-theme'); } catch (e) {}
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <link rel="stylesheet" href="docs.css" />
+  <script src="docs.js" defer></script>
+</head>
+<body>
+  <header><a href="../">오롯</a> <a href="./">문서</a></header>
+  <nav id="side" aria-label="문서 차례"></nav>
+  <main>
+    <h1>기본 사용법</h1>
+    <p>오롯을 선택한 뒤에는 한/영 키를 누르지 않고 평소처럼 입력하면 됩니다. 이 문서에서는 자동 변환이 동작하는 방식과 결과가 마음에 들지 않을 때 바꾸는 방법을 설명합니다.</p>
+
+    <h2>자동으로 변환하기</h2>
+    <p>낱말을 입력하고 빈칸, 문장부호, Enter 중 하나를 누르면 오롯이 낱말을 변환합니다.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>누른 키</th><th>결과</th><th>설명</th></tr></thead>
+      <tbody>
+        <tr><td><code>dkssud</code></td><td>안녕</td><td>영어 모드에서 입력한 한글</td></tr>
+        <tr><td><code>githubdptj</code></td><td>github에서</td><td>영어 낱말에 붙은 한글 조사</td></tr>
+        <tr><td><code>dltdjtdj</code></td><td>있었어</td><td>Shift를 누르지 않은 오타</td></tr>
+      </tbody>
+    </table></div>
+    <p>빈칸을 눌렀는데도 낱말에 밑줄이 남아 있을 수 있습니다. 오롯이 언어를 확신하지 못해 다음 낱말을 기다리는 상태이며, 계속 입력하면 확정됩니다.</p>
+
+    <h2>변환 되돌리기</h2>
+    <p>원하지 않는 변환이 일어나면 바로 지우기 키나 한/영 키를 누르세요. 원래 입력한 글자로 돌아가고, 오롯은 다음부터 같은 입력을 변환하지 않습니다.</p>
+
+    <h2>한/영 직접 전환하기</h2>
+    <p>한/영 키를 누르면 언어를 직접 고를 수 있습니다. 한/영 키를 누른 뒤 처음 입력한 낱말은 다른 언어로 변환하지 않습니다.</p>
+    <p>자동 변환을 잠시 끄고 싶다면 수동 모드를 사용하세요. 수동 모드에서는 일반 입력기처럼 한/영 키로만 언어가 바뀝니다.</p>
+
+    <h2>한자와 기호 입력하기</h2>
+    <p>한글을 입력하는 중이거나 글자를 선택한 상태에서 한자 키를 누르면 후보 창이 열립니다. "학교"에서는 "學校"를, "별"에서는 기호나 이모지를 고를 수 있습니다. 숫자 키를 누르거나, 방향 키로 이동한 뒤 Enter를 눌러 선택하세요.</p>
+
+    <h2>단축키</h2>
+    <p>다음은 처음 설치했을 때의 단축키입니다. 일부는 설정에서 바꿀 수 있습니다.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>동작</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead>
+      <tbody>
+        <tr><td>한/영 전환</td><td><code>Caps Lock</code></td><td><code>한/영</code></td><td><code>한/영</code> 또는 오른쪽 <code>Alt</code></td></tr>
+        <tr><td>수동 모드 전환</td><td><code>Command + Caps Lock</code></td><td><code>한/영</code> 빠르게 두 번</td><td><code>한/영</code> 빠르게 두 번</td></tr>
+        <tr><td>한자와 기호</td><td><code>Option + Return</code></td><td><code>한자</code></td><td><code>한자</code> 또는 <code>F9</code></td></tr>
+        <tr><td>영어 모드로 전환</td><td><code>Esc</code></td><td><code>Esc</code></td><td><code>Esc</code></td></tr>
+        <tr><td>대문자 고정</td><td><code>Caps Lock</code> 길게 누르기</td><td><code>Caps Lock</code></td><td><code>Caps Lock</code></td></tr>
+      </tbody>
+    </table></div>
+
+    <h2>단어와 상용구 등록하기</h2>
+    <p>오롯은 사용자가 두 번 이상 쓴 이름이나 용어를 기억해 변환에 반영합니다. 설정의 <b>단어장</b>에서 목록을 확인하고, 필요 없는 단어를 지우거나 새 단어를 추가할 수 있습니다.</p>
+    <p>단어를 추가할 때 <b>상용구</b>를 함께 적으면 줄임말로 쓸 수 있습니다. 예를 들어 단어에 "ㅈㅅ", 상용구에 "죄송합니다"를 적으면 "ㅈㅅ"을 입력했을 때 "죄송합니다"로 바뀝니다.</p>
+    <p>단어와 설정은 파일로 내보내 다른 컴퓨터에서 가져올 수 있습니다. macOS와 Windows는 같은 형식을 사용합니다. Linux에서는 설정 창 대신 <a href="https://github.com/CREE1116/orot/blob/master/linux/README.md">파일을 직접 편집</a>해야 합니다.</p>
+
+    <h2>세벌식으로 입력하기</h2>
+    <p>설정의 <b>키보드</b>에서 한국어를 선택하고 자판을 <b>세벌식</b>으로 바꾸세요. 세벌식 최종 자판을 지원합니다. 한/영 자동 전환은 똑같이 동작하지만, 오타 교정은 두벌식에서만 동작합니다.</p>
+
+    <h2>앱별로 자동 전환 끄기</h2>
+    <p>코드 편집기처럼 영어를 주로 쓰는 앱은 설정의 <b>예외 앱</b>에 추가하세요. 추가한 앱에서는 영어 모드로 입력한 내용을 한글로 바꾸지 않습니다.</p>
+
+    <h2>개인정보</h2>
+    <p>입력한 글자와 배운 단어는 컴퓨터에만 저장되며 외부로 전송되지 않습니다. 오롯은 새 버전을 확인하고 내려받을 때만 GitHub에 접속합니다. 비밀번호 입력 칸으로 표시된 곳에서는 변환과 학습을 하지 않고, 터미널에서 입력한 낱말도 배우지 않습니다.</p>
+    <nav id="pager" aria-label="앞뒤 문서"></nav>
+  </main>
+</body>
+</html>

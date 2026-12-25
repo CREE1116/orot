@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>입력을 변환하는 과정 · 오롯 문서</title>
+  <meta name="description" content="오롯이 누른 키를 한글과 영어로 변환하는 전체 과정." />
+  <link rel="icon" type="image/svg+xml" href="../assets/AppIcon.svg?v=2" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('orot-theme'); } catch (e) {}
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <link rel="stylesheet" href="docs.css" />
+  <script src="docs.js" defer></script>
+</head>
+<body>
+  <header><a href="../">오롯</a> <a href="./">문서</a></header>
+  <nav id="side" aria-label="문서 차례"></nav>
+  <main>
+    <h1>입력을 변환하는 과정</h1>
+    <p>오롯은 사용자가 누른 키를 보고 한글과 영어를 구분하고 오타를 고치는 입력기입니다. 이 문서에서는 키를 누른 순간부터 글자가 확정될 때까지 오롯 안에서 일어나는 일을 순서대로 설명합니다.</p>
+
+    <h2>자동 변환이 필요한 이유</h2>
+    <p>두벌식 자판에서는 같은 키로 한글과 영어를 모두 입력합니다. 그래서 입력기는 지금이 한글 모드인지 영어 모드인지를 기억해 두고, 그 모드에 맞춰 키를 해석합니다.</p>
+    <p>이 방식에서는 사용자가 현재 모드를 착각하면 엉뚱한 글자가 입력됩니다. 한글 모드인 줄 모르고 <code>cursor</code>를 치면 "쳑낵"이 되고, 지우고 모드를 바꾼 다음 다시 쳐야 합니다. 한국어 문장에 영어 낱말을 자주 섞어 쓸수록 이런 일이 잦아집니다.</p>
+    <p>오롯은 모드를 참고만 하고, 낱말이 완성되면 어느 언어로 읽는 것이 자연스러운지 다시 판단합니다.</p>
+
+    <h2>변환 예시</h2>
+    <p>한글 모드에서 한/영 키를 누르지 않고 다음과 같이 입력했다고 가정하겠습니다.</p>
+    <pre>todrkrdms cursor dkvdptj ajacnjtek</pre>
+    <p>일반 두벌식 입력기의 결과와 오롯의 결과를 비교하면 다음과 같습니다.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>누른 키</th><th>일반 두벌식</th><th>오롯</th><th>바뀐 이유</th></tr></thead>
+      <tbody>
+        <tr><td><code>todrkrdms</code></td><td>생각은</td><td>생각은</td><td>—</td></tr>
+        <tr><td><code>cursor</code></td><td>쳑낵</td><td>cursor</td><td>영어로 판단</td></tr>
+        <tr><td><code>dkvdptj</code></td><td>앞에서</td><td>앞에서</td><td>—</td></tr>
+        <tr><td><code>ajacnjtek</code></td><td>멈췃다</td><td>멈췄다</td><td><code>T</code>를 <code>t</code>로 잘못 누른 것으로 판단</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2>변환 단계</h2>
+    <p>오롯은 다음 다섯 단계를 거쳐 입력을 변환합니다.</p>
+    <ol class="steps">
+      <li><b>조합</b><p>키를 누르는 동안에는 일반 입력기와 똑같이 현재 모드로 글자를 조합합니다. 조합 중인 글자에는 밑줄이 표시됩니다.</p></li>
+      <li><b>후보 생성</b><p>빈칸, 문장부호, Enter를 누르면 낱말이 끝난 것으로 보고 변환을 시작합니다. 먼저 누른 키를 한글이나 영어로 읽는 방법과 오타를 고쳐 읽는 방법을 모아 후보 목록을 만듭니다.</p></li>
+      <li><b>점수 계산</b><p>각 후보가 실제 글에 나올 가능성을 점수로 계산합니다. 계산 방법은 <a href="score.html">후보를 만들고 점수를 계산하는 방법</a>에서 설명합니다.</p></li>
+      <li><b>문맥 반영</b><p>앞뒤 낱말과 어울리는 정도를 점수에 더합니다. 자세한 내용은 <a href="context.html">문맥을 반영하는 방법</a>에서 설명합니다.</p></li>
+      <li><b>확정 또는 보류</b><p>1등 후보의 점수가 2등보다 충분히 높으면 그 글자로 확정합니다. 차이가 작으면 밑줄을 유지한 채 다음 낱말이 입력될 때까지 기다립니다.</p></li>
+    </ol>
+
+    <h2>언어와 오타를 함께 판단하는 이유</h2>
+    <p>먼저 언어를 정한 다음 오타를 고치는 방법도 있습니다. 하지만 이렇게 단계를 나누면 언어를 잘못 정했을 때 뒤 단계에서 바로잡을 수 없습니다. 오타가 섞인 한글은 한글답지 않아 보여서, 첫 단계에서 영어로 잘못 분류되기도 쉽습니다.</p>
+    <p>그래서 오롯은 "영어로 읽은 것"과 "오타를 고쳐 한글로 읽은 것"을 같은 목록에 넣고 점수로 비교합니다.</p>
+
+    <h2>변환하지 않는 경우</h2>
+    <p>다음 경우에는 모델의 판단보다 사용자의 선택을 우선합니다.</p>
+    <ul>
+      <li>한/영 키를 누른 직후에 입력한 첫 낱말은 다른 언어로 바꾸지 않습니다.</li>
+      <li>사용자가 변환을 되돌리면 그때의 키와 모드를 저장하고, 다음부터 같은 입력을 변환하지 않습니다.</li>
+    </ul>
+    <p>한글 조합과 한/영 전환은 변환 모델과 분리되어 있습니다. 모델 파일을 읽지 못해도 일반 두벌식 입력기로 계속 사용할 수 있습니다.</p>
+    <nav id="pager" aria-label="앞뒤 문서"></nav>
+  </main>
+</body>
+</html>

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>벤치마크 · 오롯 문서</title>
+  <meta name="description" content="오롯과 다른 입력기의 변환 정확도를 측정한 결과와 측정 방법." />
+  <link rel="icon" type="image/svg+xml" href="../assets/AppIcon.svg?v=2" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('orot-theme'); } catch (e) {}
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <link rel="stylesheet" href="docs.css" />
+  <script src="docs.js" defer></script>
+</head>
+<body>
+  <header><a href="../">오롯</a> <a href="./">문서</a></header>
+  <nav id="side" aria-label="문서 차례"></nav>
+  <main>
+    <h1>벤치마크</h1>
+    <p>오롯, Araso, Amu에 같은 입력 30,644건을 넣고 정답과 일치한 비율을 측정했습니다. 한영 혼합, 오타, 코드 입력에서는 오롯이 가장 정확했고, 단순한 한/영 전환에서는 Araso가 조금 더 정확했습니다.</p>
+
+    <h2>측정 결과</h2>
+    <p>값은 정답률(%)이고, 각 줄에서 가장 높은 값을 굵게 표시했습니다.</p>
+    <div class="scroll"><table class="num">
+      <thead><tr><th>부문</th><th>건수</th><th>오롯</th><th>Araso<br>(오타 교정 켬)</th><th>Araso<br>(기본 설정)</th><th>Amu</th></tr></thead>
+      <tbody>
+        <tr><td>낱말 전환</td><td>3,969</td><td>99.1</td><td><b>99.7</b></td><td><b>99.7</b></td><td>96.8</td></tr>
+        <tr><td>여러 어절 전환</td><td>3,000</td><td>99.8</td><td><b>99.9</b></td><td><b>99.9</b></td><td>92.5</td></tr>
+        <tr><td>한영 혼합</td><td>4,288</td><td><b>97.1</b></td><td>69.0</td><td>69.4</td><td>68.5</td></tr>
+        <tr><td>오타</td><td>5,204</td><td><b>67.0</b></td><td>20.3</td><td>0.0</td><td>0.0</td></tr>
+        <tr><td>코드·식별자</td><td>2,000</td><td><b>99.3</b></td><td>77.5</td><td>77.5</td><td>78.3</td></tr>
+        <tr><td>어려운 입력</td><td>3,363</td><td><b>94.8</b></td><td>53.8</td><td>40.1</td><td>33.7</td></tr>
+        <tr><td>정상 입력 보존</td><td>4,820</td><td><b>99.9</b></td><td>99.5</td><td>99.5</td><td>92.8</td></tr>
+        <tr><td>흔한 말 보존</td><td>4,000</td><td><b>100.0</b></td><td>99.9</td><td>99.9</td><td>95.2</td></tr>
+        <tr><td>평균</td><td>30,644</td><td><b>94.6</b></td><td>77.4</td><td>73.2</td><td>69.7</td></tr>
+      </tbody>
+    </table></div>
+    <p>평균만 보고 입력기를 고르지는 마세요. 부문을 오롯이 해결하려는 문제에 맞춰 골랐기 때문에 평균은 오롯에 유리합니다. 자신이 자주 쓰는 입력과 비슷한 부문의 값을 비교하는 것이 좋습니다.</p>
+
+    <h2>부문별 입력 예시</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>부문</th><th>누른 키</th><th>정답</th></tr></thead>
+      <tbody>
+        <tr><td>낱말 전환</td><td><code>alfurgkskak</code></td><td>미력하나마</td></tr>
+        <tr><td>여러 어절 전환</td><td><code>of combined posts</code> (한글 모드)</td><td>of combined posts</td></tr>
+        <tr><td>한영 혼합</td><td><code>ABCdptj</code></td><td>ABC에서</td></tr>
+        <tr><td>오타</td><td><code>tnadjdltdmf</code></td><td>숨어있을</td></tr>
+        <tr><td>코드·식별자</td><td><code>explorer.exefmf</code></td><td>explorer.exe를</td></tr>
+        <tr><td>어려운 입력</td><td><code>rhhksfkagodhktejs</code></td><td>관람해왔던</td></tr>
+        <tr><td>정상 입력 보존</td><td><code>cjscpemfdml</code></td><td>천체들의</td></tr>
+        <tr><td>흔한 말 보존</td><td><code>the</code></td><td>the</td></tr>
+      </tbody>
+    </table></div>
+    <p>보존 부문은 이미 맞게 입력한 글자를 바꾸지 않는지 확인합니다. 아무것도 변환하지 않는 입력기도 100%가 나오므로 다른 부문과 함께 봐야 합니다.</p>
+
+    <h2>측정 방법</h2>
+    <ul>
+      <li><b>입력</b>: 완성된 글자가 아니라 사용자가 누른 키와 시작 모드를 입력으로 사용했습니다.</li>
+      <li><b>채점</b>: 결과가 정답과 한 글자라도 다르면 오답으로 처리했습니다.</li>
+      <li><b>데이터</b>: 학습에 쓰지 않은 글에서 뽑았습니다. 웹에서 모은 글은 사이트 단위로 나눠, 학습에 쓴 사이트의 글이 섞이지 않게 했습니다. 흔한 말 4,000개는 미리 정한 목록을 사용했습니다.</li>
+      <li><b>평균</b>: 부문마다 점수를 구한 다음 평균을 냈습니다. 건수가 많은 부문이 결과를 좌우하지 않습니다.</li>
+    </ul>
+
+    <h2>결과를 볼 때 주의할 점</h2>
+    <ul>
+      <li>2026년 12월 22일에 오롯 0.6.4, Araso <code>5cee732</code>, Amu <code>8de6f74</code>로 측정했습니다. 이후 버전에서는 값이 다를 수 있습니다.</li>
+      <li>배포한 오롯 모델은 이 벤치마크의 글 일부를 학습했습니다. 공정하게 비교하기 위해, 그 글을 제외하고 같은 방법으로 다시 학습한 모델로 측정했습니다.</li>
+      <li>Araso와 Amu에는 한/영 모드가 없습니다. 틀린 모드에서 시작하는 오롯과 조건이 완전히 같지는 않습니다.</li>
+      <li>앱 전체가 아니라 변환을 결정하는 코드만 실행했습니다. 앱에서 생기는 지연이나 화면 오류는 반영되지 않았습니다.</li>
+    </ul>
+
+    <h2>해결하지 못한 문제</h2>
+    <ul>
+      <li><b>오타</b>: 세 개 중 하나를 고치지 못합니다.</li>
+      <li><b>처음 보는 영어 낱말</b>: 낱말의 끝부분을 한글로 읽을 때가 있습니다. 예를 들어 <code>logrus</code>를 한글 모드에서 입력하면 "log견"으로 판단합니다.</li>
+      <li><b>일관성</b>: 같은 영어 낱말도 뒤에 붙는 조사에 따라 결과가 달라질 때가 있습니다. 조사 일곱 가지를 바꿔 붙여 확인한 결과, 한글 모드에서는 낱말의 9.2%, 영어 모드에서는 22.5%가 여기에 해당했습니다.</li>
+    </ul>
+
+    <h2>직접 측정하기</h2>
+    <p>측정에 쓴 스크립트는 저장소에 있습니다. 글 데이터는 용량과 이용 조건 때문에 포함하지 않았습니다. 준비 방법과 이전 결과는 <a href="https://github.com/CREE1116/orot/blob/master/docs/BENCHMARK.md">BENCHMARK.md</a>에서 확인하세요.</p>
+    <nav id="pager" aria-label="앞뒤 문서"></nav>
+  </main>
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>오타를 고치는 방법 · 오롯 문서</title>
+  <meta name="description" content="오롯이 고치는 오타의 종류와 고치지 않는 오타." />
+  <link rel="icon" type="image/svg+xml" href="../assets/AppIcon.svg?v=2" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('orot-theme'); } catch (e) {}
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <link rel="stylesheet" href="docs.css" />
+  <script src="docs.js" defer></script>
+</head>
+<body>
+  <header><a href="../">오롯</a> <a href="./">문서</a></header>
+  <nav id="side" aria-label="문서 차례"></nav>
+  <main>
+    <h1>오타를 고치는 방법</h1>
+    <p>오롯은 두벌식 자판에서 빠르게 입력할 때 생기는 다섯 가지 오타를 고칩니다. 이 문서에서는 고칠 수 있는 오타의 종류와, 고치지 않는 오타와 그 이유를 설명합니다.</p>
+
+    <h2>고치는 오타</h2>
+    <p>Shift를 누르는 시점이 어긋나거나, 키를 누른 순서가 바뀌거나, 같은 키가 두 번 눌린 경우를 고칩니다.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>오타의 종류</th><th>누른 키</th><th>입력한 글자</th><th>고친 글자</th><th>감점</th></tr></thead>
+      <tbody>
+        <tr><td>Shift를 누르지 않음</td><td><code>ajacnjtek</code></td><td>멈췃다</td><td>멈췄다</td><td>0.7</td></tr>
+        <tr><td>Shift를 잘못 누름</td><td><code>gksRnr</code></td><td>한꾹</td><td>한국</td><td>4.7</td></tr>
+        <tr><td>같은 키를 두 번 누름</td><td><code>rkatkgkqslekk</code></td><td>감사합니다ㅏ</td><td>감사합니다</td><td>4.9</td></tr>
+        <tr><td>양손의 순서가 바뀜</td><td><code>dkssudgktdpy</code></td><td>안녕핫에ㅛ</td><td>안녕하세요</td><td>5.0</td></tr>
+        <tr><td>한 손 안에서 순서가 바뀜</td><td><code>dlfjrgp</code></td><td>이럭헤</td><td>이렇게</td><td>5.3</td></tr>
+      </tbody>
+    </table></div>
+    <p>감점은 오타를 고친 후보의 점수에서 빼는 값입니다. 실제 글에서 자주 나오는 오타일수록 작습니다. Shift를 누르지 않는 오타는 흔해서 0.7점만 빼고, 한 손 안에서 순서가 바뀌는 오타는 드물어서 5.3점을 뺍니다. 감점이 클수록 고친 결과가 훨씬 자연스러울 때만 선택됩니다.</p>
+    <p>한 낱말에서 오타를 세 개까지 고칠 수 있습니다.</p>
+
+    <h2>고치지 않는 오타</h2>
+    <h3>누르지 않은 키</h3>
+    <p>빠진 키는 채우지 않습니다. "안녕하세요"를 입력하다가 <code>g</code>를 빠뜨리면 "안녀아세요"가 그대로 남습니다. 어떤 키가 빠졌는지까지 추측하면 후보가 크게 늘고, 맞게 입력한 낱말이 다른 낱말로 바뀔 위험도 커지기 때문입니다.</p>
+    <h3>옆에 있는 키</h3>
+    <p>같은 이유로, 누르려던 키 대신 옆에 있는 키를 누른 오타도 고치지 않습니다.</p>
+    <h3>영어 철자</h3>
+    <p>영어로만 된 낱말은 고치지 않습니다. 제품 이름이나 변수 이름처럼 모델이 모르는 영어 낱말을 다른 낱말로 바꾸지 않기 위해서입니다.</p>
+    <h3>세벌식 오타</h3>
+    <p>세벌식은 손을 쓰는 방식이 달라서 오타의 유형도 다릅니다. 아직 세벌식 오타 데이터를 모으지 못해 두벌식에서만 오타를 고칩니다.</p>
+
+    <h2>정확도</h2>
+    <p>학습에 쓰지 않은 문장으로 측정한 결과는 다음과 같습니다.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>항목</th><th>건수</th><th>정확도</th></tr></thead>
+      <tbody>
+        <tr><td>오타를 올바르게 고친 비율</td><td>5,204</td><td>67.0%</td></tr>
+        <tr><td>맞게 입력한 글자를 그대로 둔 비율</td><td>4,820</td><td>99.9%</td></tr>
+      </tbody>
+    </table></div>
+    <p>오타 세 개 중 하나는 고치지 못합니다. 더 적극적으로 고치면 맞게 입력한 글자까지 바꾸는 일이 늘어나므로, 지금은 두 번째 비율을 지키는 쪽을 택했습니다.</p>
+    <p>오롯 0.6.4로 측정한 값입니다. 측정 방법은 <a href="https://github.com/CREE1116/orot/blob/master/docs/BENCHMARK.md">벤치마크 문서</a>에서 확인할 수 있습니다.</p>
+    <nav id="pager" aria-label="앞뒤 문서"></nav>
+  </main>
+</body>
+</html>

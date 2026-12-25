@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>오롯 설치하기 · 오롯 문서</title>
+  <meta name="description" content="macOS, Windows, Linux에 오롯을 설치하는 방법." />
+  <link rel="icon" type="image/svg+xml" href="../assets/AppIcon.svg?v=2" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('orot-theme'); } catch (e) {}
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <link rel="stylesheet" href="docs.css" />
+  <script src="docs.js" defer></script>
+</head>
+<body>
+  <header><a href="../">오롯</a> <a href="./">문서</a></header>
+  <nav id="side" aria-label="문서 차례"></nav>
+  <main>
+    <h1>오롯 설치하기</h1>
+    <p>사용하는 운영체제에 맞는 설치 방법을 따라 하세요. 모든 설치 파일은 <a href="https://github.com/CREE1116/orot/releases/latest">GitHub 릴리스</a>에서 받을 수 있습니다.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>운영체제</th><th>지원 버전</th><th>설치 파일</th></tr></thead>
+      <tbody>
+        <tr><td>macOS</td><td>macOS 13 이상 (Apple 실리콘, Intel)</td><td><code>.dmg</code> 또는 Homebrew</td></tr>
+        <tr><td>Windows</td><td>Windows 10, 11 (x64). ARM64는 시험판</td><td><code>setup.exe</code></td></tr>
+        <tr><td>Linux</td><td>Ubuntu 24.04, Debian 13 (시험판)</td><td><code>.deb</code></td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="mac">macOS에 설치하기</h2>
+    <h3>1. 앱 설치하기</h3>
+    <p>Homebrew를 사용한다면 터미널에서 다음 명령을 실행하세요.</p>
+    <pre>brew tap CREE1116/orot https://github.com/CREE1116/orot
+brew install --cask orot</pre>
+    <p>Homebrew를 사용하지 않는다면 릴리스에서 <code>.dmg</code> 파일을 받아 열고, 안에 있는 <b>OrotIM</b>을 두 번 클릭하세요. 오롯에는 아직 Apple 개발자 서명이 없어서 macOS가 실행을 막을 수 있습니다. 이때는 <b>시스템 설정 → 개인정보 보호 및 보안</b>에서 <b>그래도 열기</b>를 누르세요.</p>
+    <h3>2. 입력 소스에 추가하기</h3>
+    <p><b>시스템 설정 → 키보드 → 입력 소스 → 편집</b>을 열고 <b>+</b>를 누른 다음, <b>한국어</b>에서 <b>오롯</b>을 추가하세요. 목록에 오롯이 없으면 로그아웃했다가 다시 로그인하세요.</p>
+    <h3>3. Caps Lock 설정 바꾸기</h3>
+    <p>같은 화면에서 <b>Caps Lock 키로 ABC 입력 소스 전환</b>을 끄세요. 이 설정이 켜져 있으면 Caps Lock을 눌렀을 때 오롯의 한/영 전환 대신 macOS의 입력 소스 전환이 동작합니다.</p>
+    <p>마지막으로 메뉴 막대에서 오롯을 선택하면 설치가 끝납니다.</p>
+
+    <h2 id="windows">Windows에 설치하기</h2>
+    <h3>1. 설치 파일 실행하기</h3>
+    <p>릴리스에서 이름이 <code>setup.exe</code>로 끝나는 파일을 받아 실행하세요. "Windows의 PC 보호" 창이 나타나면 <b>추가 정보 → 실행</b>을 누르세요. 설치 파일에 아직 개발자 서명이 없어서 나타나는 창입니다.</p>
+    <h3>2. 오롯 선택하기</h3>
+    <p><code>Win + Space</code>를 눌러 <b>오롯</b>을 선택하세요. 설치하기 전부터 열려 있던 앱에서 오롯이 동작하지 않으면 그 앱을 다시 실행하세요.</p>
+
+    <h2 id="linux">Linux에 설치하기</h2>
+    <p>Linux에서는 Fcitx5의 애드온으로 동작합니다. IBus는 아직 지원하지 않습니다.</p>
+    <h3>1. 패키지 설치하기</h3>
+    <p>릴리스에서 <code>.deb</code> 파일을 받은 다음, 파일이 있는 폴더에서 다음 명령을 실행하세요. ARM 컴퓨터에서는 이름에 <code>arm64</code>가 들어간 파일을 사용하세요.</p>
+    <pre>sudo apt install ./fcitx5-orot_*_amd64.deb
+fcitx5 -r -d</pre>
+    <h3>2. 다른 입력기 제거하기</h3>
+    <p><code>fcitx5-configtool</code>을 열고 입력기 목록에 <b>오롯</b>만 남기세요. 다른 입력기가 함께 있으면 Fcitx5가 한/영 키를 먼저 처리해서 오롯의 전환이 동작하지 않습니다. 영어 입력도 오롯이 처리하므로 영어 자판을 따로 둘 필요가 없습니다.</p>
+
+    <h2>업데이트하기</h2>
+    <ul>
+      <li><b>macOS</b>: 메뉴 막대의 오롯 메뉴에서 <b>업데이트 확인…</b>을 누르세요.</li>
+      <li><b>Windows</b>: 작업 표시줄의 오롯 아이콘을 오른쪽 클릭하고 <b>업데이트 확인…</b>을 누르세요.</li>
+      <li><b>Linux</b>: 새 <code>.deb</code> 파일을 받아 같은 방법으로 설치하세요.</li>
+    </ul>
+
+    <h2>제거하기</h2>
+    <p>먼저 다른 입력 소스를 선택한 다음 제거하세요.</p>
+    <ul>
+      <li><b>macOS</b>: 입력 소스 목록에서 오롯을 지우고 <code>~/Library/Input Methods/OrotIM.app</code>을 휴지통으로 옮기세요. Homebrew로 설치했다면 <code>brew uninstall --cask orot</code>을 실행하세요.</li>
+      <li><b>Windows</b>: <b>설정 → 앱 → 설치된 앱</b>에서 오롯을 제거하세요.</li>
+      <li><b>Linux</b>: <code>sudo apt remove fcitx5-orot</code>을 실행하세요.</li>
+    </ul>
+    <nav id="pager" aria-label="앞뒤 문서"></nav>
+  </main>
+</body>
+</html>

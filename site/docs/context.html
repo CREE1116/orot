@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>문맥을 반영하는 방법 · 오롯 문서</title>
+  <meta name="description" content="오롯이 앞뒤 낱말로 변환 결과를 정하는 방법." />
+  <link rel="icon" type="image/svg+xml" href="../assets/AppIcon.svg?v=2" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('orot-theme'); } catch (e) {}
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <link rel="stylesheet" href="docs.css" />
+  <script src="docs.js" defer></script>
+</head>
+<body>
+  <header><a href="../">오롯</a> <a href="./">문서</a></header>
+  <nav id="side" aria-label="문서 차례"></nav>
+  <main>
+    <h1>문맥을 반영하는 방법</h1>
+    <p>낱말 하나만으로는 언어를 정하기 어려운 경우가 있습니다. 예를 들어 <code>go</code>는 영어 "go"일 수도 있고 한글 "해"일 수도 있습니다. 이 문서에서는 오롯이 이런 낱말을 앞뒤 낱말과 함께 판단하는 방법을 설명합니다.</p>
+
+    <h2>확정 미루기</h2>
+    <p>한글 모드에서 <code>go</code>를 입력하고 빈칸을 누르면 두 후보의 점수가 비슷하게 나옵니다.</p>
+    <div class="scroll"><table class="score">
+      <thead><tr><th>후보</th><th>점수</th></tr></thead>
+      <tbody>
+        <tr class=win><td>해</td><td>−4.3</td></tr>
+        <tr><td>go</td><td>−5.8</td></tr>
+      </tbody>
+    </table></div>
+    <p>오롯은 1등과 2등의 차이가 2점보다 작으면 결과를 확정하지 않습니다. 1등 후보인 "해"를 밑줄과 함께 표시해 두고, 다음 낱말까지 입력되면 두 낱말을 묶어서 다시 계산합니다.</p>
+
+    <h2>두 낱말 함께 계산하기</h2>
+    <p>이어서 <code>home</code>을 입력하면 점수는 다음과 같습니다.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>후보</th><th>첫 낱말</th><th>둘째 낱말</th><th>합계</th></tr></thead>
+      <tbody>
+        <tr class=win><td>go home</td><td>−5.8</td><td>−1.2</td><td>−7.1</td></tr>
+        <tr><td>해 home</td><td>−4.3</td><td>−6.5</td><td>−10.7</td></tr>
+      </tbody>
+    </table></div>
+    <p>첫 낱말만 보면 "해"의 점수가 더 높지만, 합계는 "go home"이 더 높습니다. 그래서 화면에 있던 "해"가 "go"로 바뀌면서 "go home"으로 확정됩니다.</p>
+    <p><code>home</code> 대신 <code>qhwk</code>를 입력하면 결과가 반대로 나옵니다.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>후보</th><th>첫 낱말</th><th>둘째 낱말</th><th>합계</th></tr></thead>
+      <tbody>
+        <tr class=win><td>해 보자</td><td>−4.3</td><td>−4.9</td><td>−9.2</td></tr>
+        <tr><td>go 보자</td><td>−5.8</td><td>−7.6</td><td>−13.4</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2>문맥 점수 계산하기</h2>
+    <p>둘째 낱말의 점수가 달라진 것은 다음 두 가지를 반영했기 때문입니다.</p>
+    <h3>언어 전환</h3>
+    <p>앞 낱말과 다른 언어로 바뀌면 점수를 뺍니다. "해 home"은 한글에서 영어로 바뀌므로 점수를 잃고, "go home"은 영어가 이어지므로 잃지 않습니다. 첫 낱말은 현재 한/영 모드와 비교합니다.</p>
+    <h3>함께 쓰이는 낱말</h3>
+    <p>두 낱말이 글에서 함께 나오는 일이 많으면 점수를 더합니다. "go"와 "home"은 함께 자주 쓰여서 2.1점을 얻었습니다. 한국어는 낱말에 조사와 어미가 붙기 때문에, 조사를 뗀 앞말과 앞 낱말의 마지막 음절을 기준으로 셉니다.</p>
+
+    <h2>여러 해석 유지하기</h2>
+    <p>낱말마다 1등 후보만 남기면 "해"를 "go"로 바꿀 수 없습니다. 오롯은 지금까지 입력한 낱말들의 조합 가운데 점수가 높은 16개를 함께 유지합니다. 이런 탐색 방법을 빔 탐색(beam search)이라고 합니다.</p>
+
+    <h2>알려진 한계</h2>
+    <p>오타로 입력한 글자가 우연히 다른 낱말이 되면 고치지 못할 때가 있습니다. "이렇게 됨"을 입력하려다 <code>dlfjgrp ehal</code>을 누르면 오롯은 "이렇게 도미"로 변환합니다. "도미"도 실제로 있는 낱말이고, 입력한 글자를 그대로 두는 후보가 유리하기 때문입니다.</p>
+
+    <h2>관련 코드</h2>
+    <ul>
+      <li><a href="https://github.com/CREE1116/orot/blob/master/crates/orot-ml/src/v6/word.rs">word.rs</a>: <code>paths</code>(빔 탐색), <code>context</code>(문맥 점수), <code>is_ambiguous</code>(확정 보류)</li>
+    </ul>
+    <p class="note">예시의 점수는 모델 v16.1에서 계산하고 소수 첫째 자리까지 표시했습니다. 반올림 때문에 합계가 0.1 정도 다를 수 있습니다.</p>
+    <nav id="pager" aria-label="앞뒤 문서"></nav>
+  </main>
+</body>
+</html>

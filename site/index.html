@@ -3,11 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>오롯 (Orot) — 생각, 오롯이.</title>
-  <meta name="description" content="오롯이 [부사] 모자람이 없이 온전하게. 생각의 흐름을 지키는 100% 로컬 입력기 (macOS · Windows · Linux)." />
+  <title>오롯 — 한글 입력기</title>
+  <meta name="description" content="한/영 전환과 오타를 알아서 고치는 한글 입력기. macOS, Windows, Linux." />
   <link rel="icon" type="image/svg+xml" href="assets/AppIcon.svg?v=2" />
-  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <link rel="preload" href="assets/OrotSebeol-Serif.woff2" as="font" type="font/woff2" crossorigin />
   <script>
     (function () {
       var saved = null;
@@ -16,563 +15,168 @@
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=24" />
+  <link rel="stylesheet" href="styles.css?v=27" />
 </head>
 <body>
 
   <header class="nav">
-    <div class="nav-inner">
-      <a href="#top" class="brand">
-        <img src="assets/OrotMark.svg?v=2" alt="Orot" />
-        <span>오롯</span>
-      </a>
-      <div class="nav-right">
-        <a class="nav-link current" href="index.html" data-i18n="nav_ime">입력기</a>
-        <a class="nav-link" href="https://cree1116.github.io/orot-fonts/" data-i18n="nav_font">서체</a>
-        <a class="nav-link hide-sm" href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer">GitHub</a>
-        <button type="button" class="theme-btn" id="theme-btn" onclick="toggleTheme()" aria-label="Toggle dark mode" title="라이트/다크"></button>
-        <div class="lang-toggle" role="group" aria-label="Language">
-          <button type="button" id="btn-ko" class="active" onclick="setLang('ko')">한</button>
-          <button type="button" id="btn-en" onclick="setLang('en')">EN</button>
-        </div>
-        <a class="btn btn-sm" href="#install" data-i18n="nav_install">내려받기</a>
-      </div>
-    </div>
+    <a href="#top" class="brand">오롯</a>
+    <nav>
+      <a href="docs/" data-i18n="docs">문서</a>
+      <a class="wide" href="#install" data-i18n="nav_install">내려받기</a>
+      <a class="wide" href="https://cree1116.github.io/orot-fonts/" data-i18n="nav_font">서체</a>
+      <a href="https://github.com/CREE1116/orot">GitHub</a>
+      <button type="button" id="lang-btn" onclick="setLang(lang === 'ko' ? 'en' : 'ko')">EN</button>
+      <button type="button" class="theme-btn" onclick="toggleTheme()" aria-label="Light / dark"></button>
+    </nav>
   </header>
 
   <main id="top">
-    <!-- Hero -->
-    <section class="hero">
-      <div class="wrap">
-        <div class="hero-head">
-          <div class="hero-mark">
-            <img src="assets/AppIcon.svg?v=2" alt="Orot Icon" />
-            <div>
-              <div class="ribbon-rule" aria-hidden="true"><span class="carbon"></span><span class="red"></span></div>
-              <div class="hero-kicker" data-i18n="hero_kicker">100% 로컬 · macOS · Windows · Linux</div>
-            </div>
-          </div>
-          <h1 data-i18n="hero_title">생각, <span class="accent">오롯</span>이.<br>흐름이 끊기지 않게.</h1>
-          <p class="hero-sub" data-i18n="hero_sub">
-            <strong>오롯이</strong> <span style="opacity:.6;font-size:.9em;">[부사]</span> 모자람이 없이 온전하게.<br>
-            생각의 흐름을 지키는 100% 로컬 입력기.
-          </p>
-          <div class="hero-cta">
-            <a class="btn btn-ribbon" id="hero-dl" href="#install">내려받기</a>
-            <button type="button" class="btn btn-outline" onclick="focusPlayground()" data-i18n="cta_try">직접 쳐보기</button>
-            <a class="btn btn-outline" href="https://cree1116.github.io/orot-fonts/" data-i18n="cta_font">오롯 서체 보기 →</a>
-          </div>
-          <p class="dl-note"><span id="hero-dl-note"></span><a href="#install" data-i18n="dl_other">다른 운영체제</a></p>
-        </div>
-
-        <!-- Paper Sheet Interactive Typewriter Stage -->
-        <div class="sheet" id="playground-sheet">
-          <div class="sheet-bar">
-            <div class="sheet-tabs" role="tablist">
-              <button type="button" class="sheet-tab active" data-tab="switch" onclick="switchTab('switch')" data-i18n="t_switch">한/영 자동 전환</button>
-              <button type="button" class="sheet-tab" data-tab="typo" onclick="switchTab('typo')" data-i18n="t_typo">두벌식 오타 교정</button>
-              <button type="button" class="sheet-tab" data-tab="mixed" onclick="switchTab('mixed')" data-i18n="t_mixed">pr을 · github에서</button>
-              <button type="button" class="sheet-tab" data-tab="play" onclick="switchTab('play')" data-i18n="t_play">직접 쳐보기</button>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;">
-              <button type="button" class="sound-btn on" id="sound-btn" onclick="toggleSound()" aria-label="Toggle typewriter sound"><span class="sound-dot"></span><span id="sound-label">소리 ON</span></button>
-              <div class="mode-indicator">
-                <span class="mode-dot"></span>
-                <span id="sheet-mode">한</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="sheet-body">
-            <!-- Animated Preset Sheet -->
-            <div id="preset-stage">
-              <div class="type-line" id="stage-output"></div>
-              <div class="sheet-meta">
-                <div class="keys-row" id="stage-keys"></div>
-                <div style="display:flex;align-items:center;gap:14px;">
-                  <span class="meta-status" id="stage-badge"></span>
-                  <button type="button" class="ghost-btn" onclick="replay(true)" data-i18n="btn_replay">다시 치기</button>
-                </div>
-              </div>
-              <p class="meta-note" id="stage-caption" style="margin:12px 0 0;"></p>
-            </div>
-
-            <!-- Live playground: 앱과 같은 엔진 -->
-            <div id="play-stage" style="display:none;">
-              <div class="play-field" id="play-field" role="textbox" aria-label="Orot live typing">
-                <textarea id="play-input" class="play-native-input" rows="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="done" aria-label="Orot live typing input"></textarea>
-                <div class="play-render" aria-hidden="true"><span id="play-committed"></span><span class="preedit" id="play-preedit"></span><span class="caret"></span></div>
-                <span class="play-placeholder" id="play-placeholder">여기를 클릭하고 마음 가는 대로 쳐보세요.</span>
-              </div>
-              <div class="play-samples">
-                <span data-i18n="play_samples">예시를 눌러보세요</span>
-                <button type="button" onclick="tryInPlayground('dhsmf ghldmlsms zoomdmfh gkwk ')">dhsmf ghldmlsms zoomdmfh gkwk</button>
-                <button type="button" onclick="tryInPlayground('dltdjtdj ')">잇엇어</button>
-                <button type="button" onclick="tryInPlayground('todrkrogqhk ')">생각ㅐㅎ봐</button>
-                <button type="button" onclick="tryInPlayground('dlrj deadlinedl djswpdi? ')">이거 ㅇㄷㅁ이ㅑㅜㄷ이 언제야?</button>
-                <button type="button" onclick="tryInPlayground('hello world ')">ㅗ디ㅣㅐ 재깅</button>
-              </div>
-              <div class="sheet-meta">
-                <div class="keys-row">
-                  <button type="button" class="keycap" id="mode-toggle" onclick="toggleMode()">한/영 (Caps)</button>
-                </div>
-                <div style="display:flex;align-items:center;gap:14px;">
-                  <span class="meta-status" id="play-status">준비 중…</span>
-                  <button type="button" class="ghost-btn" onclick="sampleRun++; clearPlay()" data-i18n="btn_clear">지우기</button>
-                </div>
-              </div>
-              <p class="meta-note" style="margin:12px 0 0;" data-i18n="play_hint">한/영 키를 누르지 말고 이어서 쳐보세요. 스페이스를 누르면 오롯이 고칩니다. 앱과 같은 엔진이고, 친 글은 이 브라우저 밖으로 나가지 않습니다.</p>
-            </div>
-          </div>
-        </div>
-
-        <div class="stat-row">
-          <div class="stat-card">
-            <div class="stat-val"><span class="accent">&lt; 0.02</span> ms</div>
-            <div class="stat-lbl" data-i18n="st_lat">눈 깜짝할 새, 단어 끝 추론</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-val">0.13%</div>
-            <div class="stat-lbl" data-i18n="st_fp">원문을 지키는 보수적 판단</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-val">3 OS</div>
-            <div class="stat-lbl" data-i18n="st_lp">세 운영체제, 하나의 코어</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-val">0 byte</div>
-            <div class="stat-lbl" data-i18n="st_priv">외부 전송 없는 100% 로컬</div>
-          </div>
-        </div>
+    <section class="paper" id="playground-sheet">
+      <div class="play-field" id="play-field">
+        <textarea id="play-input" class="play-native-input" rows="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="done" aria-label="Orot"></textarea>
+        <div class="play-render" aria-hidden="true"><span class="play-placeholder" id="play-placeholder" data-i18n="placeholder">여기에 쳐보세요</span><span id="play-committed"></span><span class="preedit" id="play-preedit"></span><span class="caret"></span></div>
+      </div>
+      <div class="play-bar">
+        <button type="button" class="mode" id="mode-toggle" onclick="toggleMode()" aria-label="한/영">한</button>
+        <button type="button" onclick="nextSample()" data-i18n="btn_sample">예시</button>
+        <button type="button" onclick="sampleRun++; clearPlay()" data-i18n="btn_clear">지우기</button>
+        <button type="button" id="sound-btn" onclick="toggleSound()">소리 끄기</button>
+        <span class="status" id="play-status" role="status"></span>
       </div>
     </section>
 
-    <!-- 01. Core Engine: Typing Intelligence -->
-    <section class="sec" id="core">
-      <div class="wrap">
-        <div class="sec-head">
-          <div class="sec-num">01 / Core Engine</div>
-          <div>
-            <h2 data-i18n="core_title">생각의 속도 그대로.</h2>
-            <p data-i18n="core_sub">
-              확신이 설 때만 조용히 고칩니다. 애매한 문장은 끝내 건드리지 않습니다.
-            </p>
-          </div>
-        </div>
+    <section class="intro">
+      <div>
+        <h1 data-i18n="title">오롯이 <span>[부사]</span> 모자람이 없이 온전하게.</h1>
+        <p data-i18n="what">한/영 전환과 오타를 알아서 고치는 한글 입력기</p>
+      </div>
+      <a class="btn" id="hero-dl" href="#install">내려받기</a>
+    </section>
 
-        <div class="pillar-grid">
-          <div class="pillar-card">
-            <div>
-              <div class="pillar-tag">01 · Auto Language Switch</div>
-              <h3 data-i18n="p1_t">모드를 잊어도 괜찮습니다</h3>
-              <p data-i18n="p1_d">눌린 키의 결을 읽어 한/영을 스스로 가릅니다. ㅋㅋ, ㅇㅇ 같은 짧은 호흡도 그대로 남깁니다.</p>
-            </div>
-            <button type="button" class="pillar-demo" onclick="tryInPlayground('todrkr flow ')" title="직접 쳐보기에서 실행">
-              <span class="raw">todrkr flow</span>
-              <span class="out">생각 flow</span>
-            </button>
-          </div>
-
-          <div class="pillar-card">
-            <div>
-              <div class="pillar-tag">02 · Dubeolsik Typo Care</div>
-              <h3 data-i18n="p2_t">급한 손끝의 오타까지</h3>
-              <p data-i18n="p2_d">밀린 Shift(잇엇어→있었어), 어긋난 순서(생가갷봐→생각해봐), 중복 연타를 단어 끝에서 조용히 다듬습니다.</p>
-            </div>
-            <button type="button" class="pillar-demo" onclick="tryInPlayground('dltdjtdj ')" title="직접 쳐보기에서 실행">
-              <span class="raw">잇엇어 (dltdjtdj)</span>
-              <span class="out">있었어</span>
-            </button>
-          </div>
-
-          <div class="pillar-card">
-            <div>
-              <div class="pillar-tag">03 · Seamless Mixed Words</div>
-              <h3 data-i18n="p3_t">섞어 써도 한 호흡으로</h3>
-              <p data-i18n="p3_d">pr을, github에서, slack으로. 한영 키 한 번 누르지 않고 일상의 문장을 이어갑니다.</p>
-            </div>
-            <button type="button" class="pillar-demo" onclick="tryInPlayground('prdmf githubdptj ')" title="직접 쳐보기에서 실행">
-              <span class="raw">prdmf · githubdptj</span>
-              <span class="out">pr을 · github에서</span>
-            </button>
-          </div>
-        </div>
+    <section class="feats" id="features">
+      <div class="feat">
+        <div class="ex"><span>챌ㄹㄷㄷ</span> <i>→</i> coffee</div>
+        <div><h3 data-i18n="f1_t"></h3><p data-i18n="f1_d"></p></div>
+      </div>
+      <div class="feat">
+        <div class="ex"><span>번젓어</span> <i>→</i> 번졌어</div>
+        <div><h3 data-i18n="f2_t"></h3><p data-i18n="f2_d"></p></div>
+      </div>
+      <div class="feat">
+        <div class="ex"><span>학교</span> <i>→</i> 學校</div>
+        <div><h3 data-i18n="f3_t"></h3><p data-i18n="f3_d"></p></div>
+      </div>
+      <div class="more">
+        <div><h3 data-i18n="f4_t"></h3><p data-i18n="f4_d"></p></div>
+        <div><h3 data-i18n="f5_t"></h3><p data-i18n="f5_d"></p></div>
+        <div><h3 data-i18n="f6_t"></h3><p data-i18n="f6_d"></p></div>
       </div>
     </section>
 
-    <!-- 02. Cross-Platform & Everyday Polish -->
-    <section class="sec" id="platforms">
-      <div class="wrap">
-        <div class="sec-head">
-          <div class="sec-num">02 / Universal IME</div>
-          <div>
-            <h2 data-i18n="os_title">어느 책상 위에서나, 같은 감각으로.</h2>
-            <p data-i18n="os_sub">macOS, Windows, Linux가 같은 엔진과 모델을 씁니다.</p>
-          </div>
-        </div>
-
-        <div class="os-grid">
-          <div class="os-card ready" data-os="mac">
-            <div class="os-top">
-              <span class="os-name">macOS</span>
-              <span class="os-badge live" data-i18n="os_live">사용 가능</span>
-            </div>
-            <p data-i18n="os_mac_d">macOS 13 이상 · 애플 실리콘, 인텔</p>
-            <div class="dl-row">
-              <a class="btn btn-outline btn-sm" data-dl="mac" href="https://github.com/CREE1116/orot/releases/latest">.dmg</a>
-            </div>
-          </div>
-          <div class="os-card ready" data-os="win">
-            <div class="os-top">
-              <span class="os-name">Windows</span>
-              <span class="os-badge live" data-i18n="os_live">사용 가능</span>
-            </div>
-            <p data-i18n="os_win_d">Windows 10, 11 · x64, ARM64 (시험판)</p>
-            <div class="dl-row">
-              <a class="btn btn-outline btn-sm" data-dl="win" href="https://github.com/CREE1116/orot/releases/latest">.exe</a>
-            </div>
-          </div>
-          <div class="os-card ready" data-os="lin">
-            <div class="os-top">
-              <span class="os-name">Linux</span>
-              <span class="os-badge" data-i18n="os_beta">시험판</span>
-            </div>
-            <p data-i18n="os_lin_d">Ubuntu 24.04, Debian 13 · Fcitx5</p>
-            <div class="dl-row">
-              <a class="btn btn-outline btn-sm" data-dl="lin" href="https://github.com/CREE1116/orot/releases/latest">x64 .deb</a>
-              <a class="btn btn-outline btn-sm" data-dl="lin-arm" href="https://github.com/CREE1116/orot/releases/latest">ARM64 .deb</a>
-            </div>
-          </div>
-        </div>
-
-        <div class="spec-list">
-          <div class="spec-row">
-            <div class="spec-key"><span>01</span>Personal</div>
-            <div class="spec-val">
-              <h3 data-i18n="f1_t">되돌린 자리에서 조용히 배웁니다</h3>
-              <p data-i18n="f1_d">자동 변환을 ⌫나 한/영 키로 되돌리면 그 즉시 기억합니다. 한 번 바로잡은 단어는 다시 건드리지 않습니다.</p>
-            </div>
-          </div>
-          <div class="spec-row">
-            <div class="spec-key"><span>02</span>.orot Hot-Swap</div>
-            <div class="spec-val">
-              <h3 data-i18n="f2_t">모델만 바꿔 새 어휘를 채웁니다</h3>
-              <p data-i18n="f2_d">앱을 다시 깔지 않아도 단일 `.orot` 파일만으로 어휘와 가중치를 바꿉니다. 내 학습 기록은 그대로 남습니다.</p>
-            </div>
-          </div>
-          <div class="spec-row">
-            <div class="spec-key"><span>03</span>Key Details</div>
-            <div class="spec-val">
-              <h3 data-i18n="f3_t">손에 익은 키 디테일</h3>
-              <p data-i18n="f3_d">한글 모드 백틱(`), ESC 영문 복귀, 짧은 탭 한/영 전환 등 치는 손의 습관을 헤아립니다. (일부 키 옵션은 macOS 우선 지원)</p>
-            </div>
-          </div>
-          <div class="spec-row">
-            <div class="spec-key"><span>04</span>macOS · Electron</div>
-            <div class="spec-val">
-              <h3 data-i18n="f4_t">macOS 일렉트론 끝 글자 깨짐 완화</h3>
-              <p data-i18n="f4_d">디스코드·슬랙·노션에서 스페이스와 엔터 직전 조합을 동기 확정해 끝 글자 중복(“들어갈게요요”)과 자음 분리를 줄입니다.</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 03. Typeface Spotlight Bridge -->
-    <section class="sec" id="typeface">
-      <div class="wrap">
-        <div class="font-spotlight">
-          <div>
-            <div class="sp-kicker">오롯세벌 · 오롯네벌 · SIL OFL 1.1</div>
-            <h2 class="sp-title" data-i18n="sp_title">타자기,<br>오롯이.</h2>
-            <p class="sp-desc" data-i18n="sp_desc">한글 타자기 서체. 무료입니다.</p>
-            <div class="hero-cta">
-              <a class="btn btn-light" href="https://cree1116.github.io/orot-fonts/" data-i18n="sp_cta">오롯 서체 구경하기 →</a>
-            </div>
-          </div>
-          <div class="sp-preview">
-            <div class="sp-sample">
-              생각, 오롯이<br>
-              종이 위에서 <span class="red">숨</span>을 쉬다
-            </div>
-            <div class="sp-meta">오롯세벌 명조 · WOFF2 30 KB · Noto Serif KR (OFL 1.1)</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 04. Install -->
-    <section class="sec" id="install">
-      <div class="wrap">
-        <div class="sec-head">
-          <div class="sec-num">04 / Install</div>
-          <div>
-            <h2 data-i18n="inst_title">지금 책상 위에 놓기</h2>
-            <p data-i18n="inst_sub">무료입니다.</p>
-          </div>
-        </div>
-        <div class="install-sheet">
-          <div class="sheet-tabs" role="tablist" style="margin-bottom:32px;">
-            <button type="button" class="sheet-tab active" data-os="mac" onclick="switchInstallOS('mac')">macOS</button>
-            <button type="button" class="sheet-tab" data-os="win" onclick="switchInstallOS('win')">Windows</button>
-            <button type="button" class="sheet-tab" data-os="lin" onclick="switchInstallOS('lin')" >Linux</button>
-          </div>
-
-          <div id="inst-mac">
-            <div class="dl-row"><a class="btn btn-ribbon" data-dl="mac" href="https://github.com/CREE1116/orot/releases/latest" data-i18n="dl_mac">Mac용 내려받기</a></div>
-            <div class="cmd-wrap">
-              <pre id="install-cmd"><span class="dim"># Homebrew (macOS)</span>
-brew tap CREE1116/orot https://github.com/CREE1116/orot
+    <section class="install" id="install">
+      <h2 data-i18n="nav_install"></h2>
+      <div class="oses">
+        <div class="os" data-os="mac">
+          <h3>macOS</h3>
+          <p data-i18n="os_mac_d"></p>
+          <a class="btn" data-dl="mac" data-i18n="get"></a>
+          <ol><li data-i18n="m1"></li><li data-i18n="m2"></li><li data-i18n="m3"></li></ol>
+          <div class="cmd">
+            <p>Homebrew <button type="button" id="copy-btn" onclick="copyInstall()" data-i18n="btn_copy"></button></p>
+            <pre id="install-cmd">brew tap CREE1116/orot https://github.com/CREE1116/orot
 brew install --cask orot</pre>
-              <button type="button" class="btn btn-outline btn-sm" id="copy-btn" onclick="copyInstall()" data-i18n="btn_copy">복사</button>
-            </div>
-            <ol class="steps-ol">
-              <li data-i18n="s0"></li>
-              <li data-i18n="s1">1. 시스템 설정 → 키보드 → 입력 소스 → 편집 → [+] → 한국어 → '오롯' 추가.</li>
-              <li data-i18n="s2">2. 'Caps Lock 키로 ABC 입력 소스 전환'을 끄고 입력 소스를 오롯으로 선택.</li>
-              <li data-i18n="s3">3. 메뉴바 한 / A에서 설정, 예외 단어, 모델(.orot) 교체, 업데이트 확인.</li>
-            </ol>
-          </div>
-
-          <div id="inst-win" style="display:none;">
-            <div class="dl-row"><a class="btn btn-ribbon" data-dl="win" href="https://github.com/CREE1116/orot/releases/latest" data-i18n="dl_win">Windows용 내려받기</a></div>
-            <ol class="steps-ol">
-              <li data-i18n="w1"></li>
-              <li data-i18n="w2"></li>
-              <li data-i18n="w3"></li>
-            </ol>
-          </div>
-
-          <div id="inst-lin" style="display:none;">
-            <div class="dl-row">
-              <a class="btn btn-ribbon" data-dl="lin" href="https://github.com/CREE1116/orot/releases/latest" data-i18n="dl_lin">Linux용 내려받기 (x64)</a>
-              <a class="btn btn-outline" data-dl="lin-arm" href="https://github.com/CREE1116/orot/releases/latest">ARM64</a>
-            </div>
-            <div class="cmd-wrap">
-              <pre>sudo apt install ./fcitx5-orot_*.deb
-fcitx5 -r -d</pre>
-            </div>
-            <ol class="steps-ol">
-              <li data-i18n="l1"></li>
-              <li data-i18n="l2"></li>
-            </ol>
           </div>
         </div>
-
-        <details class="dev-drawer">
-          <summary data-i18n="dev_summary">기술 문서 &amp; 소스코드</summary>
-          <div class="dev-body">
-            <div data-i18n="dev_desc">
-              Pure-std Rust 코어(orot-core), 비신경망 통계·확률 추론 엔진(orot-ml), LangPack 아키텍처, SIL OFL 1.1 Orot 서체(오롯세벌 · 오롯네벌 · 직결).
-            </div>
-            <div class="dev-links">
-              <a href="https://github.com/CREE1116/orot/releases" target="_blank" rel="noreferrer">모든 릴리즈</a>
-              <a href="https://cree1116.github.io/orot-fonts/">오롯 서체 사이트</a>
-              <a href="https://github.com/CREE1116/orot/blob/master/docs/ARCHITECTURE.md" target="_blank" rel="noreferrer">ARCHITECTURE.md</a>
-              <a href="https://github.com/CREE1116/orot/blob/master/docs/OROT_FORMAT.md" target="_blank" rel="noreferrer">OROT_FORMAT.md</a>
-              <a href="https://github.com/CREE1116/orot/blob/master/docs/DESIGN.md" target="_blank" rel="noreferrer">DESIGN.md</a>
-              <a href="https://github.com/CREE1116/orot" target="_blank" rel="noreferrer">GitHub</a>
-            </div>
-          </div>
-        </details>
+        <div class="os" data-os="win">
+          <h3>Windows</h3>
+          <p data-i18n="os_win_d"></p>
+          <a class="btn" data-dl="win" data-i18n="get"></a>
+          <ol><li data-i18n="w1"></li><li data-i18n="w2"></li></ol>
+        </div>
+        <div class="os" data-os="lin">
+          <h3>Linux</h3>
+          <p data-i18n="os_lin_d"></p>
+          <div class="files"><a class="btn" data-dl="lin">x64</a><a class="btn" data-dl="lin-arm">ARM64</a></div>
+          <ol><li data-i18n="l0"></li><li data-i18n="l1"></li><li data-i18n="l2"></li></ol>
+          <div class="cmd"><pre>sudo apt install ./fcitx5-orot_*.deb
+fcitx5 -r -d</pre></div>
+        </div>
       </div>
     </section>
   </main>
 
   <footer class="footer">
-    <div class="wrap footer-inner">
-      <div>© 2026 Orot (오롯)</div>
-      <div><a href="https://cree1116.github.io/orot-fonts/">Orot 서체 (오롯세벌 · 오롯네벌 · 직결)</a> · 100% Local · Zero Telemetry · Open Source</div>
-    </div>
+    <span id="version"></span>
+    <a href="https://github.com/CREE1116/orot/releases" data-i18n="releases">지난 버전</a>
+    <a href="docs/" data-i18n="docs">문서</a>
+    <a href="https://cree1116.github.io/orot-fonts/" data-i18n="set_in">오롯세벌 명조로 썼습니다</a>
   </footer>
 
   <script src="typewriter.js?v=2"></script>
   <script>
-    const PRESETS = {
-      switch: {
-        mode: '한',
-        keys: ['t','o','d','r','k','r','Space','d','h','f','h','t','d','l','Space','f','l','o','w','Space'],
-        frames: [
-          ['t','',''], ['to','',''], ['tod','',''], ['todr','',''], ['todrk','',''], ['todrkr','',''],
-          ['','생각 ','한글 자동 전환'],
-          ['생각 ','d',''], ['생각 ','dh',''], ['생각 ','dhf',''], ['생각 ','dhfh',''], ['생각 ','dhfht',''], ['생각 ','dhfhtd',''], ['생각 ','dhfhtdl',''],
-          ['생각 ','오롯이 ','한글 자동 전환'],
-          ['생각 오롯이 ','f',''], ['생각 오롯이 ','fl',''], ['생각 오롯이 ','flo',''], ['생각 오롯이 ','flow',''],
-          ['생각 오롯이 ','flow ','자연스러운 한/영 전환']
-        ],
-        captionKo: '모드를 잊은 채 쳐도, 글의 결을 읽어 한/영을 알아서 이어줍니다.',
-        captionEn: 'Forget the mode key — Orot reads your keystrokes and keeps Korean and English in one flow.'
-      },
-      typo: {
-        mode: '한',
-        keys: ['d','l','t','d','j','t','d','j','Space'],
-        frames: [
-          ['ㅇ','',''], ['이','',''], ['잇','',''], ['잇ㅇ','',''], ['잇어','',''], ['잇엇','',''], ['잇엇ㅇ','',''], ['잇엇어','',''],
-          ['','있었어 ','잇엇어 → 있었어 보정']
-        ],
-        captionKo: '급한 손끝에 밀린 Shift도, 문장이 끝나는 자리에 조용히 바로잡습니다.',
-        captionEn: 'Missed Shifts and rapid-typing slips settle quietly into place at the word boundary.'
-      },
-      mixed: {
-        mode: '한',
-        keys: ['p','r','d','m','f','Space','g','i','t','h','u','b','d','p','t','j','Space'],
-        frames: [
-          ['ㅔ','',''], ['ㅔㄱ','',''], ['ㅔㄱㅇ','',''], ['ㅔㄱ으','',''], ['ㅔㄱ을','',''],
-          ['','pr을 ','약어 + 조사'], ['pr을 ','ㅎ','',''], ['pr을 ','히','',''], ['pr을 ','힛','',''],
-          ['pr을 ','히소','',''], ['pr을 ','히소ㅕ','',''], ['pr을 ','히소ㅠ','',''], ['pr을 ','히소ㅠㅇ','',''],
-          ['pr을 ','히소ㅠ에','',''], ['pr을 ','히소ㅠ엣','',''], ['pr을 ','히소ㅠ에서','',''],
-          ['pr을 ','github에서 ','영어 + 조사']
-        ],
-        captionKo: 'pr을, github에서. 섞어 쓰는 일상의 문장도 한영 키 없이 한 호흡으로.',
-        captionEn: 'pr을, github에서 — everyday mixed words stay in a single unbroken breath.'
-      }
-    };
-
     const I18N = {
       ko: {
-        nav_ime: '입력기',
-        nav_font: '서체',
-        nav_install: '내려받기',
-        hero_kicker: '100% 로컬 · macOS · Windows · Linux',
-        hero_title: '생각, <span class="accent">오롯</span>이.<br>흐름이 끊기지 않게.',
-        hero_sub: '<strong>오롯이</strong> <span style="opacity:.6;font-size:.9em;">[부사]</span> 모자람이 없이 온전하게.<br>생각의 흐름을 지키는 100% 로컬 입력기.',
-        cta_try: '직접 쳐보기',
-        cta_font: '오롯 서체 보기 →',
-        t_switch: '한/영 자동 전환',
-        t_typo: '두벌식 오타 교정',
-        t_mixed: 'pr을 · github에서',
-        t_play: '직접 쳐보기',
-        btn_replay: '다시 치기',
-        btn_clear: '지우기',
-        btn_copy: '복사',
-        play_samples: '예시를 눌러보세요',
-        play_hint: '한/영 키를 누르지 말고 이어서 쳐보세요. 스페이스를 누르면 오롯이 고칩니다. 앱과 같은 엔진이고, 친 글은 이 브라우저 밖으로 나가지 않습니다.',
-        st_lat: '눈 깜짝할 새, 단어 끝 추론',
-        st_fp: '원문을 지키는 보수적 판단',
-        st_lp: '세 운영체제, 하나의 코어',
-        st_priv: '외부 전송 없는 100% 로컬',
-        core_title: '생각의 속도 그대로.',
-        core_sub: '확신이 설 때만 조용히 고칩니다. 애매한 문장은 끝내 건드리지 않습니다.',
-        p1_t: '모드를 잊어도 괜찮습니다',
-        p1_d: '눌린 키의 결을 읽어 한/영을 스스로 가릅니다. ㅋㅋ, ㅇㅇ 같은 짧은 호흡도 그대로 남깁니다.',
-        p2_t: '급한 손끝의 오타까지',
-        p2_d: '밀린 Shift(잇엇어→있었어), 어긋난 순서(생가갷봐→생각해봐), 중복 연타를 단어 끝에서 조용히 다듬습니다.',
-        p3_t: '섞어 써도 한 호흡으로',
-        p3_d: 'pr을, github에서, slack으로. 한영 키 한 번 누르지 않고 일상의 문장을 이어갑니다.',
-        os_title: '어느 책상 위에서나, 같은 감각으로.',
-        os_sub: 'macOS, Windows, Linux가 같은 엔진과 모델을 씁니다.',
-        os_live: '사용 가능',
-        os_mac_d: 'macOS 13 이상 · 애플 실리콘, 인텔',
-        os_win_d: 'Windows 10, 11 · x64, ARM64 (시험판)',
-        os_lin_d: 'Ubuntu 24.04, Debian 13 · Fcitx5',
-        f1_t: '되돌린 자리에서 조용히 배웁니다',
-        f1_d: '자동 변환을 ⌫나 한/영 키로 되돌리면 그 즉시 기억합니다. 한 번 바로잡은 단어는 다시 건드리지 않습니다.',
-        f2_t: '모델만 바꿔 새 어휘를 채웁니다',
-        f2_d: '앱을 다시 깔지 않아도 단일 .orot 파일만으로 어휘와 가중치를 바꿉니다. 내 학습 기록은 그대로 남습니다.',
-        f3_t: '손에 익은 키 디테일',
-        f3_d: '한글 모드 백틱(`), ESC 영문 복귀, 짧은 탭 한/영 전환 등 치는 손의 습관을 헤아립니다. (일부 키 옵션은 macOS 우선 지원)',
-        f4_t: 'macOS 일렉트론 끝 글자 깨짐 완화',
-        f4_d: '디스코드·슬랙·노션에서 스페이스와 엔터 직전 조합을 동기 확정해 끝 글자 중복(“들어갈게요요”)과 자음 분리를 줄입니다.',
-        sp_title: '타자기,<br>오롯이.',
-        sp_desc: '한글 타자기 서체. 무료입니다.',
-        sp_cta: '오롯 서체 구경하기 →',
-        inst_title: '지금 책상 위에 놓기',
-        inst_sub: '무료입니다.',
-        os_beta: '시험판',
-        l2: '2. 한/영 키나 오른쪽 Alt로 전환합니다.',
-        dl_mac: 'Mac용 내려받기',
-        dl_win: 'Windows용 내려받기',
-        dl_lin: 'Linux용 내려받기 (x64)',
-        dl_lin_arm: 'Linux용 내려받기 (ARM64)',
-        dl_any: '내려받기',
-        dl_other: '다른 운영체제',
-        s0: '1. 받은 파일에서 OrotIM을 두 번 클릭합니다. 막히면 시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기.',
-        s1: '2. 시스템 설정 → 키보드 → 입력 소스 → 편집 → [+] → 한국어 → \'오롯\' 추가.',
-        s2: '3. \'Caps Lock 키로 ABC 입력 소스 전환\'을 끄고 오롯을 선택.',
-        s3: '4. 메뉴바 한 / A에서 설정, 예외 단어, 모델(.orot) 교체, 업데이트 확인.',
-        w1: '1. 받은 파일을 실행합니다. \'PC 보호\' 창이 뜨면 추가 정보 → 실행.',
-        w2: '2. Win + Space로 \'오롯 (Orot)\'을 선택합니다.',
-        w3: '3. 설정은 트레이의 오롯 아이콘이나 시작 메뉴에서 엽니다.',
-        l1: '1. fcitx5-configtool에서 오롯만 남기고 다른 입력기를 지웁니다.',
-        dev_summary: '기술 문서 & 소스코드',
-        dev_desc: 'Pure-std Rust 코어(orot-core), 비신경망 통계·확률 추론 엔진(orot-ml), LangPack 아키텍처, SIL OFL 1.1 Orot 서체(오롯세벌 · 오롯네벌 · 직결).'
+        nav_install: '내려받기', nav_font: '서체',
+        f1_t: '한/영 전환', f1_d: '한/영 키를 누르지 않고 이어서 치면 됩니다.',
+        f2_t: '오타 교정', f2_d: '빠진 Shift, 뒤바뀐 순서, 두 번 눌린 키를 고칩니다.',
+        f3_t: '한자와 기호', f3_d: '한자 키를 누르면 고를 수 있습니다. 맥은 Option + Return.',
+        f4_t: '되돌리기', f4_d: '잘못 고쳤을 때 바로 지우기 키를 누르면 원래대로 돌아가고, 그 말은 다시 고치지 않습니다.',
+        f5_t: '세벌식', f5_d: '두벌식과 세벌식 최종 가운데 고릅니다. 오타 교정은 두벌식에서만 됩니다.',
+        f6_t: '개인정보', f6_d: '친 글은 컴퓨터 밖으로 나가지 않습니다.',
+        placeholder: '여기에 쳐보세요',
+        btn_sample: '예시', btn_clear: '지우기', btn_copy: '복사',
+        title: '오롯이 <span>[부사]</span> 모자람이 없이 온전하게.',
+        what: '한/영 전환과 오타를 알아서 고치는 한글 입력기',
+        get: '내려받기',
+        os_mac_d: 'macOS 13 이상',
+        os_win_d: 'Windows 10, 11',
+        os_lin_d: 'Ubuntu 24.04, Debian 13 · Fcitx5 (시험판)',
+        m1: '받은 파일에서 OrotIM을 두 번 클릭합니다. 막히면 시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기.',
+        m2: '시스템 설정 → 키보드 → 입력 소스 → 편집 → + → 한국어에서 오롯을 추가합니다.',
+        m3: '\'Caps Lock 키로 ABC 입력 소스 전환\'을 끄고 오롯을 선택합니다.',
+        w1: '받은 파일을 실행합니다. \'PC 보호\' 창이 뜨면 추가 정보 → 실행.',
+        w2: 'Win + Space로 오롯을 선택합니다.',
+        l0: '받은 폴더에서 아래 명령을 실행합니다.',
+        l1: 'fcitx5-configtool에서 오롯만 남기고 다른 입력기를 지웁니다.',
+        l2: '한/영 키나 오른쪽 Alt로 전환합니다.',
+        dl_mac: 'Mac용 내려받기', dl_win: 'Windows용 내려받기', dl_lin: 'Linux용 내려받기', dl_lin_arm: 'Linux용 내려받기 (ARM64)', dl_any: '내려받기',
+        releases: '지난 버전', docs: '문서', set_in: '오롯세벌 명조로 썼습니다',
+        loading: '준비 중', failed: '불러오지 못했습니다. 새로고침해 주세요',
+        privacy: '친 글은 이 브라우저 밖으로 나가지 않습니다',
+        sound_on: '소리 켜기', sound_off: '소리 끄기', copied: '복사됨'
       },
       en: {
-        nav_ime: 'IME',
-        nav_font: 'Typeface',
-        nav_install: 'Download',
-        hero_kicker: '100% Local · macOS · Windows · Linux',
-        hero_title: 'Think, <span class="accent">uninterrupted</span>.<br>Never break your flow.',
-        hero_sub: '<strong>Orot (오롯이)</strong> <span style="opacity:.6;font-size:.9em;">[adv.]</span> Whole, complete, without a missing piece.<br>A 100% local IME that keeps your flow intact.',
-        cta_try: 'Try it',
-        cta_font: 'Explore Orot Typefaces →',
-        t_switch: 'Auto KO/EN',
-        t_typo: 'Typo fix',
-        t_mixed: 'pr을 · github에서',
-        t_play: 'Try it',
-        btn_replay: 'Replay',
-        btn_clear: 'Clear',
-        btn_copy: 'Copy',
-        play_samples: 'Try a sample',
-        play_hint: 'Keep typing without the language key; Orot fixes each word when you press space. It is the same engine as the app, and nothing you type leaves this browser.',
-        st_lat: 'Word-end inference, in a blink',
-        st_fp: 'Conservative by design',
-        st_lp: 'Three systems, one core',
-        st_priv: 'Zero telemetry · 100% local',
-        core_title: 'At the speed of thought.',
-        core_sub: 'Orot edits quietly only when certain, and leaves ambiguous text untouched.',
-        p1_t: 'Forget the language key',
-        p1_d: 'Reads the shape of your keystrokes to resolve Korean and English automatically, while keeping chat slang (ㅋㅋ, ㅇㅇ) intact.',
-        p2_t: 'Catches rapid-typing slips',
-        p2_d: 'Missed Shifts (잇엇어→있었어), transpositions (생가갷봐→생각해봐), and double-taps settle quietly at the word boundary.',
-        p3_t: 'Mixed words in one breath',
-        p3_d: 'Type pr을, github에서, and slack으로 smoothly without ever tapping the language switch key.',
-        os_title: 'The same quiet feel on every desk.',
-        os_sub: 'macOS, Windows and Linux share one engine and one model.',
-        os_live: 'Available',
-        os_mac_d: 'macOS 13 or later · Apple silicon, Intel',
-        os_win_d: 'Windows 10, 11 · x64, ARM64 (beta)',
-        os_lin_d: 'Ubuntu 24.04, Debian 13 · Fcitx5',
-        f1_t: 'Learns quietly when you revert',
-        f1_d: 'Undoing an auto-edit with ⌫ or the language key teaches Orot immediately, so it will not touch that word again.',
-        f2_t: 'Hot-swap .orot models anytime',
-        f2_d: 'Drop in a new .orot file without reinstalling—your personal exceptions stay right where they are.',
-        f3_t: 'Key details shaped for habit',
-        f3_d: 'Backtick (`) in Korean mode, ESC to English, and instant tap switching (select key options launch on macOS first).',
-        f4_t: 'macOS Electron-safe final commit',
-        f4_d: 'Synchronously commits composition before Space/Enter in Discord, Slack, and Notion to prevent duplicated final syllables.',
-        sp_title: '타자기,<br>오롯이.',
-        sp_desc: 'Hangul typefaces that look typed on a real typewriter. Free.',
-        sp_cta: 'Explore Orot Typefaces →',
-        inst_title: 'Put Orot on your desk',
-        inst_sub: 'Free.',
-        os_beta: 'Beta',
-        l2: '2. Switch with the Hangul key or right Alt.',
-        dl_mac: 'Download for Mac',
-        dl_win: 'Download for Windows',
-        dl_lin: 'Download for Linux (x64)',
-        dl_lin_arm: 'Download for Linux (ARM64)',
-        dl_any: 'Download',
-        dl_other: 'Other systems',
-        s0: '1. Open the file and double-click OrotIM. If macOS blocks it: System Settings → Privacy & Security → Open Anyway.',
-        s1: '2. System Settings → Keyboard → Input Sources → Edit → [+] → Korean → Orot.',
-        s2: '3. Turn off "Use Caps Lock to switch to/from ABC" and select Orot.',
-        s3: '4. Click 한 / A for settings, exceptions, .orot hot-swap, and updates.',
-        w1: '1. Run the file. If Windows shows "protected your PC", choose More info → Run anyway.',
-        w2: '2. Pick "오롯 (Orot)" with Win + Space.',
-        w3: '3. Open settings from the Orot tray icon or the Start menu.',
-        l1: '1. In fcitx5-configtool, keep Orot and remove every other input method.',
-        dev_summary: 'Technical Docs & Source',
-        dev_desc: 'Pure-std Rust core (orot-core), non-neural probabilistic engine (orot-ml), LangPack architecture, SIL OFL 1.1 Orot Typeface family (Sebeol · Nebeol · Direct).'
+        nav_install: 'Download', nav_font: 'Typeface',
+        f1_t: 'Korean or English', f1_d: 'Keep typing without the language key.',
+        f2_t: 'Typos', f2_d: 'Fixes a missed Shift, swapped keys and doubled keys.',
+        f3_t: 'Hanja and symbols', f3_d: 'Press the Hanja key to choose. On a Mac, Option + Return.',
+        f4_t: 'Undo', f4_d: 'If a fix is wrong, press backspace right away. The word comes back and is left alone from then on.',
+        f5_t: 'Sebeolsik', f5_d: 'Choose Dubeolsik or Sebeolsik Final. Typo fixes work in Dubeolsik only.',
+        f6_t: 'Privacy', f6_d: 'What you type never leaves your computer.',
+        placeholder: 'Type here',
+        btn_sample: 'Example', btn_clear: 'Clear', btn_copy: 'Copy',
+        title: '오롯이 <span>[adv.]</span> whole, with nothing missing.',
+        what: 'A Korean input method that fixes typos and the Korean/English key for you',
+        get: 'Download',
+        os_mac_d: 'macOS 13 or later',
+        os_win_d: 'Windows 10, 11',
+        os_lin_d: 'Ubuntu 24.04, Debian 13 · Fcitx5 (beta)',
+        m1: 'Open the file and double-click OrotIM. If macOS blocks it: System Settings → Privacy & Security → Open Anyway.',
+        m2: 'System Settings → Keyboard → Input Sources → Edit → + → Korean → 오롯.',
+        m3: 'Turn off "Use Caps Lock to switch to and from ABC" and select 오롯.',
+        w1: 'Run the file. If Windows shows "protected your PC", choose More info → Run anyway.',
+        w2: 'Pick 오롯 with Win + Space.',
+        l0: 'Run the commands below in the download folder.',
+        l1: 'In fcitx5-configtool, keep Orot and remove every other input method.',
+        l2: 'Switch with the Hangul key or right Alt.',
+        dl_mac: 'Download for Mac', dl_win: 'Download for Windows', dl_lin: 'Download for Linux', dl_lin_arm: 'Download for Linux (ARM64)', dl_any: 'Download',
+        releases: 'Older versions', docs: 'Docs', set_in: 'Set in Orot Sebeol Serif',
+        loading: 'Getting ready', failed: 'Could not load. Please refresh',
+        privacy: 'What you type stays in this browser',
+        sound_on: 'Sound on', sound_off: 'Sound off', copied: 'Copied'
       }
     };
-
-    function switchInstallOS(os) {
-      document.querySelectorAll('#install .sheet-tab').forEach(b => b.classList.toggle('active', b.dataset.os === os));
-      document.getElementById('inst-mac').style.display = os === 'mac' ? 'block' : 'none';
-      document.getElementById('inst-win').style.display = os === 'win' ? 'block' : 'none';
-      document.getElementById('inst-lin').style.display = os === 'lin' ? 'block' : 'none';
-    }
 
     // 릴리즈할 때 이 값을 올린다
     const VERSION = '0.6.11';
@@ -598,11 +202,8 @@ fcitx5 -r -d</pre>
 
     function syncDownload() {
       const a = document.getElementById('hero-dl');
-      const os = myOS.split('-')[0];
       a.textContent = I18N[lang]['dl_' + (myOS.replace('-', '_') || 'any')];
       a.href = myOS ? document.querySelector(`[data-dl="${myOS}"]`).href : '#install';
-      document.getElementById('hero-dl-note').textContent = `${VERSION} · ` + (os ? I18N[lang][`os_${os}_d`] + ' · ' : '');
-      document.querySelectorAll('.os-card').forEach(c => c.classList.toggle('mine', c.dataset.os === os));
     }
 
     function toggleTheme() {
@@ -612,74 +213,12 @@ fcitx5 -r -d</pre>
     }
 
     let lang = 'ko';
-    let tab = 'switch';
-    let timer = null;
-
-    function focusPlayground() {
-      switchTab('play');
-      document.getElementById('playground-sheet').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-
-    function tryInPlayground(sampleStr) {
-      focusPlayground();
-      clearPlay();
-      sampleRun++;
-      setTimeout(() => typeSample(sampleStr), 220);
-    }
-
-    function switchTab(next) {
-      tab = next;
-      document.querySelectorAll('.sheet-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === next));
-      const isPlay = next === 'play';
-      document.getElementById('preset-stage').style.display = isPlay ? 'none' : 'block';
-      document.getElementById('play-stage').style.display = isPlay ? 'block' : 'none';
-      if (isPlay) {
-        clearInterval(timer);
-        loadOrot();
-        sheetModeUpdate();
-        const pi = document.getElementById('play-input');
-        if (pi) pi.focus();
-      } else {
-        replay();
-      }
-    }
-
-    function replay(withSound) {
-      clearInterval(timer);
-      const p = PRESETS[tab];
-      if (!p) return;
-      document.getElementById('sheet-mode').textContent = p.mode;
-      document.getElementById('stage-caption').textContent = lang === 'ko' ? p.captionKo : p.captionEn;
-      document.getElementById('stage-keys').innerHTML = p.keys.map((k, i) => `<span class="keycap" id="cap-${i}">${k}</span>`).join('');
-      const outEl = document.getElementById('stage-output');
-      const badgeEl = document.getElementById('stage-badge');
-      outEl.innerHTML = '<span class="caret"></span>';
-      badgeEl.textContent = '';
-
-      let idx = 0;
-      timer = setInterval(() => {
-        if (idx >= p.frames.length) { clearInterval(timer); return; }
-        document.querySelectorAll('.keycap.hit').forEach(c => c.classList.remove('hit'));
-        const cap = document.getElementById(`cap-${idx}`);
-        if (cap) cap.classList.add('hit');
-        if (window.OrotTypewriter) {
-          OrotTypewriter.strikeVisual(playgroundSheet);
-          if (withSound) OrotTypewriter.playKey(p.keys[idx] === 'Space' ? 'space' : 'char');
-        }
-        const [prefix, focus, note] = p.frames[idx];
-        const focusHtml = note ? `<span class="changed">${focus}</span>` : `<span>${focus}</span>`;
-        outEl.innerHTML = `<span>${prefix}</span>${focusHtml}<span class="caret"></span>`;
-        if (note) badgeEl.textContent = note;
-        idx++;
-      }, 150);
-    }
 
     // ---- 앱과 같은 엔진 ----
     const playStatus = document.getElementById('play-status');
     const playCommitted = document.getElementById('play-committed');
     const playPreedit = document.getElementById('play-preedit');
     const playPlaceholder = document.getElementById('play-placeholder');
-    const playField = document.getElementById('play-field');
     const playInput = document.getElementById('play-input');
     const modeToggle = document.getElementById('mode-toggle');
 
@@ -730,7 +269,7 @@ fcitx5 -r -d</pre>
       const body = res.body.pipeThrough(new TransformStream({
         transform(chunk, out) {
           got += chunk.length;
-          if (total) playStatus.textContent = `${lang === 'ko' ? '준비 중…' : 'Getting ready…'} ${Math.min(99, Math.floor(got / total * 100))}%`;
+          if (total) playStatus.textContent = `${I18N[lang].loading} ${Math.min(99, Math.floor(got / total * 100))}%`;
           out.enqueue(chunk);
         }
       }));
@@ -742,7 +281,7 @@ fcitx5 -r -d</pre>
       if (wasmLoading) return wasmLoading;
       wasmLoading = (async () => {
         try {
-          playStatus.textContent = lang === 'ko' ? '준비 중…' : 'Getting ready…';
+          playStatus.textContent = I18N[lang].loading;
           const [wasmRes, model] = await Promise.all([fetch('assets/orot.wasm?v=70'), fetchModel()]);
           if (!wasmRes.ok) throw new Error('assets');
           const { instance } = await WebAssembly.instantiate(await wasmRes.arrayBuffer(), {});
@@ -752,16 +291,14 @@ fcitx5 -r -d</pre>
           const rc = wasm.wasm_init(ptr, model.length);
           wasm.wasm_free(ptr, model.length);
           hasModel = rc === 1;
-          playStatus.textContent = hasModel
-            ? (lang === 'ko' ? '준비됐습니다' : 'Ready')
-            : (lang === 'ko' ? '불러오지 못했습니다. 새로고침해 주세요' : 'Could not load. Please refresh');
+          playStatus.textContent = I18N[lang][hasModel ? 'privacy' : 'failed'];
           if (pendingActions.length) {
             const q = pendingActions;
             pendingActions = [];
             for (const fn of q) fn();
           }
         } catch (e) {
-          playStatus.textContent = lang === 'ko' ? '불러오지 못했습니다. 새로고침해 주세요' : 'Could not load. Please refresh';
+          playStatus.textContent = I18N[lang].failed;
           console.error(e);
         }
       })();
@@ -813,9 +350,7 @@ fcitx5 -r -d</pre>
     }
 
     function sheetModeUpdate() {
-      const label = currentMode === 'K' ? '한' : 'A';
-      document.getElementById('sheet-mode').textContent = label;
-      modeToggle.textContent = currentMode === 'K' ? '한 → A (Caps)' : 'A → 한 (Caps)';
+      modeToggle.textContent = currentMode === 'K' ? '한' : 'A';
     }
 
     function runWhenReady(fn) {
@@ -848,25 +383,20 @@ fcitx5 -r -d</pre>
     }
 
     const playgroundSheet = document.getElementById('playground-sheet');
-    const soundBtn = document.getElementById('sound-btn');
-    const soundLabel = document.getElementById('sound-label');
+    let quiet = false;
 
     function syncSoundBtn() {
-      const on = window.OrotTypewriter ? OrotTypewriter.isEnabled() : false;
-      if (soundBtn) soundBtn.classList.toggle('on', on);
-      if (soundLabel) soundLabel.textContent = lang === 'ko' ? (on ? '소리 ON' : '소리 OFF') : (on ? 'Sound ON' : 'Sound OFF');
+      document.getElementById('sound-btn').textContent = I18N[lang][OrotTypewriter.isEnabled() ? 'sound_off' : 'sound_on'];
     }
 
     function toggleSound() {
-      if (window.OrotTypewriter) OrotTypewriter.toggle();
+      OrotTypewriter.toggle();
       syncSoundBtn();
     }
 
     function strikeFeedback(kind) {
-      if (window.OrotTypewriter) {
-        OrotTypewriter.playKey(kind || 'char');
-        OrotTypewriter.strikeVisual(playgroundSheet);
-      }
+      if (!quiet) OrotTypewriter.playKey(kind || 'char');
+      OrotTypewriter.strikeVisual(playgroundSheet);
     }
 
     function typeChar(ch) {
@@ -888,15 +418,37 @@ fcitx5 -r -d</pre>
       }
     }
 
+    // 두벌식 자판에서 누른 키 그대로. 빠진 Shift 같은 실수도 일부러 넣었다
+    const SAMPLES = [
+      'todrkrdms cursor dkvdptj ajacnjtek ', // 생각은 cursor 앞에서 멈췄다
+      'Tmek aks draftfmf ekttl vufcutek ',   // 쓰다 만 draft를 다시 펼쳤다
+      'gks wnf Tmrh coffee gks ahrma ',      // 한 줄 쓰고 coffee 한 모금
+      'whddl dnldp inkrk qjswutdj '          // 종이 위에 ink가 번졌어
+    ];
+    let sampleAt = 0;
+
     async function typeSample(str) {
       const run = ++sampleRun;
       await loadOrot();
-      playInput.focus();
       for (const ch of str) {
         if (run !== sampleRun) return;
         typeChar(ch);
-        await new Promise(r => setTimeout(r, 55));
+        await new Promise(r => setTimeout(r, 90));
       }
+    }
+
+    function nextSample() {
+      clearPlay();
+      typeSample(SAMPLES[sampleAt++ % SAMPLES.length]);
+    }
+
+    // 처음 한 번은 소리와 포커스 없이 저절로 친다
+    async function firstSample() {
+      await loadOrot();
+      if (sampleRun || committedText || !hasModel || document.activeElement === playInput) return;
+      quiet = true;
+      await typeSample(SAMPLES[sampleAt++]);
+      quiet = false;
     }
 
     const isMobileUA = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
@@ -944,8 +496,11 @@ fcitx5 -r -d</pre>
       playInput.focus();
     }
 
-    playField.addEventListener('click', () => { loadOrot(); playInput.focus(); });
-    playInput.addEventListener('focus', () => loadOrot());
+    playInput.addEventListener('focus', () => {
+      loadOrot();
+      // 저절로 치던 예시는 직접 치려는 순간 치운다
+      if (quiet) { sampleRun++; quiet = false; clearPlay(); }
+    });
 
     playInput.addEventListener('keydown', (e) => {
       if (isMobileUA) return;
@@ -1064,44 +619,33 @@ fcitx5 -r -d</pre>
       }
     });
 
-    if ('requestIdleCallback' in window) {
-      requestIdleCallback(() => loadOrot(), { timeout: 2500 });
-    } else {
-      setTimeout(() => loadOrot(), 1500);
-    }
+    if ('requestIdleCallback' in window) requestIdleCallback(firstSample, { timeout: 2500 });
+    else setTimeout(firstSample, 1500);
 
     function copyInstall() {
-      const cmd = 'brew tap CREE1116/orot https://github.com/CREE1116/orot\nbrew install --cask orot';
-      navigator.clipboard?.writeText(cmd);
       const btn = document.getElementById('copy-btn');
-      btn.textContent = lang === 'ko' ? '복사됨' : 'Copied';
+      navigator.clipboard?.writeText(document.getElementById('install-cmd').textContent);
+      btn.textContent = I18N[lang].copied;
       setTimeout(() => { btn.textContent = I18N[lang].btn_copy; }, 1400);
     }
 
     function setLang(next) {
       lang = next;
       document.documentElement.lang = next;
-      document.getElementById('btn-ko').classList.toggle('active', next === 'ko');
-      document.getElementById('btn-en').classList.toggle('active', next === 'en');
-      document.querySelectorAll('[data-i18n]').forEach(el => {
-        const k = el.getAttribute('data-i18n');
-        if (I18N[next][k]) el.innerHTML = I18N[next][k];
-      });
+      document.getElementById('lang-btn').textContent = next === 'ko' ? 'EN' : '한국어';
+      document.querySelectorAll('[data-i18n]').forEach(el => { el.innerHTML = I18N[next][el.dataset.i18n]; });
+      if (hasModel) playStatus.textContent = I18N[next].privacy;
       syncSoundBtn();
       syncDownload();
-      if (hasModel) playStatus.textContent = next === 'ko' ? '준비됐습니다' : 'Ready';
-      if (tab !== 'play') {
-        document.getElementById('stage-caption').textContent = next === 'ko' ? PRESETS[tab].captionKo : PRESETS[tab].captionEn;
-      }
     }
 
     setLang(lang);
-    if (myOS) switchInstallOS(myOS.split('-')[0]);
+    document.getElementById('version').textContent = VERSION;
+    document.querySelector(`.os[data-os="${myOS.split('-')[0]}"]`)?.classList.add('mine');
     // 크롬은 ARM 리눅스도 x86_64라고 하므로 따로 묻는다
     if (myOS === 'lin') navigator.userAgentData?.getHighEntropyValues(['architecture']).then(v => {
       if (v.architecture === 'arm') { myOS = 'lin-arm'; syncDownload(); }
     });
-    replay(false);
   </script>
 </body>
 </html>
