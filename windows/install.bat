@@ -1,6 +1,6 @@
 @echo off
 setlocal
-echo [Orot v0.6.10] Installing Windows TSF IME...
+echo [Orot v0.6.11] Installing Windows TSF IME...
 
 if not exist "%~dp0orot_tsf.dll" (
     echo   [ERROR] orot_tsf.dll not found next to install.bat.

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(fcitx5-orot VERSION 0.6.10 LANGUAGES C CXX)
+project(fcitx5-orot VERSION 0.6.11 LANGUAGES C CXX)
 
 find_package(ECM REQUIRED 1.0.0)
 set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH} ${CMAKE_MODULE_PATH})
