@@ -93,11 +93,11 @@ OS 키 이벤트
 ## 5. 업데이트 감지 & 모델 핫스왑
 
 - **자동 업데이트 감지 (`UpdateChecker.swift`)**:
-  - 시작 10초 뒤 + 6시간마다 `https://api.github.com/repos/CREE1116/orot/releases` 조회. 앱(`v*`)과 모델(`model-v16.*`) 릴리즈를 따로 본다.
+  - 시작 10초 뒤 + 6시간마다 `https://api.github.com/repos/CREE1116/orot/releases` 조회. 앱(`v*`)과 모델(`model3-v*`) 릴리즈를 따로 본다.
   - `CFBundleShortVersionString`과 릴리즈 `tag_name`을 semver 비교.
   - 새 모델은 재시작 없이 바로 교체하고, 앱 업데이트는 DMG를 내려받아 SHA-256·버전·번들 무결성을 확인하고 교체한 뒤 다시 시작합니다 (`Installer.swift`). 앱을 Input Methods 밖에서 열면 같은 코드로 스스로 설치합니다.
 - **Windows (`src/daemon/update.rs`)**: 로그인 15초 뒤 한 번 확인한다. 새 모델은 바로 갈아 끼우고, 새 앱은 알림을 띄운 뒤 설정 창에서 누르면 설치 파일을 받아 SHA-256을 확인하고 `/SILENT`로 실행한다.
-- **모델 자동 업데이트**: `model-v16.*` 태그의 릴리즈만 받는다. 통합 모델(`w.*` 가중치)을 읽지 못하는 0.6.3 이하는 `model-v6.*`를 보므로, **새 모델을 `model-v6.*`로 내면 안 된다.**
+- **모델 자동 업데이트**: `model3-v*` 태그의 릴리즈만 받는다. 숫자 3은 파일 형식이다. 형식 3을 읽지 못하는 앱이 보는 `model-v16.*`(0.6.4~0.6.10)와 `model-v6.*`(0.6.3 이하)로는 **새 모델을 내면 안 된다.**
 - **로컬 핫스왑 드롭존**:
   - macOS: `~/Library/Application Support/orot/model.orot`, Windows: `%APPDATA%\Orot\model.orot`
   - 드롭존과 번들의 `model.orot` 중 `[META] version`이 새것을 쓴다(macOS·Windows). 예전에 내려받은 모델이 새 앱의 모델을 가리지 않는다.
@@ -160,4 +160,4 @@ cp models/model.orot site/assets/model.orot
 OROT_ARCHS="arm64 x86_64" ./macos/package_dmg.sh
 ```
 
-새 릴리즈 발행 시 `macos/OrotIM/Resources/Info.plist`의 `CFBundleShortVersionString`, `windows/orot.iss`, `linux/fcitx5/CMakeLists.txt`, `Casks/orot.rb`의 `version`/`sha256`을 맞춥니다. `v<ver>` 릴리즈에는 macOS CI 산출물 `OrotIM-<ver>-macos.dmg`(Apple 실리콘·인텔 공용. 로컬에서 만들면 한쪽만 들어간다)와 Windows CI 산출물 `OrotIM-<ver>-windows-x64-setup.exe`를, 모델만 바뀌면 `model-v16.<n>` 릴리즈에 `model.orot`을 첨부합니다. 웹 데모는 `site/index.html`의 `?v=` 번호도 올립니다.
+새 릴리즈 발행 시 `macos/OrotIM/Resources/Info.plist`의 `CFBundleShortVersionString`, `windows/orot.iss`, `linux/fcitx5/CMakeLists.txt`, `Casks/orot.rb`의 `version`/`sha256`을 맞춥니다. `v<ver>` 릴리즈에는 macOS CI 산출물 `OrotIM-<ver>-macos.dmg`(Apple 실리콘·인텔 공용. 로컬에서 만들면 한쪽만 들어간다)와 Windows CI 산출물 `OrotIM-<ver>-windows-x64-setup.exe`를, 모델만 바뀌면 `model3-v<ver>` 릴리즈에 `model.orot`을 첨부합니다([OROT_FORMAT.md](OROT_FORMAT.md) 3절). 웹 데모는 `site/index.html`의 `?v=` 번호도 올립니다.

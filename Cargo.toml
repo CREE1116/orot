@@ -14,3 +14,8 @@ exclude = [
 # 모델 연산은 디버그 빌드에서 너무 느려 테스트가 오래 걸린다
 [profile.dev.package.orot-ml]
 opt-level = 2
+
+# 모델 연산이 크레이트를 넘나들어 한꺼번에 최적화하면 CPU를 10%쯤 덜 쓴다
+[profile.release]
+lto = "fat"
+codegen-units = 1

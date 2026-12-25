@@ -14,7 +14,7 @@ fn newest(releases: &str, prefix: &str, suffix: &str, current: &str) -> Option<R
     let mut best: Option<Release> = None;
     for chunk in releases.split("\"tag_name\"").skip(1) {
         let Some(tag) = chunk.split('"').nth(1) else { continue };
-        let version = tag.trim_start_matches("model-");
+        let version = tag.trim_start_matches("model3-");
         let floor = best.as_ref().map_or(current, |b| &b.version);
         let pre = value(chunk, "prerelease").is_some_and(|v| v.trim_start().starts_with("true"));
         if !tag.starts_with(prefix) || pre || !is_newer_version(version, floor) {
@@ -151,11 +151,11 @@ mod win {
         ok
     }
 
-    /// 새 `model-v16.*`이 있으면 재시작 없이 갈아 끼운다.
+    /// 새 `model3-v*`(파일 형식 3)이 있으면 재시작 없이 갈아 끼운다.
     fn swap_model(daemon: &Daemon, releases: &str) {
         let current =
             daemon.advisor().model.as_ref().map(|m| m.version().to_string()).unwrap_or_default();
-        let Some(r) = newest(releases, "model-v16.", ".orot", &current) else { return };
+        let Some(r) = newest(releases, "model3-v", ".orot", &current) else { return };
         let Some(dir) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Orot")) else {
             return;
         };
@@ -223,7 +223,7 @@ mod tests {
             [
                 release("v0.9.0", true, &[exe.clone()]),
                 release("v0.8.0", false, &[dmg.clone()]),
-                release("model-v16.2", false, &[asset("model.orot", 'c')]),
+                release("model3-v16.2", false, &[asset("model.orot", 'c')]),
                 release("v0.6.5", false, &[dmg.clone(), exe.clone()]),
                 release("v0.7.0", false, &[dmg, exe]),
                 release("model-v17.0", false, &[asset("model.orot", 'd')]),
@@ -236,7 +236,7 @@ mod tests {
         assert_eq!((r.version.as_str(), r.sha256), ("v0.7.0", "b".repeat(64)));
         assert_eq!(r.url, "https://x/O-windows-x64-setup.exe");
         assert_eq!(app("0.7.0"), None);
-        let model = newest(&json, "model-v16.", ".orot", "v16").unwrap();
+        let model = newest(&json, "model3-v", ".orot", "v16").unwrap();
         assert_eq!((model.version.as_str(), model.sha256), ("v16.2", "c".repeat(64)));
         assert_eq!(newest("{\"message\":\"rate limit\"}", "v", ".exe", "0"), None);
     }

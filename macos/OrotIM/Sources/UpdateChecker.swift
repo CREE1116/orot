@@ -1,7 +1,7 @@
 import Cocoa
 import UserNotifications
 
-/// GitHub Releases API를 조회해 본체(`v*`)와 호환 모델(`model-v16.*`) 업데이트를 독립적으로 처리한다.
+/// GitHub Releases API를 조회해 본체(`v*`)와 호환 모델(`model3-v*`, 파일 형식 3) 업데이트를 독립적으로 처리한다.
 /// - 본체 업데이트: 알림/메뉴에 표시하고, 누르면 내려받아 교체한 뒤 다시 시작
 /// - 모델 업데이트: `autoModelUpdate`가 켜져 있으면 백그라운드에서 자동 다운로드 후 무중단 핫스왑
 final class UpdateChecker: NSObject, UNUserNotificationCenterDelegate {
@@ -9,7 +9,7 @@ final class UpdateChecker: NSObject, UNUserNotificationCenterDelegate {
 
     private let repo = "CREE1116/orot"
     /// 현재 본체(orot/2 디코더)와 호환되는 모델 릴리즈 태그 접두사
-    private let compatibleModelPrefix = "model-v16."
+    private let compatibleModelPrefix = "model3-v"
     private let checkInterval: TimeInterval = 6 * 60 * 60 // 6시간
     private var timer: Timer?
     private var isChecking = false
@@ -100,9 +100,9 @@ final class UpdateChecker: NSObject, UNUserNotificationCenterDelegate {
                     }
                 }
 
-                // 1) 모델 전용 릴리즈: `model-v16.*` (호환 포맷만 수신)
+                // 1) 모델 전용 릴리즈: `model3-v*` (호환 포맷만 수신)
                 if tagName.hasPrefix(self.compatibleModelPrefix), let mURL = modelURL {
-                    let ver = String(tagName.dropFirst("model-".count))
+                    let ver = String(tagName.dropFirst("model3-".count))
                     let cand = ReleaseCandidate(tag: tagName, version: ver, htmlURL: htmlURL, dmgURL: nil, dmgSHA256: nil, modelURL: mURL)
                     if bestModel == nil || Self.compareVersions(cand.version, bestModel!.version) > 0 {
                         bestModel = cand

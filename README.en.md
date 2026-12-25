@@ -156,7 +156,7 @@ See [linux/README.md](linux/README.md) for usage and building from source. Regis
   - macOS: `~/Library/Application Support/orot/model.orot` (or Settings → 일반 → 모델 파일)
   - Windows: `%APPDATA%\Orot\model.orot`
   - On restart, both use whichever is newer: this file or the model inside the app.
-- **Small, fast model file**: values are packed into bits and frequent entries are placed first, so the 13.9 MB file is read directly through `mmap`. See the [format document](docs/OROT_FORMAT.md) (Korean).
+- **Small, fast model file**: values are packed into bits and repeated prefixes are stored once, so the 6.6 MB file is read directly through `mmap`. See the [format document](docs/OROT_FORMAT.md) (Korean).
 - **Learns the words you use**: Names and terms you have typed at least twice inform conversion and typo correction. Words you delete right away are not learned, and unused ones fade. Nothing typed in a terminal is learned. Review or delete the words on macOS and Windows, or turn learning off in Settings on any platform.
 - **Your own words and snippets**: Add a word and it is recognized right away; add an expansion and it becomes a snippet (`ㅈㅅ` → `죄송합니다`). In manual mode only Hangul abbreviations expand.
 - **Export and import**: Learned words, snippets and settings move in one file shared by macOS and Windows. On Linux, [put the file in place yourself](linux/README.md).

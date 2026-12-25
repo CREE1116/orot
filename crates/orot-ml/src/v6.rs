@@ -6,6 +6,7 @@ pub mod word;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
 use crate::channel::key_geom;
@@ -13,9 +14,8 @@ use crate::hangul::{choseong_to_keys, keys_to_hangul, shift_pair, text_to_keys};
 use crate::lang_pack::{logaddexp, FastMap, FastSet, LN_2};
 use crate::syllable::{SyllableLm, SyllableRows};
 use crate::mmap_store::{
-    MappedBuf, StaticCtx34Table, StaticU32F32Table, StaticVocabTable,
-    OROT3_HEADER_SIZE, OROT3_MAGIC, OROT3_SECTIONS, OROT3_VERSION, SEC_EN_CTX34, SEC_EN_GRAMS35,
-    SEC_EN_VOCAB, SEC_KO_CTX34, SEC_KO_GRAMS35, SEC_KO_VOCAB, SEC_META, SEC_SYLL,
+    checksum, GramTable, MappedBuf, VocabTable, OROT3_HEADER_SIZE, OROT3_MAGIC, OROT3_SECTIONS, OROT3_VERSION, SEC_EN_GRAMS,
+    SEC_EN_VOCAB, SEC_KO_GRAMS, SEC_KO_VOCAB, SEC_META, SEC_SYLL,
 };
 use crate::types::{
     Advisor, AdvisorContext, Feedback, KeyStroke, Mode, ScoreBreakdown, Suggestion,
@@ -93,10 +93,10 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     h
 }
 
-/// FNV-1a 64-bit 해시 기반 어휘 사전 (orot/2 Owned FastMap 또는 orot/3 Zero-Copy mmap 정적 테이블).
+/// FNV-1a 64-bit 해시 기반 어휘 사전 (orot/2 Owned FastMap 또는 orot/3 Zero-Copy mmap 정렬 표).
 enum CompactVocab {
     Owned(FastMap<u64, f32>),
-    Mapped(StaticVocabTable),
+    Mapped(VocabTable),
 }
 
 impl CompactVocab {
@@ -142,185 +142,86 @@ impl CompactVocab {
     }
 }
 
-enum Grams35Store {
-    Owned(FastMap<u32, f32>),
-    Mapped(StaticU32F32Table),
-}
-
-enum Ctx34Store {
-    Owned(FastMap<u32, (f32, f32)>),
-    Mapped(StaticCtx34Table),
-}
-
-/// Witten-Bell 키 5-gram (L1 직렬 1~2-gram + 3~5-gram Owned FastMap 또는 Zero-Copy mmap 정적 테이블).
+/// Witten-Bell 키 5-gram (L1 직렬 1~2-gram + 문맥끼리 묶은 3~5-gram 표).
 pub struct Key5Lm {
     ctx0: (f32, f32),
     uni: [f32; SYM_CARD],
     ctx1: [(f32, f32); SYM_CARD],
     bi: Vec<f32>,          // SYM_CARD * SYM_CARD (6 KB, L1)
-    ctx2: Vec<(f32, f32)>, // SYM_CARD * SYM_CARD (12 KB, L1)
-    grams35: Grams35Store,
-    ctx34: Ctx34Store,
+    grams: GramTable,
     vocab_size: f32,
+    /// 방금 계산한 값: `5-gram 30비트 << 32 | f32`. 오타 후보들은 한두 글자만 달라 같은 5-gram을 되풀이해 묻는다
+    memo: Box<[AtomicU64]>,
+}
+
+const MEMO_BITS: u32 = 12;
+
+fn new_memo() -> Box<[AtomicU64]> {
+    (0..1 << MEMO_BITS).map(|_| AtomicU64::new(0)).collect()
 }
 
 impl Key5Lm {
-    fn with_capacity(gram_cap: usize, ctx_cap: usize) -> Self {
-        Self {
+    /// `(pack_key5한 n-gram, 횟수)`를 모두 받아 만든다.
+    fn build(counts: Vec<(u32, f32)>, min_vocab: f32) -> Self {
+        let mut lm = Self {
             ctx0: (0.0, 0.0),
             uni: [0.0; SYM_CARD],
             ctx1: [(0.0, 0.0); SYM_CARD],
             bi: vec![0.0; SYM_CARD * SYM_CARD],
-            ctx2: vec![(0.0, 0.0); SYM_CARD * SYM_CARD],
-            grams35: Grams35Store::Owned(FastMap::with_capacity_and_hasher(
-                gram_cap,
-                Default::default(),
-            )),
-            ctx34: Ctx34Store::Owned(FastMap::with_capacity_and_hasher(
-                ctx_cap,
-                Default::default(),
-            )),
-            vocab_size: 30.0,
-        }
-    }
-
-    #[inline]
-    fn insert_gram(&mut self, gb: &[u8], val: f32) {
-        let gk = pack_key5(gb);
-        let ck = gk >> 6;
-        if ck == 0 {
-            let c1 = (gk & 0x3F) as usize;
-            if c1 < SYM_CARD {
-                self.uni[c1] = val;
-            }
-            self.ctx0.0 += val;
-            self.ctx0.1 += 1.0;
-        } else if ck < 64 {
-            let c1 = ck as usize;
-            let c2 = (gk & 0x3F) as usize;
-            if c1 < SYM_CARD && c2 < SYM_CARD {
-                self.bi[c1 * SYM_CARD + c2] = val;
-                self.ctx1[c1].0 += val;
-                self.ctx1[c1].1 += 1.0;
-            }
-        } else if ck < (1 << 12) {
-            let c1 = (ck >> 6) as usize;
-            let c2 = (ck & 0x3F) as usize;
-            if c1 < SYM_CARD && c2 < SYM_CARD {
-                let idx = c1 * SYM_CARD + c2;
-                self.ctx2[idx].0 += val;
-                self.ctx2[idx].1 += 1.0;
-            }
-            if let Grams35Store::Owned(ref mut map) = self.grams35 {
-                map.insert(gk, val);
-            }
-        } else {
-            if let Ctx34Store::Owned(ref mut map) = self.ctx34 {
-                let e = map.entry(ck).or_insert((0.0, 0.0));
-                e.0 += val;
-                e.1 += 1.0;
-            }
-            if let Grams35Store::Owned(ref mut map) = self.grams35 {
-                map.insert(gk, val);
-            }
-        }
-    }
-
-    fn finish(&mut self, min_vocab: f32) {
-        self.vocab_size = if self.ctx0.1 > 0.0 {
-            (self.ctx0.1 + 1.0).max(30.0)
-        } else {
-            min_vocab.max(30.0)
+            grams: GramTable::build(counts.iter().copied().filter(|g| g.0 >> 12 != 0).collect()),
+            vocab_size: 0.0,
+            memo: new_memo(),
         };
+        for (g, n) in counts.into_iter().filter(|g| g.0 >> 12 == 0) {
+            let (prev, cur) = ((g >> 6) as usize, (g & 0x3F) as usize);
+            let ctx = if prev == 0 { &mut lm.ctx0 } else { &mut lm.ctx1[prev] };
+            ctx.0 += n;
+            ctx.1 += 1.0;
+            if prev == 0 { lm.uni[cur] = n } else { lm.bi[prev * SYM_CARD + cur] = n }
+        }
+        lm.vocab_size = if lm.ctx0.1 > 0.0 { lm.ctx0.1 + 1.0 } else { min_vocab }.max(30.0);
+        lm
     }
 
     fn is_empty(&self) -> bool {
-        let g_empty = match &self.grams35 {
-            Grams35Store::Owned(m) => m.is_empty(),
-            Grams35Store::Mapped(t) => t.is_empty(),
-        };
-        self.ctx0.0 <= 0.0 && g_empty
-    }
-
-    #[inline]
-    fn lookup_gram35(&self, g_key: u32) -> f32 {
-        match &self.grams35 {
-            Grams35Store::Owned(m) => m.get(&g_key).copied().unwrap_or(0.0),
-            Grams35Store::Mapped(t) => t.get(g_key),
-        }
-    }
-
-    #[inline]
-    fn lookup_ctx34(&self, c_key: u32) -> Option<(f32, f32)> {
-        match &self.ctx34 {
-            Ctx34Store::Owned(m) => m.get(&c_key).copied(),
-            Ctx34Store::Mapped(t) => t.get(c_key),
-        }
+        self.ctx0.0 <= 0.0
     }
 
     #[inline]
     fn logp(&self, ch: u8, ctx: Ctx4) -> f32 {
+        let key = pack_key5(&ctx.0) << 6 | sym_code(ch);
+        let slot = &self.memo[(key.wrapping_mul(0x9E37_79B9) >> (32 - MEMO_BITS)) as usize];
+        let seen = slot.load(Relaxed);
+        if (seen >> 32) as u32 == key {
+            return f32::from_bits(seen as u32);
+        }
+        let lp = self.count_logp(sym_code(ch), ctx);
+        slot.store((key as u64) << 32 | lp.to_bits() as u64, Relaxed);
+        lp
+    }
+
+    fn count_logp(&self, c4: u32, ctx: Ctx4) -> f32 {
         let mut p = 1.0f32 / self.vocab_size;
-        let c4 = sym_code(ch) as usize;
         // k = 0 (unigram, L1 직렬)
         if self.ctx0.0 <= 0.0 {
             return p.max(1e-12).ln();
         }
-        let cnt0 = if c4 < SYM_CARD { self.uni[c4] } else { 0.0 };
-        p = (cnt0 + self.ctx0.1 * p) / (self.ctx0.0 + self.ctx0.1);
+        p = (self.uni[c4 as usize] + self.ctx0.1 * p) / (self.ctx0.0 + self.ctx0.1);
 
         // k = 1 (bigram, L1 직렬)
         let c3 = sym_code(ctx.0[3]) as usize;
-        if c3 >= SYM_CARD {
-            return p.max(1e-12).ln();
-        }
         let (tot1, ty1) = self.ctx1[c3];
         if tot1 <= 0.0 {
             return p.max(1e-12).ln();
         }
-        let cnt1 = if c4 < SYM_CARD {
-            self.bi[c3 * SYM_CARD + c4]
-        } else {
-            0.0
-        };
-        p = (cnt1 + ty1 * p) / (tot1 + ty1);
+        p = (self.bi[c3 * SYM_CARD + c4 as usize] + ty1 * p) / (tot1 + ty1);
 
-        // k = 2 (trigram: ctx2는 L1 직렬, gram은 Hot/Cold)
-        let c2 = sym_code(ctx.0[2]) as usize;
-        if c2 >= SYM_CARD {
-            return p.max(1e-12).ln();
-        }
-        let (tot2, ty2) = self.ctx2[c2 * SYM_CARD + c3];
-        if tot2 <= 0.0 {
-            return p.max(1e-12).ln();
-        }
-        let ck2 = ((c2 as u32) << 6) | (c3 as u32);
-        let gk2 = (ck2 << 6) | (c4 as u32);
-        let cnt2 = self.lookup_gram35(gk2);
-        p = (cnt2 + ty2 * p) / (tot2 + ty2);
-
-        // k = 3 (4-gram)
-        let c1 = sym_code(ctx.0[1]);
-        let ck3 = (c1 << 12) | ck2;
-        let Some((tot3, ty3)) = self.lookup_ctx34(ck3) else {
-            return p.max(1e-12).ln();
-        };
-        if tot3 <= 0.0 {
-            return p.max(1e-12).ln();
-        }
-        let gk3 = (ck3 << 6) | (c4 as u32);
-        let cnt3 = self.lookup_gram35(gk3);
-        p = (cnt3 + ty3 * p) / (tot3 + ty3);
-
-        // k = 4 (5-gram)
-        let c0 = sym_code(ctx.0[0]);
-        let ck4 = (c0 << 18) | ck3;
-        if let Some((tot4, ty4)) = self.lookup_ctx34(ck4) {
-            if tot4 > 0.0 {
-                let gk4 = (ck4 << 6) | (c4 as u32);
-                let cnt4 = self.lookup_gram35(gk4);
-                p = (cnt4 + ty4 * p) / (tot4 + ty4);
-            }
+        // k = 2..4: 문맥을 한 글자씩 늘린다. 짧은 문맥이 없으면 긴 문맥도 없다
+        let [c0, c1, c2] = [ctx.0[0], ctx.0[1], ctx.0[2]].map(sym_code);
+        let near = self.grams.near(c2 << 6 | c3 as u32);
+        for far in [0, c1, c0 << 6 | c1] {
+            let Some((count, total, types)) = self.grams.get(near, far, c4) else { break };
+            p = (count + types * p) / (total + types);
         }
         p.max(1e-12).ln()
     }
@@ -453,6 +354,9 @@ impl V6Decoder {
         if ver != OROT3_VERSION {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported orot/3 version"));
         }
+        if data[12..16] != checksum(data).to_le_bytes() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "orot/3 checksum mismatch"));
+        }
         let mut secs = [(0usize, 0usize); OROT3_SECTIONS];
         for i in 0..OROT3_SECTIONS {
             let off = 16 + i * 16;
@@ -516,7 +420,7 @@ impl V6Decoder {
             slang_keys.insert(k, v);
         }
 
-        let read_key5_l1 = |c: &mut usize, g_sec: usize, c_sec: usize| -> io::Result<Key5Lm> {
+        let read_key5_l1 = |c: &mut usize, sec: usize| -> io::Result<Key5Lm> {
             let ctx0 = (read_f32(c)?, read_f32(c)?);
             let vocab_size = read_f32(c)?;
             let mut uni = [0.0f32; SYM_CARD];
@@ -531,34 +435,12 @@ impl V6Decoder {
             for x in &mut bi {
                 *x = read_f32(c)?;
             }
-            let mut ctx2 = vec![(0.0f32, 0.0f32); SYM_CARD * SYM_CARD];
-            for x in &mut ctx2 {
-                *x = (read_f32(c)?, read_f32(c)?);
-            }
-            let grams35 = Grams35Store::Mapped(StaticU32F32Table::from_mapped(
-                Arc::clone(&buf),
-                secs[g_sec].0,
-                secs[g_sec].1,
-            )?);
-            let ctx34 = Ctx34Store::Mapped(StaticCtx34Table::from_mapped(
-                Arc::clone(&buf),
-                secs[c_sec].0,
-                secs[c_sec].1,
-            )?);
-            Ok(Key5Lm {
-                ctx0,
-                uni,
-                ctx1,
-                bi,
-                ctx2,
-                grams35,
-                ctx34,
-                vocab_size,
-            })
+            let grams = GramTable::from_mapped(Arc::clone(&buf), secs[sec].0, secs[sec].1)?;
+            Ok(Key5Lm { ctx0, uni, ctx1, bi, grams, vocab_size, memo: new_memo() })
         };
 
-        let ko_lm = read_key5_l1(&mut cur, SEC_KO_GRAMS35, SEC_KO_CTX34)?;
-        let en_lm = read_key5_l1(&mut cur, SEC_EN_GRAMS35, SEC_EN_CTX34)?;
+        let ko_lm = read_key5_l1(&mut cur, SEC_KO_GRAMS)?;
+        let en_lm = read_key5_l1(&mut cur, SEC_EN_GRAMS)?;
         // v7 이전 파일에는 없으므로 기본값으로 둔다
         let mut word_weights = word::DEFAULT_WEIGHTS;
         if read_u32(&mut cur).is_ok_and(|n| n as usize == word::NF) {
@@ -568,12 +450,12 @@ impl V6Decoder {
         }
 
         // 2) Zero-copy 정적 어휘 테이블
-        let ko_vocab = CompactVocab::Mapped(StaticVocabTable::from_mapped(
+        let ko_vocab = CompactVocab::Mapped(VocabTable::from_mapped(
             Arc::clone(&buf),
             secs[SEC_KO_VOCAB].0,
             secs[SEC_KO_VOCAB].1,
         )?);
-        let en_vocab = CompactVocab::Mapped(StaticVocabTable::from_mapped(
+        let en_vocab = CompactVocab::Mapped(VocabTable::from_mapped(
             Arc::clone(&buf),
             secs[SEC_EN_VOCAB].0,
             secs[SEC_EN_VOCAB].1,
@@ -607,7 +489,7 @@ impl V6Decoder {
         })
     }
 
-    /// 현재 로드된 `orot/2` 모델을 `orot/3` 바이너리(Frequency-Ordered Static mmap 테이블)로 저장한다.
+    /// 현재 로드된 `orot/2` 모델을 `orot/3` 바이너리(정렬한 mmap 표)로 저장한다.
     pub fn save_orot3<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
         let mut meta: Vec<u8> = Vec::with_capacity(64 * 1024);
         let push_str = |buf: &mut Vec<u8>, s: &str| {
@@ -645,10 +527,6 @@ impl V6Decoder {
             for &x in &lm.bi {
                 buf.extend_from_slice(&x.to_le_bytes());
             }
-            for &(a, b) in &lm.ctx2 {
-                buf.extend_from_slice(&a.to_le_bytes());
-                buf.extend_from_slice(&b.to_le_bytes());
-            }
         };
         write_l1(&mut meta, &self.ko_lm);
         write_l1(&mut meta, &self.en_lm);
@@ -656,38 +534,17 @@ impl V6Decoder {
         for v in &self.word_weights {
             meta.extend_from_slice(&v.to_le_bytes());
         }
+        let ko_voc = VocabTable::build_bytes(&self.ko_vocab.export_entries());
+        let en_voc = VocabTable::build_bytes(&self.en_vocab.export_entries());
 
-        let export_grams = |lm: &Key5Lm| -> Vec<u8> {
-            let entries: Vec<(u32, f32)> = match &lm.grams35 {
-                Grams35Store::Owned(m) => m.iter().map(|(&k, &v)| (k, v)).collect(),
-                Grams35Store::Mapped(_) => Vec::new(),
-            };
-            StaticU32F32Table::build_bytes(&entries)
-        };
-        let export_ctx = |lm: &Key5Lm| -> Vec<u8> {
-            let entries: Vec<(u32, (f32, f32))> = match &lm.ctx34 {
-                Ctx34Store::Owned(m) => m.iter().map(|(&k, &v)| (k, v)).collect(),
-                Ctx34Store::Mapped(_) => Vec::new(),
-            };
-            StaticCtx34Table::build_bytes(&entries)
-        };
-
-        let ko_g35 = export_grams(&self.ko_lm);
-        let ko_c34 = export_ctx(&self.ko_lm);
-        let en_g35 = export_grams(&self.en_lm);
-        let en_c34 = export_ctx(&self.en_lm);
-        let ko_voc = StaticVocabTable::build_bytes(&self.ko_vocab.export_entries());
-        let en_voc = StaticVocabTable::build_bytes(&self.en_vocab.export_entries());
-
-        let payloads: [&[u8]; 8] = [
-            &meta, &ko_g35, &ko_c34, &en_g35, &en_c34, &ko_voc, &en_voc, self.syll_lm.section_bytes(),
-        ];
+        let payloads: [&[u8]; 6] =
+            [&meta, self.ko_lm.grams.bytes(), self.en_lm.grams.bytes(), &ko_voc, &en_voc, self.syll_lm.section_bytes()];
         let mut header = vec![0u8; OROT3_HEADER_SIZE];
         header[0..8].copy_from_slice(OROT3_MAGIC);
         header[8..12].copy_from_slice(&OROT3_VERSION.to_le_bytes());
 
         let mut offset = OROT3_HEADER_SIZE;
-        let mut paddings = [0usize; 8];
+        let mut paddings = [0usize; 6];
         for (i, p) in payloads.iter().enumerate() {
             let align_pad = (8 - (offset % 8)) % 8;
             offset += align_pad;
@@ -698,17 +555,14 @@ impl V6Decoder {
             offset += p.len();
         }
 
-        let mut f = File::create(path)?;
-        f.write_all(&header)?;
-        let zeros = [0u8; 8];
-        for (i, p) in payloads.iter().enumerate() {
-            if paddings[i] > 0 {
-                f.write_all(&zeros[..paddings[i]])?;
-            }
-            f.write_all(p)?;
+        let mut file = header;
+        for (pad, p) in paddings.into_iter().zip(payloads) {
+            file.resize(file.len() + pad, 0);
+            file.extend_from_slice(p);
         }
-        f.flush()?;
-        Ok(())
+        let sum = checksum(&file);
+        file[12..16].copy_from_slice(&sum.to_le_bytes());
+        fs::write(path, file)
     }
 
     pub fn load_from_reader<R: BufRead>(mut reader: R) -> io::Result<Self> {
@@ -721,8 +575,8 @@ impl V6Decoder {
         let mut mode_bias = 0.25f32;
         let mut word_weights = word::DEFAULT_WEIGHTS;
 
-        let mut ko_lm = Key5Lm::with_capacity(670_000, 125_000);
-        let mut en_lm = Key5Lm::with_capacity(205_000, 50_000);
+        let mut ko_grams: Vec<(u32, f32)> = Vec::with_capacity(670_000);
+        let mut en_grams: Vec<(u32, f32)> = Vec::with_capacity(205_000);
 
         let mut syll = SyllableRows::default();
 
@@ -796,7 +650,7 @@ impl V6Decoder {
                         if let Ok(val) = v.parse::<f32>() {
                             let gb = g.as_bytes();
                             if !gb.is_empty() && gb.len() <= KEY5_ORDER {
-                                ko_lm.insert_gram(gb, val);
+                                ko_grams.push((pack_key5(gb), val));
                             }
                         }
                     }
@@ -806,7 +660,7 @@ impl V6Decoder {
                         if let Ok(val) = v.parse::<f32>() {
                             let gb = g.as_bytes();
                             if !gb.is_empty() && gb.len() <= KEY5_ORDER {
-                                en_lm.insert_gram(gb, val);
+                                en_grams.push((pack_key5(gb), val));
                             }
                         }
                     }
@@ -852,6 +706,7 @@ impl V6Decoder {
         if loaded_w.len() == NUM_S2_FEATURES {
             s2_weights.copy_from_slice(&loaded_w);
         }
+        let (ko_lm, en_lm) = (Key5Lm::build(ko_grams, 38.0), Key5Lm::build(en_grams, 30.0));
         if ko_lm.is_empty() || en_lm.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -859,8 +714,6 @@ impl V6Decoder {
             ));
         }
 
-        ko_lm.finish(38.0);
-        en_lm.finish(30.0);
         let syll_lm = syll.build();
         let suf_logp = -((ko_suffixes.len().max(1)) as f32).ln();
 
@@ -1175,6 +1028,21 @@ mod tests {
     use crate::types::AppProfile;
 
     #[test]
+    fn rejects_a_damaged_file() {
+        let path = std::env::temp_dir().join(format!("orot_checksum_{}.orot", std::process::id()));
+        mini_v6().save_orot3(&path).unwrap();
+        let good = fs::read(&path).unwrap();
+        let _ = fs::remove_file(&path);
+        assert!(V6Decoder::from_orot3_bytes(good.clone()).is_ok());
+        for at in (0..good.len()).step_by(good.len() / 200).chain([good.len() - 1]) {
+            let mut bad = good.clone();
+            bad[at] ^= 0x10;
+            assert!(V6Decoder::from_orot3_bytes(bad).is_err(), "{at}");
+        }
+        assert!(V6Decoder::from_orot3_bytes(good[..good.len() - 1].to_vec()).is_err());
+    }
+
+    #[test]
     fn lone_shift_i_is_english() {
         let mut d = mini_v6();
         let mut run = |key, shift, mode, manual_switch| {
@@ -1296,9 +1164,9 @@ hello\t-5.0
         let mut v = CompactVocab::with_capacity(2);
         v.insert_pair("이렇게 됨", 3.7);
         v.insert_pair("~고 것", -5.8);
-        let bytes = StaticVocabTable::build_bytes(&v.export_entries());
+        let bytes = VocabTable::build_bytes(&v.export_entries());
         let n = bytes.len();
-        let packed = CompactVocab::Mapped(StaticVocabTable::from_mapped(Arc::new(MappedBuf::from_vec(bytes)), 0, n).unwrap());
+        let packed = CompactVocab::Mapped(VocabTable::from_mapped(Arc::new(MappedBuf::from_vec(bytes)), 0, n).unwrap());
         assert!((packed.pair("이렇게 됨").unwrap() - 3.7).abs() < 0.01);
         assert!((packed.pair("~고 것").unwrap() + 5.8).abs() < 0.01);
     }

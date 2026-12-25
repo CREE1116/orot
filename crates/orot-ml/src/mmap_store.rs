@@ -1,34 +1,36 @@
-//! `orot/3` 바이너리 모델 포맷 & 크로스플랫폼 Zero-Copy `mmap` 정적 해시 테이블 (Pure-std, 외부 의존성 0).
+//! `orot/3` 바이너리 모델 포맷 & 크로스플랫폼 Zero-Copy `mmap` 정렬 표 (Pure-std, 외부 의존성 0).
 //!
 //! 특징:
-//! - Frequency-Ordered Linear Probing + Lemire fast range (로드팩터 85%, 나눗셈 0)
-//! - 빈도 높은(Hot) 엔트리를 먼저 삽입해 자주 조회되는 n-gram/단어는 probe 0(첫 슬롯)에서 즉시 히트
-//! - Unix(`mmap`), Windows(`CreateFileMappingW`/`MapViewOfFile`), WASM(`Owned(Vec<u8>)`) 모두 지원
+//! - 정렬한 표 앞에 키 앞자리의 시작 자리를 적는다. 앞자리와 문맥은 줄마다 되풀이하지 않는다
+//! - 문맥이 같은 n-gram이 이어져 있어, 한 번 훑으면 횟수·합·종류 수가 함께 나온다
+//! - macOS(`mmap`), Windows(`CreateFileMappingW`/`MapViewOfFile`)는 매핑하고 나머지는 통째로 읽는다(`Owned(Vec<u8>)`)
 
+#[cfg(any(target_os = "macos", windows))]
 use std::fs::File;
+use std::hash::Hasher;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::lang_pack::FxHasher;
+
 pub const OROT3_MAGIC: &[u8; 8] = b"OROT3BIN";
-pub const OROT3_VERSION: u32 = 2;
+pub const OROT3_VERSION: u32 = 3;
 pub const OROT3_SECTIONS: usize = 16;
 pub const OROT3_HEADER_SIZE: usize = 16 + OROT3_SECTIONS * 16; // 272 bytes (8-byte aligned)
 
 /// 섹션 인덱스 상수
 pub const SEC_META: usize = 0;
-pub const SEC_KO_GRAMS35: usize = 1;
-pub const SEC_KO_CTX34: usize = 2;
-pub const SEC_EN_GRAMS35: usize = 3;
-pub const SEC_EN_CTX34: usize = 4;
-pub const SEC_KO_VOCAB: usize = 5;
-pub const SEC_EN_VOCAB: usize = 6;
-pub const SEC_SYLL: usize = 7;
+pub const SEC_KO_GRAMS: usize = 1;
+pub const SEC_EN_GRAMS: usize = 2;
+pub const SEC_KO_VOCAB: usize = 3;
+pub const SEC_EN_VOCAB: usize = 4;
+pub const SEC_SYLL: usize = 5;
 
 /// 읽기 전용 메모리 매핑 또는 소유 바이트 버퍼.
 pub enum MappedBuf {
-    #[cfg(unix)]
-    UnixMmap { ptr: *mut u8, len: usize },
+    #[cfg(target_os = "macos")]
+    MacMmap { ptr: *mut u8, len: usize },
     #[cfg(windows)]
     WinMmap {
         ptr: *const u8,
@@ -46,8 +48,8 @@ impl MappedBuf {
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
         match self {
-            #[cfg(unix)]
-            Self::UnixMmap { ptr, len } => unsafe { std::slice::from_raw_parts(*ptr, *len) },
+            #[cfg(target_os = "macos")]
+            Self::MacMmap { ptr, len } => unsafe { std::slice::from_raw_parts(*ptr, *len) },
             #[cfg(windows)]
             Self::WinMmap { ptr, len, .. } => unsafe { std::slice::from_raw_parts(*ptr, *len) },
             Self::Owned(v) => v.as_slice(),
@@ -58,7 +60,7 @@ impl MappedBuf {
         Self::Owned(v)
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     pub fn map_file<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         use std::os::unix::io::AsRawFd;
         const PROT_READ: i32 = 1;
@@ -82,7 +84,7 @@ impl MappedBuf {
         if ptr == usize::MAX as *mut u8 {
             return Err(io::Error::last_os_error());
         }
-        Ok(Self::UnixMmap { ptr, len })
+        Ok(Self::MacMmap { ptr, len })
     }
 
     #[cfg(windows)]
@@ -138,7 +140,8 @@ impl MappedBuf {
         Ok(Self::WinMmap { ptr, len, mapping })
     }
 
-    #[cfg(not(any(unix, windows)))]
+    // 리눅스에서는 매핑한 파일을 덮어쓰면 프로세스가 SIGBUS로 죽는다. 사용자가 model.orot을 갈아 끼우므로 통째로 읽는다
+    #[cfg(not(any(target_os = "macos", windows)))]
     pub fn map_file<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         Ok(Self::Owned(std::fs::read(path)?))
     }
@@ -147,8 +150,8 @@ impl MappedBuf {
 impl Drop for MappedBuf {
     fn drop(&mut self) {
         match self {
-            #[cfg(unix)]
-            Self::UnixMmap { ptr, len } => {
+            #[cfg(target_os = "macos")]
+            Self::MacMmap { ptr, len } => {
                 extern "C" {
                     fn munmap(addr: *mut u8, length: usize) -> i32;
                 }
@@ -179,20 +182,6 @@ impl Drop for MappedBuf {
     }
 }
 
-#[inline]
-pub fn mix32(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x85eb_ca6b);
-    x ^= x >> 13;
-    x = x.wrapping_mul(0xc2b2_ae35);
-    x ^ (x >> 16)
-}
-
-#[inline]
-pub fn fast_range(hash: u32, cap: usize) -> usize {
-    ((hash as u64 * cap as u64) >> 32) as usize
-}
-
 /// 양수 f32 (값 >= 1.0, 최대 2^31) -> N비트 미니플로트 (5bit exp + (N-5)bit mantissa).
 #[inline]
 pub fn pack_pos_f32(v: f32, mant_bits: u32) -> u32 {
@@ -221,264 +210,206 @@ pub fn unpack_pos_f32(packed: u32, mant_bits: u32) -> f32 {
     f32::from_bits(bits)
 }
 
-/// 6바이트/슬롯 정적 해시 테이블 (`30bit key != 0 | 18bit mini-f32`, 로드팩터 85%).
+#[inline]
+pub fn u32_at(data: &[u8], at: usize) -> usize {
+    data.get(at..at + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+}
+
+fn push_u32(out: &mut Vec<u8>, v: usize) {
+    out.extend_from_slice(&u32::try_from(v).expect("표가 너무 크다").to_le_bytes());
+}
+
+/// 헤더의 체크섬 자리(12..16)를 뺀 파일 내용의 체크섬
+pub fn checksum(file: &[u8]) -> u32 {
+    let mut h = FxHasher::default();
+    let words = file[16..].chunks_exact(8);
+    let rest = words.remainder();
+    words.for_each(|w| h.write_u64(u64::from_le_bytes(w.try_into().unwrap())));
+    h.write(rest);
+    let h = h.finish();
+    (h ^ h >> 32) as u32
+}
+
+fn invalid(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("invalid {what} table"))
+}
+
+/// 정렬한 `keys`(0..buckets)마다 시작 자리. 끝에 총 개수를 더 적는다.
+fn push_starts(out: &mut Vec<u8>, buckets: usize, keys: impl Iterator<Item = usize>) {
+    let mut starts = vec![0usize; buckets + 1];
+    keys.for_each(|k| starts[k + 1] += 1);
+    let mut sum = 0;
+    for n in starts {
+        sum += n;
+        push_u32(out, sum);
+    }
+}
+
+/// 키 3~5-gram. 문맥(글자 넷, 24비트)의 가까운 두 글자로 구간을 찾고, 구간 안에서 먼 두 글자를 찾는다.
+/// 그래서 한 글자를 예측할 때 보는 문맥 셋(2·3·4글자)이 모두 한 구간에 있다.
+///
+/// `구간 시작 u32 × 4097 | 문맥 (먼 두 글자 12비트, 첫 줄 자리 20비트) u32 × (개수 + 1) | 줄 (글자 6비트, 횟수 10비트) u16`
 #[derive(Clone)]
-pub struct StaticU32F32Table {
+pub struct GramTable {
     buf: Arc<MappedBuf>,
-    offset: usize,
-    cap: usize,
+    /// 문맥 표와 줄 표의 자리, 파일에서 이 표가 끝나는 자리
+    at: [usize; 4],
 }
 
-impl StaticU32F32Table {
+const GRAM_BUCKETS: usize = 1 << 12;
+const GRAM_MANT: u32 = 5;
+
+impl GramTable {
     pub fn from_mapped(buf: Arc<MappedBuf>, offset: usize, len: usize) -> io::Result<Self> {
-        if len % 6 != 0 || offset + len > buf.as_slice().len() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid u32f32 table"));
+        let data = buf.as_slice().get(..offset + len).ok_or_else(|| invalid("gram"))?;
+        let ctxs = offset + (GRAM_BUCKETS + 1) * 4;
+        let rows = ctxs + (u32_at(data, ctxs - 4) + 1) * 4;
+        if rows > data.len() || rows + (u32_at(data, rows - 4) & 0xF_FFFF) * 2 != data.len() {
+            return Err(invalid("gram"));
         }
-        Ok(Self {
-            buf,
-            offset,
-            cap: len / 6,
-        })
+        let at = [offset, ctxs, rows, data.len()];
+        Ok(Self { buf, at })
     }
 
-    pub fn build_bytes(entries: &[(u32, f32)]) -> Vec<u8> {
-        if entries.is_empty() {
-            return Vec::new();
+    /// `(문맥 << 6 | 글자, 횟수)`
+    pub fn build(mut grams: Vec<(u32, f32)>) -> Self {
+        let near_first = |g: u32| (g >> 6 & 0xFFF) << 12 | g >> 18;
+        grams.sort_unstable_by_key(|g| (near_first(g.0), g.0 & 0x3F));
+        grams.dedup_by_key(|g| g.0);
+        assert!(grams.len() < 1 << 20, "키 n-gram이 너무 많다");
+        let mut ctxs: Vec<(usize, usize)> = grams.iter().enumerate().map(|(i, g)| (near_first(g.0) as usize, i)).collect();
+        ctxs.dedup_by_key(|c| c.0);
+        let mut out = Vec::new();
+        push_starts(&mut out, GRAM_BUCKETS, ctxs.iter().map(|c| c.0 >> 12));
+        for &(c, i) in ctxs.iter().chain([&(0, grams.len())]) {
+            push_u32(&mut out, (c & 0xFFF) << 20 | i);
         }
-        let mut sorted: Vec<(u32, f32)> = entries.iter().copied().filter(|&(k, _)| k != 0).collect();
-        sorted.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
-        let cap = ((sorted.len() * 100) / 85 + 16).max(16);
-        let mut raw = vec![0u8; cap * 6];
-        for (k, v) in sorted {
-            let pv = pack_pos_f32(v, 13) as u64; // 5bit exp + 13bit mant = 18bit
-            let packed: u64 = ((k as u64) << 18) | pv;
-            let bytes = packed.to_le_bytes();
-            let mut idx = fast_range(mix32(k), cap);
-            loop {
-                let off = idx * 6;
-                let cur_u64 = u64::from_le_bytes([
-                    raw[off], raw[off + 1], raw[off + 2], raw[off + 3], raw[off + 4], raw[off + 5], 0, 0,
-                ]);
-                let cur_k = (cur_u64 >> 18) as u32;
-                if cur_k == 0 || cur_k == k {
-                    raw[off..off + 6].copy_from_slice(&bytes[..6]);
-                    break;
-                }
-                idx += 1;
-                if idx == cap {
-                    idx = 0;
-                }
-            }
+        for (g, n) in grams {
+            let row = (g & 0x3F) << (GRAM_MANT + 5) | pack_pos_f32(n, GRAM_MANT);
+            out.extend_from_slice(&(row as u16).to_le_bytes());
         }
-        raw
+        let len = out.len();
+        Self::from_mapped(Arc::new(MappedBuf::from_vec(out)), 0, len).expect("방금 만든 표")
     }
 
+    pub fn bytes(&self) -> &[u8] {
+        &self.buf.as_slice()[self.at[0]..self.at[3]]
+    }
+
+    /// 가까운 두 글자 `near`로 끝나는 문맥들의 구간
     #[inline]
-    pub fn get(&self, key: u32) -> f32 {
-        if self.cap == 0 || key == 0 {
-            return 0.0;
-        }
-        let data = &self.buf.as_slice()[self.offset..self.offset + self.cap * 6];
-        let mut idx = fast_range(mix32(key), self.cap);
-        loop {
-            let off = idx * 6;
-            let slot = u64::from_le_bytes([
-                data[off], data[off + 1], data[off + 2], data[off + 3], data[off + 4], data[off + 5], 0, 0,
-            ]);
-            let k = (slot >> 18) as u32;
-            if k == key {
-                return unpack_pos_f32((slot & 0x3_FFFF) as u32, 13);
-            }
-            if k == 0 {
-                return 0.0;
-            }
-            idx += 1;
-            if idx == self.cap {
-                idx = 0;
-            }
-        }
+    pub fn near(&self, near: u32) -> (usize, usize) {
+        let data = self.buf.as_slice();
+        let at = self.at[0] + near as usize * 4;
+        (u32_at(data, at), u32_at(data, at + 4))
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.cap == 0
-    }
-}
-
-/// 8바이트/슬롯 정적 해시 테이블 (`24bit key != 0 | 20bit tot | 20bit ty`, 로드팩터 85%).
-#[derive(Clone)]
-pub struct StaticCtx34Table {
-    buf: Arc<MappedBuf>,
-    offset: usize,
-    cap: usize,
-}
-
-impl StaticCtx34Table {
-    pub fn from_mapped(buf: Arc<MappedBuf>, offset: usize, len: usize) -> io::Result<Self> {
-        if len % 8 != 0 || offset + len > buf.as_slice().len() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid ctx34 table"));
-        }
-        Ok(Self {
-            buf,
-            offset,
-            cap: len / 8,
-        })
-    }
-
-    pub fn build_bytes(entries: &[(u32, (f32, f32))]) -> Vec<u8> {
-        if entries.is_empty() {
-            return Vec::new();
-        }
-        let mut sorted: Vec<(u32, (f32, f32))> =
-            entries.iter().copied().filter(|&(k, _)| k != 0).collect();
-        sorted.sort_unstable_by(|a, b| b.1 .0.total_cmp(&a.1 .0));
-        let cap = ((sorted.len() * 100) / 85 + 16).max(16);
-        let mut raw = vec![0u8; cap * 8];
-        for (k, (tot, ty)) in sorted {
-            let ptot = pack_pos_f32(tot, 15) as u64; // 20bit
-            let pty = pack_pos_f32(ty, 15) as u64;   // 20bit
-            let packed: u64 = ((k as u64) << 40) | (ptot << 20) | pty;
-            let mut idx = fast_range(mix32(k), cap);
-            loop {
-                let off = idx * 8;
-                let cur = u64::from_le_bytes(raw[off..off + 8].try_into().unwrap());
-                let cur_k = (cur >> 40) as u32;
-                if cur_k == 0 || cur_k == k {
-                    raw[off..off + 8].copy_from_slice(&packed.to_le_bytes());
-                    break;
-                }
-                idx += 1;
-                if idx == cap {
-                    idx = 0;
-                }
-            }
-        }
-        raw
-    }
-
+    /// `near` 구간에서 먼 두 글자가 `far`인 문맥 뒤에 `sym`이 온 횟수, 문맥의 총 횟수, 이어진 종류 수
     #[inline]
-    pub fn get(&self, key: u32) -> Option<(f32, f32)> {
-        if self.cap == 0 || key == 0 {
+    pub fn get(&self, (mut lo, end): (usize, usize), far: u32, sym: u32) -> Option<(f32, f32, f32)> {
+        let data = &self.buf.as_slice()[..self.at[3]];
+        let (mut hi, low) = (end.min(lo + far as usize + 1), far as usize);
+        let entry = |i: usize| u32_at(data, self.at[1] + i * 4);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if entry(mid) >> 20 < low { lo = mid + 1 } else { hi = mid }
+        }
+        if lo >= end || entry(lo) >> 20 != low {
             return None;
         }
-        let data = &self.buf.as_slice()[self.offset..self.offset + self.cap * 8];
-        let mut idx = fast_range(mix32(key), self.cap);
-        loop {
-            let off = idx * 8;
-            let slot = u64::from_le_bytes([
-                data[off], data[off + 1], data[off + 2], data[off + 3],
-                data[off + 4], data[off + 5], data[off + 6], data[off + 7],
-            ]);
-            let k = (slot >> 40) as u32;
-            if k == key {
-                let tot = unpack_pos_f32(((slot >> 20) & 0xF_FFFF) as u32, 15);
-                let ty = unpack_pos_f32((slot & 0xF_FFFF) as u32, 15);
-                return Some((tot, ty));
-            }
-            if k == 0 {
-                return None;
-            }
-            idx += 1;
-            if idx == self.cap {
-                idx = 0;
+        let row = |i: usize| self.at[2] + (i & 0xF_FFFF) * 2;
+        let rows = data.get(row(entry(lo))..row(entry(lo + 1)))?;
+        let (mut count, mut total) = (0.0, 0.0);
+        for r in rows.chunks_exact(2) {
+            let r = u16::from_le_bytes([r[0], r[1]]) as u32;
+            let n = unpack_pos_f32(r & 0x3FF, GRAM_MANT);
+            total += n;
+            if r >> 10 == sym {
+                count = n;
             }
         }
+        Some((count, total, (rows.len() / 2) as f32))
     }
 }
 
-/// 6바이트/슬롯 정적 어휘 테이블 (`36bit hash tag != 0 | 12bit quant logp`, 로드팩터 85%).
+/// 낱말과 앞말 짝의 로그 확률. 해시 앞자리로 구간을 찾고, 구간(평균 여덟 줄 아래)에서 다음 22비트를 견준다.
+///
+/// `앞자리 비트 수 u32 | 구간 시작 u32 × (2^비트 + 1) | 줄 (해시 22비트, 값 10비트) u32`
 #[derive(Clone)]
-pub struct StaticVocabTable {
+pub struct VocabTable {
     buf: Arc<MappedBuf>,
-    offset: usize,
-    cap: usize,
+    bits: u32,
+    starts: usize,
+    rows: usize,
+    end: usize,
 }
 
 const VOCAB_MIN_LP: f32 = -24.0;
-const VOCAB_SCALE: f32 = 4095.0 / 24.0;
+const VOCAB_SCALE: f32 = 1023.0 / 24.0;
 
-#[inline]
-fn quant_logp(lp: f32) -> u16 {
-    let clamped = lp.clamp(VOCAB_MIN_LP, 0.0);
-    ((clamped - VOCAB_MIN_LP) * VOCAB_SCALE).round() as u16
+/// FNV는 마지막 글자가 윗자리까지 퍼지지 않는다
+fn spread(h: u64) -> u64 {
+    (h ^ h >> 32).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
-#[inline]
-fn dequant_logp(q: u16) -> f32 {
-    VOCAB_MIN_LP + (q as f32) / VOCAB_SCALE
-}
-
-#[inline]
-fn hash_to_tag36(h: u64) -> u64 {
-    let t = h >> 28;
-    if t == 0 { 1 } else { t }
-}
-
-impl StaticVocabTable {
+impl VocabTable {
     pub fn from_mapped(buf: Arc<MappedBuf>, offset: usize, len: usize) -> io::Result<Self> {
-        if len % 6 != 0 || offset + len > buf.as_slice().len() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid vocab table"));
+        let data = buf.as_slice().get(..offset + len).ok_or_else(|| invalid("vocab"))?;
+        let (bits, starts, end) = (u32_at(data, offset) as u32, offset + 4, data.len());
+        if len < 4 || !(1..=24).contains(&bits) {
+            return Err(invalid("vocab"));
         }
-        Ok(Self {
-            buf,
-            offset,
-            cap: len / 6,
-        })
+        let rows = starts + ((1 << bits) + 1) * 4;
+        if rows > end || rows + u32_at(data, rows - 4) * 4 != end {
+            return Err(invalid("vocab"));
+        }
+        Ok(Self { buf, bits, starts, rows, end })
     }
 
     pub fn build_bytes(entries: &[(u64, f32)]) -> Vec<u8> {
-        if entries.is_empty() {
-            return Vec::new();
+        let bits = (entries.len() / 4).max(2).ilog2();
+        let mut rows: Vec<(u64, f32)> = entries.iter().map(|&(h, lp)| (spread(h) >> (42 - bits), lp)).collect();
+        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+        rows.dedup_by_key(|r| r.0);
+        let mut out = Vec::new();
+        push_u32(&mut out, bits as usize);
+        push_starts(&mut out, 1 << bits, rows.iter().map(|r| (r.0 >> 22) as usize));
+        for (h, lp) in rows {
+            let q = ((lp.clamp(VOCAB_MIN_LP, 0.0) - VOCAB_MIN_LP) * VOCAB_SCALE).round() as u32;
+            out.extend_from_slice(&((h as u32) << 10 | q).to_le_bytes());
         }
-        let mut sorted: Vec<(u64, f32)> = entries.to_vec();
-        sorted.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
-        let cap = ((sorted.len() * 100) / 85 + 16).max(16);
-        let mut raw = vec![0u8; cap * 6];
-        for (h, lp) in sorted {
-            let tag = hash_to_tag36(h);
-            let packed = (tag << 12) | (quant_logp(lp) as u64);
-            let bytes = packed.to_le_bytes();
-            let mut idx = fast_range(mix32(h as u32 ^ (h >> 32) as u32), cap);
-            loop {
-                let off = idx * 6;
-                let cur = u64::from_le_bytes([
-                    raw[off], raw[off + 1], raw[off + 2], raw[off + 3], raw[off + 4], raw[off + 5], 0, 0,
-                ]);
-                if cur == 0 || (cur >> 12) == tag {
-                    raw[off..off + 6].copy_from_slice(&bytes[..6]);
-                    break;
-                }
-                idx += 1;
-                if idx == cap {
-                    idx = 0;
-                }
-            }
-        }
-        raw
+        out
     }
 
     #[inline]
     pub fn get(&self, h: u64) -> Option<f32> {
-        if self.cap == 0 {
-            return None;
-        }
-        let data = &self.buf.as_slice()[self.offset..self.offset + self.cap * 6];
-        let tag = hash_to_tag36(h);
-        let mut idx = fast_range(mix32(h as u32 ^ (h >> 32) as u32), self.cap);
-        loop {
-            let off = idx * 6;
-            let slot = u64::from_le_bytes([
-                data[off], data[off + 1], data[off + 2], data[off + 3], data[off + 4], data[off + 5], 0, 0,
-            ]);
-            if slot == 0 {
-                return None;
-            }
-            if (slot >> 12) == tag {
-                return Some(dequant_logp((slot & 0xFFF) as u16));
-            }
-            idx += 1;
-            if idx == self.cap {
-                idx = 0;
-            }
-        }
+        let data = &self.buf.as_slice()[..self.end];
+        let h = spread(h) >> (42 - self.bits);
+        let bucket = self.starts + (h >> 22) as usize * 4;
+        let rows = data.get(self.rows + u32_at(data, bucket) * 4..self.rows + u32_at(data, bucket + 4) * 4)?;
+        let row = rows.chunks_exact(4).map(|r| u32::from_le_bytes(r.try_into().unwrap())).find(|r| r >> 10 == h as u32 & 0x3F_FFFF)?;
+        Some(VOCAB_MIN_LP + (row & 0x3FF) as f32 / VOCAB_SCALE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grams_share_their_context() {
+        let (far, near) = (5 << 6 | 6, 7 << 6 | 8);
+        let gram = |far: u32, near: u32, sym: u32| far << 18 | near << 6 | sym;
+        let t = GramTable::build(vec![(gram(far, near, 3), 100.0), (gram(far, near, 1), 28.0), (gram(0, near, 3), 7.0)]);
+        let get = |far, near, sym| t.get(t.near(near), far, sym);
+        assert_eq!(get(far, near, 3), Some((100.0, 128.0, 2.0)));
+        assert_eq!(get(far, near, 2), Some((0.0, 128.0, 2.0)));
+        assert_eq!(get(0, near, 3), Some((7.0, 7.0, 1.0)));
+        assert_eq!(get(6, near, 3), None);
+        assert_eq!(get(0, near + 1, 3), None);
+        let none = GramTable::build(vec![]);
+        assert_eq!(none.get(none.near(near), 0, 3), None);
+        assert!(GramTable::from_mapped(Arc::new(MappedBuf::from_vec(vec![9; 40_000])), 0, 40_000).is_err());
+        assert!(VocabTable::from_mapped(Arc::new(MappedBuf::from_vec(vec![9; 40])), 0, 40).is_err());
     }
 }

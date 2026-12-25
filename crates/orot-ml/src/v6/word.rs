@@ -301,18 +301,24 @@ impl V6Decoder {
         if keys.is_empty() || keys.len() > MAX_KEYS || !keys.is_ascii() {
             return Vec::new();
         }
-        let mut cache: FastMap<(bool, bool, bool, String), Seg> = FastMap::default();
+        let mut cache: FastMap<(bool, bool, bool, [u8; MAX_KEYS]), Seg> = FastMap::default();
         let mut push = |k: &str, cuts: &[usize], first_ko: bool, ed: &Feats, literal: bool, touched: Option<(usize, usize)>| {
+            // 조각마다 (한글인가, 시작, 끝). 두 언어가 번갈아 나온다
+            let spans = || {
+                let ends = cuts.iter().copied().chain([k.len()]);
+                [0].into_iter().chain(cuts.iter().copied()).zip(ends).enumerate().map(|(n, (a, b))| (first_ko == (n % 2 == 0), a, b))
+            };
+            // 오타 채널은 두벌식 타이밍 실수만 다룬다. 영어 구간만 고치면 처음 보는 영단어를 바꿔 버린다
+            if touched.is_some_and(|(s, e)| !spans().any(|(ko, a, b)| ko && a < e && s < b)) {
+                return f32::NEG_INFINITY;
+            }
             let mut feats = *ed;
             let mut text = String::new();
-            let mut segs = Vec::with_capacity(cuts.len() + 1);
-            let mut ko = first_ko;
-            let mut a = 0;
-            let mut touches_ko = touched.is_none();
-            for (n, &b) in cuts.iter().chain([&k.len()]).enumerate() {
-                let (left, right) = (n > 0, b < k.len());
-                let key = (ko, left, right, k[a..b].to_string());
-                let seg = cache.entry(key).or_insert_with(|| {
+            for (ko, a, b) in spans() {
+                let (left, right) = (a > 0, b < k.len());
+                let mut typed = [0; MAX_KEYS];
+                typed[..b - a].copy_from_slice(&k.as_bytes()[a..b]);
+                let seg = cache.entry((ko, left, right, typed)).or_insert_with(|| {
                     self.seg(ko, &k[a..b], left, right)
                 });
                 add(&mut feats, &seg.feats);
@@ -325,22 +331,12 @@ impl V6Decoder {
                     };
                     feats[f as usize] += 1.0;
                 }
-                if let Some((s, e)) = touched {
-                    touches_ko |= ko && a < e && s < b;
-                }
-                segs.push((if ko { SegKind::Ko } else { SegKind::En }, k[a..b].to_string()));
-                a = b;
-                ko = !ko;
-            }
-            // 오타 채널은 두벌식 타이밍 실수만 다룬다. 영어 구간만 고치면 처음 보는 영단어를 바꿔 버린다
-            if !touches_ko {
-                return f32::NEG_INFINITY;
             }
             if touched.is_some() {
                 feats[F::ED_OOV as usize] = feats[F::KO_OOV as usize];
             }
             // 갤럭시S처럼 사용자가 한 낱말로 쓰는 섞인 말은 사전에 실린 말과 같다: 전환값을 물지 않는다
-            if first_ko && segs.len() == 2 {
+            if first_ko && cuts.len() == 1 {
                 let whole = self.user_logp(&text.to_ascii_lowercase()) - LN_2;
                 if whole > f32::NEG_INFINITY {
                     for f in [F::EN_LM, F::KO_EN, F::EN_ONE, F::KO_OOV, F::EN_OOV] {
@@ -352,14 +348,15 @@ impl V6Decoder {
             let start = if first_ko { Mode::Korean } else { Mode::English };
             let score = feats.iter().zip(w).map(|(a, b)| a * b).sum::<f32>() - if touched.is_some() { CHANGE_COST } else { 0.0 };
             let literal = (literal && cuts.is_empty()).then_some(start);
+            let segs = || spans().map(|(ko, a, b)| (if ko { SegKind::Ko } else { SegKind::En }, k[a..b].to_string())).collect();
             match out.get_mut(&text) {
                 Some(h) if h.score >= score => h.literal = h.literal.or(literal),
                 Some(h) => {
                     let literal = literal.or(h.literal);
-                    *h = Hyp { text, segs, feats, score, literal };
+                    *h = Hyp { text, segs: segs(), feats, score, literal };
                 }
                 None => {
-                    out.insert(text.clone(), Hyp { text, segs, feats, score, literal });
+                    out.insert(text.clone(), Hyp { text, segs: segs(), feats, score, literal });
                 }
             }
             score
