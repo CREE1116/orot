@@ -723,7 +723,7 @@ fcitx5 -r -d</pre>
     // 받으면서 진행률을 보여 준다. 압축을 못 푸는 옛 브라우저는 큰 파일을 그대로 받는다
     async function fetchModel() {
       const gz = 'DecompressionStream' in window;
-      const res = await fetch(gz ? 'assets/model.web.gz?v=1' : 'assets/model.orot?v=66');
+      const res = await fetch(gz ? 'assets/model.web.gz?v=1' : 'assets/model.orot?v=70');
       if (!res.ok) throw new Error('assets');
       const total = Number(res.headers.get('content-length'));
       let got = 0;
@@ -743,7 +743,7 @@ fcitx5 -r -d</pre>
       wasmLoading = (async () => {
         try {
           playStatus.textContent = lang === 'ko' ? '준비 중…' : 'Getting ready…';
-          const [wasmRes, model] = await Promise.all([fetch('assets/orot.wasm?v=69'), fetchModel()]);
+          const [wasmRes, model] = await Promise.all([fetch('assets/orot.wasm?v=70'), fetchModel()]);
           if (!wasmRes.ok) throw new Error('assets');
           const { instance } = await WebAssembly.instantiate(await wasmRes.arrayBuffer(), {});
           wasm = instance.exports;
