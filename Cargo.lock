@@ -28,7 +28,7 @@ version = "0.1.0"
 
 [[package]]
 name = "orot-tsf"
-version = "0.6.11"
+version = "0.6.12"
 dependencies = [
  "orot-advisor",
  "orot-core",
