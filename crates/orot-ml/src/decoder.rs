@@ -567,6 +567,10 @@ impl OrotAdvisor {
         self.personal.save_to_path(path)
     }
 
+    pub fn personal_file(&self) -> io::Result<Vec<u8>> {
+        self.personal.file()
+    }
+
     pub fn personal_entry_count(&self) -> usize {
         self.personal.entry_count()
     }

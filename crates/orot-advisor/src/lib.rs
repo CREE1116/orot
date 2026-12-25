@@ -4,6 +4,7 @@
 
 pub mod candidates;
 pub use candidates::{candidates, Candidate};
+pub use orot_ml::personal::write_file as write_personal;
 
 use orot_core::{
     Advisor as CoreAdvisor, AdvisorContext as CoreContext, AppProfile, Feedback as CoreFeedback,
@@ -131,6 +132,11 @@ impl Model {
 
     pub fn save_personal(&self, path: impl AsRef<Path>) -> io::Result<()> {
         each!(self, m => m.save_personal(path))
+    }
+
+    /// `save_personal`이 쓰는 내용. 모델을 붙들지 않고 저장할 때 쓴다.
+    pub fn personal_file(&self) -> io::Result<Vec<u8>> {
+        each!(self, m => m.personal_file())
     }
 
     pub fn personal_count(&self) -> usize {

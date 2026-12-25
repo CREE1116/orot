@@ -16,6 +16,20 @@ use std::path::Path;
 use crate::decoder::NUM_FEATURES;
 use crate::types::{Feedback, Mode};
 
+/// 배운 말 파일을 통째로 바꾼다. 사용자가 쓴 말이 담기므로 본인만 읽게 만든다.
+pub fn write_file(path: &Path, content: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tsv.tmp");
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(&tmp)?.write_all(content)?;
+    fs::rename(&tmp, path)
+}
+
 #[derive(Debug, Clone)]
 pub struct OnlineExample {
     pub cands: Vec<[f32; NUM_FEATURES]>,
@@ -306,12 +320,11 @@ impl PersonalModel {
     }
 
     pub fn save_to_path<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
-        let path = path.as_ref();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension("tsv.tmp");
-        let mut f = fs::File::create(&tmp)?;
+        write_file(path.as_ref(), &self.file()?)
+    }
+
+    pub fn file(&self) -> io::Result<Vec<u8>> {
+        let mut f = Vec::new();
         writeln!(f, "META\t{}", self.updates)?;
         let mut exact_items: Vec<(&String, &Evidence)> = self.exact.iter().collect();
         exact_items.sort_by(|a, b| a.0.cmp(b.0));
@@ -328,10 +341,7 @@ impl PersonalModel {
                 writeln!(f, "W_DELTA\t{}\t{:.5}", idx, dw)?;
             }
         }
-        f.flush()?;
-        drop(f);
-        fs::rename(&tmp, path)?;
-        Ok(())
+        Ok(f)
     }
 
     pub fn load_from_path<P: AsRef<Path>>(&mut self, path: P) -> io::Result<usize> {

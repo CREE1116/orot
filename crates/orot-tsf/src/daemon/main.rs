@@ -15,8 +15,7 @@ mod update;
 #[cfg(not(windows))]
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-#[cfg(windows)]
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -135,7 +134,10 @@ fn learned_row(line: &str) -> Option<String> {
 struct Daemon {
     advisor: Mutex<ModelAdvisor>,
     personal_path: Option<PathBuf>,
+    /// 마지막으로 저장한 때. 저장하는 동안 잠가 두어 옛 내용이 새 내용을 덮지 않게 한다
     saved_at: Mutex<Option<Instant>>,
+    /// 답을 보낸 뒤에 저장할 것이 있는가
+    save_due: AtomicBool,
     config: Mutex<Config>,
     config_path: Option<PathBuf>,
 }
@@ -161,20 +163,27 @@ impl Daemon {
         }
     }
 
-    fn save_personal(&self, adv: &ModelAdvisor) {
-        if let (Some(m), Some(p)) = (&adv.model, &self.personal_path) {
-            let _ = m.save_personal(p);
+    /// 디스크가 느려도 낱말에 답할 수 있게 모델은 내용을 만들 때만 잠근다. `advisor()`를 쥔 채 부르지 않는다.
+    fn save_personal(&self) {
+        let mut saved_at = self.saved_at.lock().unwrap_or_else(|e| e.into_inner());
+        let file = self.advisor().model.as_ref().and_then(|m| m.personal_file().ok());
+        if let (Some(f), Some(p)) = (file, &self.personal_path) {
+            let _ = orot_advisor::write_personal(p, &f);
         }
-        *self.saved_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        *saved_at = Some(Instant::now());
     }
 
-    /// 낱말마다 디스크에 쓰지 않는다
-    fn save_personal_sometimes(&self, adv: &ModelAdvisor) {
-        const EVERY: Duration = Duration::from_secs(20);
-        let last = *self.saved_at.lock().unwrap_or_else(|e| e.into_inner());
-        if last.is_none_or(|t| t.elapsed() >= EVERY) {
-            self.save_personal(adv);
+    /// 앱에 답을 보낸 뒤에 부른다. 배운 말은 낱말마다 디스크에 쓰지 않는다.
+    fn save_if_due(&self) {
+        if self.save_due.swap(false, Ordering::Relaxed) {
+            self.save_personal();
         }
+    }
+
+    fn save_is_old(&self) -> bool {
+        const EVERY: Duration = Duration::from_secs(20);
+        // 잠겨 있으면 지금 저장하는 중이다
+        self.saved_at.try_lock().is_ok_and(|t| t.is_none_or(|t| t.elapsed() >= EVERY))
     }
 
     fn learned_words(&self) -> Vec<String> {
@@ -193,7 +202,8 @@ impl Daemon {
                 None => m.clear_personal(),
             }
         }
-        self.save_personal(&adv);
+        drop(adv);
+        self.save_personal();
     }
 
     /// 풀어 쓸 글이 비면 단어로, 아니면 상용구로 넣는다. 한 낱말이 아니면 false.
@@ -204,7 +214,8 @@ impl Daemon {
             "" => m.add_word(word),
             text => m.set_snippet(word, text),
         });
-        self.save_personal(&adv);
+        drop(adv);
+        self.save_personal();
         ok
     }
 
@@ -214,7 +225,8 @@ impl Daemon {
         if let Some(m) = adv.model.as_mut() {
             m.set_snippet(key, "");
         }
-        self.save_personal(&adv);
+        drop(adv);
+        self.save_personal();
     }
 
     /// 배운 말과 상용구 뒤에 설정을 `SET\t이름\t값`으로 붙인다. 맥에서 내보낸 파일과 모양이 같다.
@@ -244,8 +256,8 @@ impl Daemon {
         if adv.model.as_mut().is_some_and(|m| m.merge_personal(path).is_err()) {
             return false;
         }
-        self.save_personal(&adv);
         drop(adv);
+        self.save_personal();
         let set: String = text
             .lines()
             .filter_map(|l| l.strip_prefix("SET\t")?.split_once('\t'))
@@ -331,12 +343,14 @@ impl Daemon {
                         reason,
                     }
                 });
-                self.save_personal(&adv);
+                self.save_due.store(true, Ordering::Relaxed);
             }
             Request::Accepted { keys, mode, text, prev, auto } => {
                 let mut adv = self.ready_advisor();
                 adv.feedback(Feedback::Accepted { keys, mode, text, prev, was_auto_changed: auto });
-                self.save_personal_sometimes(&adv);
+                if self.save_is_old() {
+                    self.save_due.store(true, Ordering::Relaxed);
+                }
             }
         }
         reply.opts = Opts { excluded, ..self.config().opts };
@@ -615,7 +629,7 @@ fn spawn_tray_thread(daemon: Arc<Daemon>, open_settings: bool) {
                                     ..Default::default()
                                 };
                                 let _ = Shell_NotifyIconW(NIM_DELETE, &mut nid);
-                                d.save_personal(&d.advisor());
+                                d.save_personal();
                                 PostQuitMessage(0);
                                 std::process::exit(0);
                             }
@@ -752,6 +766,7 @@ fn serve_windows_pipe(daemon: Arc<Daemon>) {
                 }
                 let _ = DisconnectNamedPipe(h);
                 let _ = CloseHandle(h);
+                daemon.save_if_due();
             });
         } else {
             unsafe {
@@ -810,6 +825,7 @@ fn main() {
         advisor: Mutex::new(ModelAdvisor::new(model)),
         personal_path,
         saved_at: Mutex::new(None),
+        save_due: AtomicBool::new(false),
         config: Mutex::new(config),
         config_path,
     });
@@ -833,6 +849,7 @@ fn main() {
             let _ = out.write_all(reply.as_bytes());
             let _ = out.flush();
         }
+        daemon.save_if_due();
     }
 }
 
@@ -861,6 +878,7 @@ mod tests {
             advisor: Mutex::new(ModelAdvisor::new(model)),
             personal_path: None,
             saved_at: Mutex::new(None),
+            save_due: AtomicBool::new(false),
             config: Mutex::new(config),
             config_path: None,
         }
@@ -876,6 +894,26 @@ mod tests {
         assert_eq!(opts(&d, "W\t0d0k\t0\t0\t0\n"), Opts::default());
         assert!(opts(&d, "T\n").manual_mode);
         assert_eq!(d.respond("garbage"), None);
+    }
+
+    #[test]
+    fn answers_while_saving_and_saves_after_the_reply() {
+        let path = std::env::temp_dir().join(format!("orot_saving_{}.tsv", std::process::id()));
+        let mut d = daemon(Some(Model::load_from_path(SHIPPED).unwrap()), Config::default());
+        d.personal_path = Some(path.clone());
+        let accepted = "A\t0t0j0d0u0s0d0l0r0k\t0\t0\t서연이가\n";
+        let saving = d.saved_at.lock().unwrap();
+        assert!(d.respond(accepted).is_some() && !d.save_due.load(Ordering::Relaxed));
+        drop(saving);
+        for _ in 0..2 {
+            assert!(d.respond(accepted).is_some() && !path.exists());
+        }
+        d.save_if_due();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("서연이가"));
+        std::fs::remove_file(&path).unwrap();
+        assert!(d.respond(accepted).is_some());
+        d.save_if_due();
+        assert!(!path.exists()); // 20초가 지나지 않았다
     }
 
     #[test]

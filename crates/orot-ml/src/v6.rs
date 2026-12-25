@@ -393,15 +393,6 @@ fn is_clean_en_case(s: &str) -> bool {
     all_lower || all_upper || title || is_camel_or_pascal(s)
 }
 
-/// 사용자가 쓴 말이 담기므로 본인만 읽게 만든다.
-fn private_file(path: &Path) -> io::Result<File> {
-    let mut o = fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    o.open(path)
-}
-
 pub struct V6Decoder {
     model_name: String,
     model_version: String,
@@ -999,22 +990,19 @@ impl V6Decoder {
     }
 
     pub fn save_personal<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
-        let path = path.as_ref();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension("tsv.tmp");
-        let mut f = private_file(&tmp)?;
+        crate::personal::write_file(path.as_ref(), &self.personal_file()?)
+    }
+
+    /// 배운 말 파일에 쓸 내용
+    pub fn personal_file(&self) -> io::Result<Vec<u8>> {
+        let mut f = Vec::new();
         let mut items: Vec<(&String, &(u16, u16))> = self.user_guard.iter().collect();
         items.sort_by(|a, b| a.0.cmp(b.0));
         for (k, &(ko, en)) in items {
             writeln!(f, "GUARD\t{}\t{}\t{}", k, ko, en)?;
         }
         self.user.save(&mut f)?;
-        f.flush()?;
-        drop(f);
-        fs::rename(&tmp, path)?;
-        Ok(())
+        Ok(f)
     }
 
     pub fn personal_entry_count(&self) -> usize {
