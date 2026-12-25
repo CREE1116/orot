@@ -13,6 +13,7 @@ public static class F {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool p);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, UIntPtr e);
@@ -56,6 +57,7 @@ $pad = Start-Process notepad -PassThru
 try {
   Start-Sleep 3
   $app = Find "Notepad"
+  [void][F]::MoveWindow($app, 0, 0, 600, 500, $true) # 설정 창과 겹치지 않는 왼쪽 끝을 누를 수 있게 한다
   ClickOn $app
   Check ([F]::GetForegroundWindow() -eq $app) "치던 앱이 앞에 있다"
 
@@ -89,7 +91,9 @@ try {
   ClickOn $edit
   Check ([F]::Focus() -eq $edit) "글자 칸을 누르면 칠 수 있다"
   ClickOn $app 60 120
-  ClickOn $win 300 12
+  Check ([F]::GetForegroundWindow() -eq $app) "다른 창으로 간다"
+  Start-Process $Daemon -ArgumentList "--settings" -Wait
+  Start-Sleep 1
   Check ([F]::Focus() -eq $edit) "다른 창에 갔다 오면 치던 칸으로 돌아온다"
   ClickOn $edit
   ClickOn $win 400 70
