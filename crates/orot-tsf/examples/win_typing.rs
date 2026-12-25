@@ -256,6 +256,13 @@ fn main() {
             // 한/영을 빠르게 두 번 누르면 수동이 되고 그 표시가 보인다. 수동에서는 hello를 영문으로 바꾸지 않는다
             for (label, want) in [("수동", "ㅗ디ㅣㅐ "), ("자동", "hello ")].into_iter().filter(|_| !sebeolsik) {
                 for first in [true, false] {
+                    // 앞의 ESC가 영문으로 바꿔 두었을 수 있다
+                    if first && label == "수동" {
+                        for ch in "DKSSUD ".bytes() {
+                            key(ch as u16, 60);
+                        }
+                        pump(400);
+                    }
                     let _ = SetWindowTextW(edit, w!(""));
                     if first {
                         key(VK_HANGUL.0, 60);
