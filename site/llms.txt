@@ -1,20 +1,42 @@
 # Orot (오롯)
 
-> Thoughts in one unbroken flow — a lightweight, 100% local Korean/English input method for macOS, Windows and Linux (shared Rust core, native shells).
+> 100% local, non-neural Korean/English/Japanese/Chinese input method powered by a pure-Rust Bayes-MBR statistical engine (`v0.7.0`, model `26.2-bayes6-prox`). Runs natively on macOS, Windows, Linux, and WebAssembly.
 
-## Core Goals
-1. **Dubeolsik Typo Mitigation**: Non-neural probabilistic error model trained on PC QWERTY Korean typo pairs to catch frequent Shift misses (`햇다` -> `했다`), adjacent key slips, and transpositions without corrupting valid input.
-2. **Electron & Discord Stability**: Atomic boundary commits (`Space`, punctuation), synchronous pre-commit before `Enter`/navigation keys, and per-app profiles (`Electron`, `Terminal`, `Normal`) to mitigate last-syllable duplication, deletion, and jamo splitting in Discord/Slack/Notion/VS Code.
-3. **Seamless Korean/English Switching**: Zero-delay Caps Lock switching, key-stream decoding (`shift가`, `n-gram`, `so help`, `ㅇㅇ`), and instant menubar `한`/`A` indicator without relying on slow system input source switching.
+## Summary
+- **Latest Release**: `v0.7.0` (2026-12-27) — https://github.com/CREE1116/orot/releases/tag/v0.7.0
+- **Live WebAssembly Demo**: https://cree1116.github.io/orot/
+- **Privacy**: 100% offline inference (`56.5 µs/word`); zero telemetry, zero cloud calls.
+- **Core Engine**: Pure-std Rust (`orot-core`, `orot-ml`, `orot-advisor`) with zero-copy `mmap` `.opack` language packs (`ko.opack` 19 MB, `en.opack` 889 KB, `ja.opack` 9.0 MB Mozc Viterbi, `zh.opack` 12 MB Rime-Ice Viterbi).
+- **Supported Layouts**: Korean Dubeolsik, Sebeolsik 390, Sebeolsik Final; English QWERTY, Colemak, Dvorak.
+- **Typo Policy (Consistency-First)**: Fixes Dubeolsik Shift slips, transpositions, duplicate key bounces, broken-jamo 1-key omissions, premature spacebar merges (`안ㄴ ㅕㅇ` → `안녕`), and English transpositions (`keybaord` → `keyboard`) / bounces (`heello` → `hello`). Intentionally disables complete-Hangul adjacent-key substitutions and English substitutions/omissions to protect proper nouns, neologisms, and code identifiers.
 
-## Architecture
-- `crates/orot-core`: Cross-platform Rust core (Dubeolsik composer, macOS-style backspace, `Advisor` trait, engine, ring-buffer diagnostics).
-- `crates/orot-ffi`: Static C FFI bridge (`liborot_ffi.a`).
-- `macos/OrotIM`: Thin Swift `InputMethodKit` shell with menubar `한`/`A` status item, Settings window, and 3-step onboarding.
-- `crates/orot-tsf`: Windows TSF text service and daemon (x64, ARM64).
-- `linux/fcitx5`: Fcitx5 addon (experimental).
+## Benchmark Highlights (`x4` held-out split, N = 30,644, measured 2026-12-27)
+| Track | Orot 0.7.0 (2-pack) | Orot 0.7.0 (4-pack) | Orot 0.6.12 (`v16.1`) | Araso (`5cee732`, fixSlips) | Araso (`5cee732`, default) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Word switch (`switch`) | 99.1% | 98.5% | 99.2% | **99.6%** | **99.6%** |
+| Phrase switch (`phrase`) | 99.5% | 99.5% | 99.6% | **99.9%** | **99.9%** |
+| Mixed KO/EN (`mixed`) | **97.5%** | **97.5%** | **97.5%** | 75.8% | 76.4% |
+| Typo repair (`typo`) | **78.2%** | **78.2%** | 75.7% | 32.7% | 0.0% |
+| Code & identifiers (`code`) | **99.5%** | 99.4% | **99.5%** | 92.4% | 92.4% |
+| Hard inputs (`hard`) | **96.7%** | 96.6% | 95.8% | 78.2% | 70.3% |
+| Clean guard (`guard`) | 99.7% | 99.7% | **99.8%** | 99.3% | 99.4% |
+| Common keep (`keep`) | **100.0%** | **100.0%** | **100.0%** | 99.9% | 99.9% |
+| **8-Track Mean (`TrackMean`)** | **96.3%** | 96.2% | 95.9% | 84.7% | 79.7% |
+| **CleanFP (False Positives)** | 0.15% | 0.16% | **0.09%** | 0.42% | 0.40% |
+| **Inference Latency** | 56.5 µs/w | 71.4 µs/w | **36.6 µs/w** | 822.2 µs/w | 517.7 µs/w |
+
+## Documentation
+- [Docs Home](https://cree1116.github.io/orot/docs/)
+- [Installation (macOS, Windows, Linux)](https://cree1116.github.io/orot/docs/install.html)
+- [Usage & Shortcuts](https://cree1116.github.io/orot/docs/usage.html)
+- [Benchmarks (`x4` & `typo-bench`)](https://cree1116.github.io/orot/docs/benchmark.html)
+- [Typo Correction Policy](https://cree1116.github.io/orot/docs/typo.html)
+- [Comparison with Other IMEs](https://cree1116.github.io/orot/docs/compare.html)
+- [How It Works](https://cree1116.github.io/orot/docs/how.html)
+- [Scoring & Context](https://cree1116.github.io/orot/docs/score.html)
+- [Full Reference for LLMs](https://cree1116.github.io/orot/llms-full.txt)
 
 ## Links
-- Downloads: https://github.com/CREE1116/orot/releases/latest
-- Repository: https://github.com/CREE1116/orot
-- Website: https://cree1116.github.io/orot/
+- GitHub Repository: https://github.com/CREE1116/orot
+- Full 0.7.0 Benchmark Report: https://github.com/CREE1116/orot/blob/master/docs/BENCHMARK_BAYES_MBR.md
+- Engineering Devlog: https://cree-lab.pages.dev/projects/orot/

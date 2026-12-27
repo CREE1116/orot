@@ -1,0 +1,56 @@
+# Orot (오롯) — Full Technical & Benchmark Reference (v0.7.0)
+
+URL: https://cree1116.github.io/orot/
+Repository: https://github.com/CREE1116/orot
+Release: v0.7.0 (2026-12-27) — https://github.com/CREE1116/orot/releases/tag/v0.7.0
+Model: `26.2-bayes6-prox` (pure statistical Bayes-MBR, zero neural networks)
+
+## 1. What is Orot?
+Orot (오롯) is an open-source, 100% local Korean/English/Japanese/Chinese input method editor (IME) written in Rust with native platform shells for macOS (InputMethodKit), Windows (TSF COM DLL + daemon), Linux (Fcitx5), and WebAssembly.
+
+It solves three daily typing pain points without requiring manual language switching:
+1. **Automatic Language Switching & Mixed-Script Splitting**: Converts wrong-mode words (`dkssud` → `안녕`, `ㅗ디ㅣㅐ` → `hello`) and splits inline code/English + Korean particles (`prdmf` → `pr을`, `githubdptj` → `github에서`, `Srmqdms` → `S급은`) in one stream.
+2. **Consistency-First Physical Typo Repair**: Uses a continuous 2D ANSI keyboard Gaussian noise channel (`-d^2 / (2*sigma^2)`, `sigma = 0.75`) unified with Minimum Bayes Risk (MBR) asymmetric loss (`alpha_typo_real = 6.5`) and 1-word right-context VOI hold.
+3. **Zero-Copy `.opack` Multilingual Packs**: Maps only user-enabled language packs (`ko.opack` 19 MB, `en.opack` 889 KB, `ja.opack` 9.0 MB Mozc 161k readings + 9-POS Viterbi, `zh.opack` 12 MB Rime-Ice 298k pinyin keys + Viterbi) via `mmap`.
+
+## 2. Typo Correction Policy (v0.7.0)
+Enabled by default (high precision, low false positive):
+- Korean Dubeolsik: Shift misses/extras (`78.3%`, standalone delayed Shift `89.5%`), transpositions (`66.7%`, context-dependent `22.7%`), duplicate key bounces (`95.5%`), broken-jamo 1-key omission (`66.7%`), premature spacebar merge (`안ㄴ ㅕㅇ` → `안녕`, `66.7%`).
+- Korean Sebeolsik 390 / Final: broken-jamo proximity & Shift omission.
+- English: adjacent transposition (`keybaord` → `keyboard`, `100%` on suite), duplicate key bounce (`heello` → `hello`, `80%` on suite).
+- Japanese & Chinese: exact + Viterbi continuous sentences (`今日はいい天気ですね`, `今天天气很好`) + physical proximity/bounce/omission.
+
+Disabled by default (to avoid unpredictable false positives on proper nouns, neologisms, and code identifiers):
+- Complete-Hangul adjacent-key substitution (`컴퓨처` → `컴퓨터`)
+- General non-duplicate key insertion (`감x사합니다`)
+- English adjacent-key substitution (`bexause`) and 1-key omission (`becuse`)
+
+## 3. Sealed Benchmark Results (2026-12-27)
+
+### 3.1 Full `x4` Split (N = 30,644, identical row-micro TrackMean)
+- **Orot 0.7.0 (2-pack)**: TrackMean `96.3%` | CleanFP `0.15%` | ko_sentFP `0.67%` | `56.5 µs/w`
+  - `switch 99.1%`, `phrase 99.5%`, `mixed 97.5%`, `typo 78.2%`, `code 99.5%`, `hard 96.7%`, `guard 99.7%`, `keep 100.0%`
+- **Orot 0.7.0 (4-pack)**: TrackMean `96.2%` | CleanFP `0.16%` | ko_sentFP `0.67%` | `71.4 µs/w`
+- **Orot 0.6.12 (`v16.1`)**: TrackMean `95.9%` | CleanFP `0.09%` | `36.6 µs/w`
+- **Araso (`5cee732`, `ARASO_FIX_SLIPS=1`)**: TrackMean `84.7%` | CleanFP `0.42%` | ko_sentFP `1.33%` | `822.2 µs/w`
+  - `switch 99.6%`, `phrase 99.9%`, `mixed 75.8%`, `typo 32.7%`, `code 92.4%`, `hard 78.2%`, `guard 99.3%`, `keep 99.9%`
+- **Araso (`5cee732`, default)**: TrackMean `79.7%` | CleanFP `0.40%` | ko_sentFP `1.20%` | `517.7 µs/w`
+
+### 3.2 Large Sealed Split (`x3,x4,x5`, N = 90,410)
+- **Orot 0.7.0**: TrackMean `96.14%` (`+0.37%p` vs `v16.1`), CleanFP `0.18%` (46/25,445), `code 99.43%`, `hard 96.71%` (`+0.89%p`), `typo 77.57%` (`+2.44%p`).
+
+### 3.3 Separated Typo Mechanisms (`x3,x4,x5` typo track, N = 15,696 — Orot 0.7.0 vs Araso `fixSlips`)
+- Dubeolsik Shift slips (6,802): `78.3%` vs `23.4%` (`밀린 Shift` `89.5%` vs `27.6%`, `맥락 Shift` `37.0%` vs `1.8%`)
+- Dubeolsik transposition (5,696): `66.7%` vs `31.2%` (`맥락 순서` `22.7%` vs `4.5%`)
+- Duplicate bounce (3,192): `95.5%` vs `51.8%`
+- Unseen synthetic typos (`syn/unseen`, 769): `86.7%` vs `3.8%`
+- Unseen real typed typos (`typed/unseen`, 184): `74.5%` vs `9.8%`
+
+## 4. Installation
+- **macOS 13+ (Apple Silicon & Intel Universal)**:
+  `brew tap CREE1116/orot https://github.com/CREE1116/orot && brew install --cask orot`
+  or download `OrotIM-0.7.0-macos.dmg` from GitHub Releases.
+- **Windows 10/11 (x64, ARM64 preview)**:
+  Download and run `OrotIM-0.7.0-windows-x64-setup.exe`.
+- **Linux (Ubuntu 24.04 / Debian 13, Fcitx5)**:
+  Download `fcitx5-orot_0.7.0_amd64.deb` (or `arm64.deb`) and run `sudo apt install ./fcitx5-orot_0.7.0_amd64.deb`.

@@ -2,3 +2,5 @@ User-agent: *
 Allow: /
 
 Sitemap: https://cree1116.github.io/orot/sitemap.xml
+# LLMs: https://cree1116.github.io/orot/llms.txt
+# LLMs-Full: https://cree1116.github.io/orot/llms-full.txt

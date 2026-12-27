@@ -3,10 +3,95 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>오롯 — 한글 입력기</title>
-  <meta name="description" content="한/영 전환과 오타를 알아서 고치는 한글 입력기. macOS, Windows, Linux." />
+  <title>오롯 (Orot) — 한/영 자동 전환 · 오타 교정 로컬 한글 입력기</title>
+  <meta name="description" content="한/영 키 없이도 한국어·영어·혼합어를 자동 전환하고 두벌식·영문 타이밍 오타를 교정하는 100% 로컬 한글 입력기. 신경망 없이 순수 통계 Bayes-MBR 엔진으로 macOS, Windows, Linux에서 동작합니다." />
+  <link rel="canonical" href="https://cree1116.github.io/orot/" />
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://cree1116.github.io/orot/llms.txt" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="오롯 (Orot)" />
+  <meta property="og:locale" content="ko_KR" />
+  <meta property="og:url" content="https://cree1116.github.io/orot/" />
+  <meta property="og:title" content="오롯 (Orot) — 한/영 자동 전환 · 오타 교정 로컬 한글 입력기" />
+  <meta property="og:description" content="신경망 없이 순수 통계 Bayes-MBR로 한/영 자동 전환, 한영 혼합어(prdmf→pr을), 두벌식·영문 타이밍 오타 교정, 4개국어 .opack 팩을 지원하는 로컬 입력기 (macOS · Windows · Linux)." />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="오롯 (Orot) — 한/영 자동 전환 · 오타 교정 로컬 한글 입력기" />
+  <meta name="twitter:description" content="한/영 키 없이 한국어·영어·혼합어를 자동 전환하고 두벌식·영문 오타를 고치는 100% 로컬 오픈소스 한글 입력기." />
   <link rel="icon" type="image/svg+xml" href="assets/AppIcon.svg?v=2" />
   <link rel="preload" href="assets/OrotSebeol-Serif.woff2" as="font" type="font/woff2" crossorigin />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "오롯 (Orot)",
+        "alternateName": ["Orot IME", "OrotIM"],
+        "url": "https://cree1116.github.io/orot/",
+        "downloadUrl": "https://github.com/CREE1116/orot/releases/latest",
+        "softwareVersion": "0.7.0",
+        "operatingSystem": "macOS 13+, Windows 10, Windows 11, Ubuntu 24.04, Debian 13",
+        "applicationCategory": "UtilitiesApplication",
+        "inLanguage": ["ko", "en", "ja", "zh"],
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "KRW"
+        },
+        "description": "신경망 없이 순수 통계 Bayes-MBR 엔진으로 한/영 자동 전환, 한영 혼합어 분리(prdmf→pr을), 두벌식·영문 타이밍 오타 교정, 제로카피 mmap 4개 언어팩(.opack)을 지원하는 100% 로컬 오픈소스 입력기.",
+        "featureList": [
+          "자동 한/영 전환 및 한영 혼합어 분리 (prdmf → pr을, githubdptj → github에서)",
+          "두벌식 Shift·도치·중복 연타·깨진 자모 누락·조기 스페이스바 병합 및 영문 도치·중복 연타 교정",
+          "100% 로컬 오프라인 실행 (신경망 없음, 어절당 56.5µs 추론)",
+          "제로카피 mmap 4개 언어팩 (.opack: 한국어, 영어, 일본어, 중국어)",
+          "두벌식, 세벌식 390, 세벌식 최종, 영어 QWERTY, Colemak, Dvorak 지원",
+          "Electron/Chromium 앱 한글 조합 깨짐 및 창 전환 덮어쓰기 방지"
+        ],
+        "sameAs": [
+          "https://github.com/CREE1116/orot",
+          "https://cree-lab.pages.dev/projects/orot/"
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "오롯(Orot)은 입력한 내용을 외부 서버로 전송하나요?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "아니요. 오롯은 100% 로컬 오프라인에서 동작하는 순수 Rust 통계 엔진입니다. 사용자가 입력한 글이나 개인 학습 단어는 외부로 전송되지 않으며, 네트워크는 GitHub 릴리즈 업데이트 확인에만 사용됩니다."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "오롯 0.7.0은 어떤 오타를 교정하고 어떤 오타는 건드리지 않나요?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "한국어 두벌식에서는 밀린 Shift, 도치(순서 꼬임), 중복 연타(바운스), 깨진 자모 1키 누락, 조기 스페이스바 병합(안ㄴ ㅕㅇ→안녕)을 교정하고, 영어에서는 도치(keybaord→keyboard)와 중복 연타(heello→hello)만 교정합니다. 고유명사·신조어·코드 식별자 오탐을 막기 위해 완성형 인접키 치환과 영문 인접키 치환·누락은 기본 비활성화되어 있습니다."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "다른 한/영 자동 전환 입력기(Araso, Amu)와 비교해 정확도와 속도는 어떤가요?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "봉인 셋 x4(30,644건) 동일 조건 실측 기준 Orot 0.7.0(2팩)은 전체 평균 TrackMean 96.3%(Araso fixSlips 84.7%), 한영 혼합 97.5%(vs 75.8%), 오타 교정 78.2%(vs 32.7%), 코드·식별자 99.5%(vs 92.4%), 정상어 오탐 CleanFP 0.15%(vs 0.42%), 추론 지연시간 56.5µs/w(vs 822.2µs/w)를 기록했습니다. 단순 낱말·구절 전환에서는 Araso(99.6%/99.9%)가 Orot(99.1%/99.5%)보다 소폭 앞섭니다."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "지원하는 운영체제와 키보드 배열은 무엇인가요?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "macOS 13 이상(Apple Silicon·Intel 유니버설, Homebrew Cask 및 DMG), Windows 10/11(x64·ARM64 시험판), Linux Ubuntu 24.04/Debian 13(Fcitx5 .deb)을 지원합니다. 자판은 한국어 두벌식·세벌식 390·세벌식 최종과 영어 QWERTY·Colemak·Dvorak을 지원하며, macOS에서는 한국어·영어·일본어·중국어 .opack 언어팩을 기본 탑재합니다."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
   <script>
     (function () {
       var saved = null;
