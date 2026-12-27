@@ -58,15 +58,17 @@ Orot edits quietly only when confident, and leaves ambiguous text untouched.
 
 ### Accuracy
 
-| Category (%) | Orot 0.6.4 | Orot 0.6.3 | Araso (typo fix on) | Amu |
+| Category (%) | **Orot 0.7.0** | Orot 0.6.12 (`v16.1`) | Araso (`5cee732`, fixSlips) | Araso (`5cee732`, default) |
 | :--- | :---: | :---: | :---: | :---: |
-| Language switching | 99.1 | 97.9 | **99.7** | 96.8 |
-| Mixed Korean-English words | **97.1** | 88.9 | 69.0 | 68.5 |
-| Typo correction | **67.0** | 47.6 | 20.3 | 0.0 |
-| Code and identifiers | **99.3** | 59.3 | 77.5 | 78.3 |
-| Correct input left alone | **99.9** | 99.2 | 99.5 | 92.8 |
+| Word switching (`switch`) | 99.1 | 99.2 | **99.6** | **99.6** |
+| Mixed Korean-English (`mixed`) | **97.5** | **97.5** | 75.8 | 76.4 |
+| Typo correction (`typo`) | **78.2** | 75.7 | 32.7 | 0.0 |
+| Code and identifiers (`code`) | **99.5** | **99.5** | 92.4 | 92.4 |
+| Hard inputs (`hard`) | **96.7** | 95.8 | 78.2 | 70.3 |
+| Clean input guard (`guard`) | 99.7 | **99.8** | 99.3 | 99.4 |
+| **8-track mean (`TrackMean`)** | **96.3** | 95.9 | 84.7 | 79.7 |
 
-Measured on 30,644 cases from text never used in training. Araso is slightly better at plain switching. Conditions and the full table are in the [benchmark document](docs/BENCHMARK.md) (Korean).
+Measured on the held-out `x4` split (30,644 cases) under identical conditions. Araso edges ahead slightly on plain switching, while Orot leads on mixed KO/EN, typo correction, code/identifiers, hard inputs, clean false positives (`0.15%` vs `0.42%`), and latency (`56.5 µs/w` vs `822.2 µs/w`). Full tables separated by language and typo mechanism are in [docs/BENCHMARK_BAYES_MBR.md](docs/BENCHMARK_BAYES_MBR.md) (previous results in [docs/BENCHMARK.md](docs/BENCHMARK.md)).
 
 ---
 
