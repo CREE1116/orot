@@ -367,7 +367,13 @@ struct LanguagePane: View {
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30, height: 24)
                         .disabled(store.languages.count == Language.allCases.count)
                         .accessibilityLabel("언어팩 추가")
-                    Button { store.languages.removeAll { $0 == language } } label: {
+                    Button {
+                        guard store.languages.count > 1 else { return }
+                        let target = language
+                        let next = store.languages.filter { $0 != target }
+                        store.languages = next
+                        if let first = next.first { picked.language = first }
+                    } label: {
                         Image(systemName: "minus").frame(width: 30, height: 24).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).disabled(store.languages.count < 2).accessibilityLabel("언어팩 제거")
