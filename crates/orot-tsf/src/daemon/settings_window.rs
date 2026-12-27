@@ -175,8 +175,30 @@ const EDITS: [(usize, i32, i32, i32, &str); 3] = [
 
 /// 언어 목록의 너비
 const LANG_W: i32 = 190;
-const KOREAN: [&str; 2] = ["두벌식", "세벌식"];
-const ENGLISH: [&str; 1] = ["QWERTY"];
+const KOREAN: [&str; 3] = ["두벌식", "세벌식 최종", "세벌식 390"];
+const ENGLISH: [&str; 3] = ["QWERTY", "Colemak", "Dvorak"];
+const JAPANESE: [&str; 1] = ["로마자 (Mozc)"];
+const CHINESE: [&str; 1] = ["병음 (Rime-Ice)"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lang {
+    Ko,
+    En,
+    Ja,
+    Zh,
+}
+
+impl Lang {
+    const ALL: [Self; 4] = [Self::Ko, Self::En, Self::Ja, Self::Zh];
+    fn title(self) -> &'static str {
+        match self {
+            Self::Ko => "한국어",
+            Self::En => "영어",
+            Self::Ja => "일본어",
+            Self::Zh => "중국어",
+        }
+    }
+}
 const TOGGLE_KEYS: [(ToggleKey, &str); 3] = [
     (ToggleKey::DoubleTap, "한/영 2연타"),
     (ToggleKey::Ctrl, "Ctrl + 한/영"),
@@ -656,22 +678,40 @@ unsafe fn fill_list(hwnd: HWND, id: i32, rows: &[String]) {
     show(hwnd, empty, rows.is_empty());
 }
 
-fn languages(o: &Opts) -> Vec<Mode> {
-    o.only.map_or(vec![Mode::Korean, Mode::English], |m| vec![m])
+fn languages(o: &Opts) -> Vec<Lang> {
+    let mut out = Vec::with_capacity(4);
+    if o.only != Some(Mode::English) {
+        out.push(Lang::Ko);
+    }
+    if o.only != Some(Mode::Korean) {
+        out.push(Lang::En);
+    }
+    if o.ja_enabled {
+        out.push(Lang::Ja);
+    }
+    if o.zh_enabled {
+        out.push(Lang::Zh);
+    }
+    out
 }
 
 /// 왼쪽에서 고른 언어
-unsafe fn language(hwnd: HWND, o: &Opts) -> Mode {
+unsafe fn language(hwnd: HWND, o: &Opts) -> Lang {
     let list = languages(o);
     list[(send(hwnd, LANGS, LB_GETCURSEL, 0, 0).max(0) as usize).min(list.len() - 1)]
 }
 
 /// 고른 언어의 자판을 오른쪽에 보인다
 unsafe fn fill_layouts(hwnd: HWND, o: &Opts) {
-    let korean = language(hwnd, o) == Mode::Korean;
-    let rows: &[&str] = if korean { &KOREAN } else { &ENGLISH };
+    let lang = language(hwnd, o);
+    let (rows, sel): (&[&str], usize) = match lang {
+        Lang::Ko => (&KOREAN, (o.ko_layout as usize).min(KOREAN.len() - 1)),
+        Lang::En => (&ENGLISH, (o.en_layout as usize).min(ENGLISH.len() - 1)),
+        Lang::Ja => (&JAPANESE, 0),
+        Lang::Zh => (&CHINESE, 0),
+    };
     fill_list(hwnd, LAYOUTS, &rows.iter().map(|r| r.to_string()).collect::<Vec<_>>());
-    send(hwnd, LAYOUTS, LB_SETCURSEL, (korean && o.sebeolsik) as usize, 0);
+    send(hwnd, LAYOUTS, LB_SETCURSEL, sel, 0);
 }
 
 unsafe fn row_text(list: HWND, i: usize) -> Option<String> {
@@ -736,18 +776,22 @@ unsafe fn refresh(hwnd: HWND) {
     ] {
         send(hwnd, id, BM_SETCHECK, on as usize, 0);
     }
-    let langs = languages(&o).into_iter().map(|m| match m {
-        Mode::Korean => format!("한국어\t{}", KOREAN[o.sebeolsik as usize]),
-        Mode::English => format!("영어\t{}", ENGLISH[0]),
+    let active_langs = languages(&o);
+    let langs = active_langs.iter().map(|l| match l {
+        Lang::Ko => format!("한국어\t{}", KOREAN[(o.ko_layout as usize).min(KOREAN.len() - 1)]),
+        Lang::En => format!("영어\t{}", ENGLISH[(o.en_layout as usize).min(ENGLISH.len() - 1)]),
+        Lang::Ja => format!("일본어\t{}", JAPANESE[0]),
+        Lang::Zh => format!("중국어\t{}", CHINESE[0]),
     });
     fill_list(hwnd, LANGS, &langs.collect::<Vec<_>>());
     fill_layouts(hwnd, &o);
-    enable(hwnd, LANG_ADD, o.only.is_some());
-    enable(hwnd, LANG_REMOVE, o.only.is_none());
+    let multi = active_langs.len() > 1;
+    enable(hwnd, LANG_ADD, active_langs.len() < Lang::ALL.len());
+    enable(hwnd, LANG_REMOVE, multi);
     enable(hwnd, ESC_ENGLISH, o.only.is_none());
     enable(hwnd, AUTO_SWITCH, !o.manual_mode && o.only.is_none());
-    enable(hwnd, TYPO_FIX, !o.manual_mode && !o.sebeolsik);
-    enable(hwnd, CAPS_DOUBLE, !o.sebeolsik);
+    enable(hwnd, TYPO_FIX, !o.manual_mode && !o.is_sebeolsik());
+    enable(hwnd, CAPS_DOUBLE, !o.is_sebeolsik());
     enable(hwnd, DOUBLE_TAP, o.toggle_key == ToggleKey::DoubleTap);
     let key = TOGGLE_KEYS.iter().find(|(k, _)| *k == o.toggle_key).unwrap_or(&TOGGLE_KEYS[0]).1;
     let speed = format!("{}ms", o.double_tap_ms);
@@ -835,19 +879,43 @@ unsafe fn on_command(hwnd: HWND, id: i32, code: u32) {
             return;
         }
         (LAYOUTS, LBN_SELCHANGE) => {
-            let i = send(hwnd, id, LB_GETCURSEL, 0, 0);
-            if language(hwnd, &d.config().opts) == Mode::Korean {
-                d.update(|c| c.opts.sebeolsik = i == 1);
+            let i = send(hwnd, id, LB_GETCURSEL, 0, 0).max(0) as u8;
+            match language(hwnd, &d.config().opts) {
+                Lang::Ko => d.update(|c| c.opts.ko_layout = i.min((KOREAN.len() - 1) as u8)),
+                Lang::En => d.update(|c| c.opts.en_layout = i.min((ENGLISH.len() - 1) as u8)),
+                Lang::Ja | Lang::Zh => {}
             }
             // 목록이 알리는 중에 그 목록을 다시 채우지 않는다
             let _ = PostMessageW(hwnd, WM_UPDATE_CHANGED, WPARAM(0), LPARAM(0));
             return;
         }
-        // shortcut: 언어가 둘뿐이라 추가는 빠진 하나를 넣는다. 셋이 되면 목록에서 고르게 한다
-        (LANG_ADD, BN_CLICKED) => d.update(|c| c.opts.only = None),
+        (LANG_ADD, BN_CLICKED) => {
+            let active = languages(&d.config().opts);
+            let avail: Vec<Lang> = Lang::ALL.into_iter().filter(|l| !active.contains(l)).collect();
+            let chosen = if avail.len() == 1 {
+                Some(avail[0])
+            } else {
+                pick(hwnd, id, avail.iter().map(|l| l.title())).map(|i| avail[i])
+            };
+            let Some(add) = chosen else { return };
+            d.update(|c| match add {
+                Lang::Ko | Lang::En => c.opts.only = None,
+                Lang::Ja => c.opts.ja_enabled = true,
+                Lang::Zh => c.opts.zh_enabled = true,
+            });
+        }
         (LANG_REMOVE, BN_CLICKED) => {
-            let removed = language(hwnd, &d.config().opts);
-            d.update(|c| c.opts.only = Some(removed.toggle()));
+            let opts = d.config().opts;
+            if languages(&opts).len() < 2 {
+                return;
+            }
+            let removed = language(hwnd, &opts);
+            d.update(|c| match removed {
+                Lang::Ko => c.opts.only = Some(Mode::English),
+                Lang::En => c.opts.only = Some(Mode::Korean),
+                Lang::Ja => c.opts.ja_enabled = false,
+                Lang::Zh => c.opts.zh_enabled = false,
+            });
         }
         (TOGGLE_KEY, BN_CLICKED) => {
             let Some(i) = pick(hwnd, id, TOGGLE_KEYS.map(|k| k.1)) else { return };

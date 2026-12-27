@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(fcitx5-orot VERSION 0.7.0 LANGUAGES C CXX)
+project(fcitx5-orot VERSION 0.7.1 LANGUAGES C CXX)
 
 find_package(ECM REQUIRED 1.0.0)
 set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH} ${CMAKE_MODULE_PATH})
@@ -19,7 +19,8 @@ add_library(orot MODULE orot.cpp)
 add_dependencies(orot orot_ffi)
 target_include_directories(orot PRIVATE "${REPO}/crates/orot-ffi/include")
 target_compile_definitions(orot PRIVATE
-    OROT_MODEL="${CMAKE_INSTALL_FULL_DATADIR}/orot/model.orot")
+    OROT_MODEL="${CMAKE_INSTALL_FULL_DATADIR}/orot/model.orot"
+    OROT_PACKS="${CMAKE_INSTALL_FULL_DATADIR}/orot/packs")
 target_link_libraries(orot PRIVATE Fcitx5::Core Fcitx5::Config "${OROT_LIB}" pthread dl m)
 target_link_options(orot PRIVATE -Wl,--exclude-libs,ALL)
 
@@ -28,6 +29,12 @@ install(TARGETS orot DESTINATION "${CMAKE_INSTALL_LIBDIR}/fcitx5")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/orot-addon.conf" RENAME orot.conf DESTINATION "${FCITX_INSTALL_PKGDATADIR}/addon")
 install(FILES orot.conf DESTINATION "${FCITX_INSTALL_PKGDATADIR}/inputmethod")
 install(FILES "${REPO}/models/model.orot" DESTINATION "${CMAKE_INSTALL_DATADIR}/orot")
+install(FILES
+    "${REPO}/models/packs/ko.opack"
+    "${REPO}/models/packs/en.opack"
+    "${REPO}/models/packs/ja.opack"
+    "${REPO}/models/packs/zh.opack"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/orot/packs")
 
 option(ENABLE_TEST "Build tests (needs the fcitx5 test frontend)" OFF)
 if (ENABLE_TEST)
@@ -41,6 +48,9 @@ if (ENABLE_TEST)
     configure_file("${CMAKE_CURRENT_BINARY_DIR}/orot-addon.conf" "${DATA}/addon/orot.conf" COPYONLY)
     configure_file(orot.conf "${DATA}/inputmethod/orot.conf" COPYONLY)
     configure_file("${REPO}/models/model.orot" "${CMAKE_CURRENT_BINARY_DIR}/home-model/orot/model.orot" COPYONLY)
+    foreach(pack ko en ja zh)
+        configure_file("${REPO}/models/packs/${pack}.opack" "${CMAKE_CURRENT_BINARY_DIR}/home-model/orot/packs/${pack}.opack" COPYONLY)
+    endforeach()
     # 깨진 모델: 모델 없이도 두벌식과 한/영 전환은 되어야 한다
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/home-broken/orot/model.orot" "OROT3BIN")
     add_test(NAME with_model COMMAND testorot model)

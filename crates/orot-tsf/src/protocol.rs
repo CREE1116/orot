@@ -3,7 +3,7 @@
 //! 조합 상태와 한/영 모드는 DLL(앱 프로세스) 안에만 있다. 데몬은 단어가 끝날 때 모델의 조언만 돌려주므로,
 //! 데몬이 죽거나 멈춰도 잃을 상태가 없다.
 
-use orot_core::{AppProfile, KeyStroke, Mode, PrevWord, Suggestion, SuggestionReason};
+use orot_core::{AppProfile, EnLayout, KeyStroke, Layout, Mode, PrevWord, Suggestion, SuggestionReason};
 
 /// 요청·응답 1건의 최대 크기. 파이프 버퍼와 같아 한 번의 write/read로 끝난다.
 pub const MAX_MSG: usize = 4096;
@@ -31,9 +31,15 @@ pub struct Opts {
     /// 이 앱은 영문 모드에서 자동 전환을 하지 않는다. 앱 이름을 보낸 `Hello`의 응답에서만 뜻이 있다.
     pub excluded: bool,
     pub learn_words: bool,
-    /// 두벌식 대신 세벌식 최종
-    pub sebeolsik: bool,
-    /// 쓰는 언어가 하나뿐이면 그 언어
+    /// 한국어 자판: 0 두벌식, 1 세벌식 최종, 2 세벌식 390
+    pub ko_layout: u8,
+    /// 영문 자판: 0 QWERTY, 1 Colemak, 2 Dvorak
+    pub en_layout: u8,
+    /// 일본어(.opack) 활성화 여부
+    pub ja_enabled: bool,
+    /// 중국어(.opack) 활성화 여부
+    pub zh_enabled: bool,
+    /// 쓰는 언어(한/영)가 하나뿐이면 그 언어
     pub only: Option<Mode>,
 }
 
@@ -49,7 +55,10 @@ impl Default for Opts {
             double_tap_ms: 320,
             excluded: false,
             learn_words: true,
-            sebeolsik: false,
+            ko_layout: 0,
+            en_layout: 0,
+            ja_enabled: false,
+            zh_enabled: false,
             only: None,
         }
     }
@@ -64,21 +73,37 @@ impl Opts {
         !self.manual_mode && self.typo_fix
     }
 
-    fn to_bits(self) -> u32 {
-        self.manual_mode as u32
-            | (self.auto_switch as u32) << 1
-            | (self.typo_fix as u32) << 2
-            | (self.esc_to_english as u32) << 3
-            | (self.caps_double as u32) << 4
-            | (self.excluded as u32) << 5
-            | (self.toggle_key as u32) << 6
-            | (self.double_tap_ms as u32) << 8
-            | (self.learn_words as u32) << 24
-            | (self.sebeolsik as u32) << 25
-            | self.only.map_or(0, |m| if m == Mode::Korean { 1 } else { 2 }) << 26
+    pub fn is_sebeolsik(&self) -> bool {
+        self.ko_layout != 0
     }
 
-    fn from_bits(b: u32) -> Self {
+    pub fn layout(&self) -> Layout {
+        Layout::from_u8(self.ko_layout)
+    }
+
+    pub fn en_layout_enum(&self) -> EnLayout {
+        EnLayout::from_u8(self.en_layout)
+    }
+
+    fn to_bits(self) -> u64 {
+        self.manual_mode as u64
+            | (self.auto_switch as u64) << 1
+            | (self.typo_fix as u64) << 2
+            | (self.esc_to_english as u64) << 3
+            | (self.caps_double as u64) << 4
+            | (self.excluded as u64) << 5
+            | (self.toggle_key as u64) << 6
+            | (self.double_tap_ms as u64) << 8
+            | (self.learn_words as u64) << 24
+            | ((self.ko_layout & 1) as u64) << 25
+            | self.only.map_or(0u64, |m| if m == Mode::Korean { 1 } else { 2 }) << 26
+            | (((self.ko_layout >> 1) & 1) as u64) << 28
+            | ((self.en_layout & 3) as u64) << 29
+            | (self.ja_enabled as u64) << 31
+            | (self.zh_enabled as u64) << 32
+    }
+
+    fn from_bits(b: u64) -> Self {
         Self {
             manual_mode: b & 1 != 0,
             auto_switch: b & 2 != 0,
@@ -93,13 +118,16 @@ impl Opts {
             },
             double_tap_ms: (b >> 8) as u16,
             // 이전 버전 데몬은 이 비트를 켜지 않으므로 모르는 요청을 받지 않는다
-            learn_words: b & 1 << 24 != 0,
-            sebeolsik: b & 1 << 25 != 0,
-            only: match b >> 26 & 3 {
+            learn_words: b & (1 << 24) != 0,
+            ko_layout: (((b >> 25) & 1) | (((b >> 28) & 1) << 1)) as u8,
+            only: match (b >> 26) & 3 {
                 1 => Some(Mode::Korean),
                 2 => Some(Mode::English),
                 _ => None,
             },
+            en_layout: ((b >> 29) & 3) as u8,
+            ja_enabled: (b >> 31) & 1 != 0,
+            zh_enabled: (b >> 32) & 1 != 0,
         }
     }
 }
@@ -459,7 +487,10 @@ mod tests {
                     typo_fix: false,
                     toggle_key: ToggleKey::Ctrl,
                     double_tap_ms: 600,
-                    sebeolsik: true,
+                    ko_layout: 2,
+                    en_layout: 1,
+                    ja_enabled: true,
+                    zh_enabled: true,
                     only: Some(Mode::English),
                     excluded: true,
                     ..Opts::default()

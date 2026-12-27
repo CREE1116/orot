@@ -1,6 +1,6 @@
 ; 오롯(Orot) Windows TSF IME Inno Setup 설치 스크립트
 #define AppName "오롯 (Orot)"
-#define AppVersion "0.7.0"
+#define AppVersion "0.7.1"
 #define AppPublisher "Orot"
 #define AppURL "https://cree1116.github.io/orot/"
 
@@ -45,6 +45,7 @@ Source: "..\target\i686-pc-windows-msvc\release\orot_tsf.dll"; DestDir: "{app}\x
 Source: "..\target\release\orot-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace; Check: not IsArm64
 Source: "..\target\arm64\orot-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace; Check: IsArm64
 Source: "..\models\model.orot"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\models\packs\*.opack"; DestDir: "{app}\packs"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\오롯 설정"; Filename: "{app}\orot-daemon.exe"; Parameters: "--settings"; IconFilename: "{app}\Orot.ico"

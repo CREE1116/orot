@@ -2,7 +2,7 @@
 
 use crate::protocol::{decode_response, encode_request, Opts, Request, Response, ToggleKey, MAX_MSG};
 use orot_core::{
-    Advisor, AdvisorContext, AppProfile, EngineOutput, Feedback, KeyEvent, KeyStroke, Layout, Mode, OrotEngine, Suggestion,
+    Advisor, AdvisorContext, AppProfile, EngineOutput, Feedback, KeyEvent, KeyStroke, Mode, OrotEngine, Suggestion,
 };
 use std::time::{Duration, Instant};
 
@@ -235,8 +235,10 @@ impl Client {
         self.engine.set_esc_to_english(esc);
         // 조합 중이면 다음 낱말부터 바꾼다
         if !self.engine.is_composing() {
-            self.engine.set_layout(Layout::from_u8(self.opts().sebeolsik as u8));
-            self.engine.set_only(self.opts().only);
+            let opts = self.opts();
+            self.engine.set_layout(opts.layout());
+            self.engine.set_en_layout(opts.en_layout_enum());
+            self.engine.set_only(opts.only);
         }
     }
 
@@ -441,7 +443,7 @@ mod tests {
     #[test]
     fn a_word_after_a_pause_starts_with_current_settings() {
         fn call(_: &str) -> Option<String> {
-            let opts = Opts { sebeolsik: true, ..Opts::default() };
+            let opts = Opts { ko_layout: 1, ..Opts::default() };
             Some(crate::protocol::encode_response(&Response { opts, ..Response::default() }))
         }
         let mut c = Client::new(call);

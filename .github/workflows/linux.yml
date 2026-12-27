@@ -10,6 +10,7 @@ on:
       - "crates/orot-ffi/**"
       - "linux/**"
       - "models/model.orot"
+      - "models/packs/**"
       - ".github/workflows/linux.yml"
   pull_request:
     paths: *paths

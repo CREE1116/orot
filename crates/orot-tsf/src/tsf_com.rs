@@ -616,7 +616,7 @@ impl OrotTextService {
             let mut client = self.client.borrow_mut();
             let opts = client.opts();
             let korean = client.engine().mode() == Mode::Korean;
-            map_windows_key(vk, lparam.0, shift, caps, korean, opts.caps_double, translated, opts.sebeolsik)
+            map_windows_key(vk, lparam.0, shift, caps, korean, opts.caps_double, translated, opts.is_sebeolsik())
                 .map(|e| client.engine().resolve(e))
         }
     }

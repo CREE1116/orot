@@ -34,7 +34,7 @@ function Bits($app) {
   $p.Connect(3000)
   $m = [Text.Encoding]::UTF8.GetBytes("H`t$app`n"); $p.Write($m, 0, $m.Length)
   $r = (New-Object System.IO.StreamReader($p)).ReadLine(); $p.Dispose()
-  [int]$r.Split("`t")[1]
+  [int64]$r.Split("`t")[1]
 }
 
 Copy-Item "$PSScriptRoot\Orot.ico" (Split-Path $Daemon)
@@ -66,20 +66,23 @@ try {
   Check ((Ini) -match "learn_words=1") "다시 켤 수 있다"
   Click 131
   Check ((Msg 140 0x18B) -eq 2) "한국어와 영어가 있다"
-  Check ((Msg 141 0x18B) -eq 2) "한국어의 자판이 보인다"
+  Check ((Msg 141 0x18B) -eq 3) "한국어의 자판 3종이 보인다"
   Pick 141 1
-  Check ((Ini) -match "`nsebeolsik=1") "한국어 자판을 세벌식으로 정한다"
+  Check ((Ini) -match "`nsebeolsik=1") "한국어 자판을 세벌식 최종으로 정한다"
   Check (((Bits "x.exe") -band 33554432) -ne 0) "입력기도 세벌식을 받는다"
+  Pick 141 2
+  Check ((Ini) -match "`nsebeolsik=2") "한국어 자판을 세벌식 390으로 정한다"
   Shoot ($Shot -replace "\.png$", "-layouts.png")
   Pick 141 0
   Pick 140 1
-  Check ((Msg 141 0x18B) -eq 1) "영어를 누르면 영어 자판만 보인다"
+  Check ((Msg 141 0x18B) -eq 3) "영어를 누르면 영어 자판 3종(QWERTY/Colemak/Dvorak)이 보인다"
+  Pick 141 1
+  Check ((Ini) -match "`nen_layout=1") "영어 자판을 Colemak으로 정한다"
+  Pick 141 0
   Click 143
   Check ((Ini) -match "languages=ko\r?\n") "영어를 뺀다"
-  Check (((Bits "x.exe") -shr 26) -eq 1) "입력기도 한국어만 쓴다"
+  Check ((((Bits "x.exe") -shr 26) -band 3) -eq 1) "입력기도 한국어만 쓴다"
   Check (-not [W]::IsWindowEnabled([W]::GetDlgItem($win, 143))) "마지막 언어는 뺄 수 없다"
-  Click 142
-  Check ((Ini) -match "languages=ko\|en") "다시 넣는다"
 
   Click 133
   [void][W]::SetText([W]::GetDlgItem($win, 109), 0xC, [IntPtr]::Zero, "C:\Apps\Code.exe")

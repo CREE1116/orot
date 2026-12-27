@@ -56,7 +56,14 @@ FCITX_CONFIGURATION(
                             "수동 모드 (한/영 키 2연타로 전환)", false};
     Option<bool> autoSwitch{this, "AutoSwitch", "자동 한/영 전환", true};
     Option<bool> typoFix{this, "TypoFix", "두벌식 오타 교정", true};
-    Option<bool> sebeolsik{this, "Sebeolsik", "한국어 자판을 세벌식으로", false};
+    Option<bool> sebeolsik{this, "Sebeolsik", "한국어 자판을 세벌식 최종으로", false};
+    Option<bool> sebeolsik390{this, "Sebeolsik390", "한국어 자판을 세벌식 390으로", false};
+    Option<std::string> englishLayout{this, "EnglishLayout",
+                                      "영문 자판 (qwerty / colemak / dvorak)", "qwerty"};
+    Option<bool> japanese{this, "Japanese", "일본어 로마자 자동 변환 (ja.opack)", false};
+    Option<bool> japaneseEnParticle{this, "JapaneseEnParticle",
+                                    "영문 + 일본어 조사 (APIで / PRを)", true};
+    Option<bool> chinese{this, "Chinese", "중국어 병음 자동 변환 (zh.opack)", false};
     Option<bool> learnWords{this, "LearnWords",
                             "자주 쓰는 말 배우기 (이 컴퓨터에만 저장)", true};
     Option<bool> escToEnglish{this, "EscToEnglish", "ESC로 영문 전환", true};
@@ -103,10 +110,17 @@ class OrotEngine final : public InputMethodEngineV2 {
 public:
     explicit OrotEngine(Instance *instance)
         : instance_(instance), personal_(userDir() / "personal.tsv") {
-        // 사용자가 넣은 모델 → 설치된 모델 → 모델 없음 순서. 없어도 입력은 된다.
-        const auto user = userDir() / "model.orot";
-        if (orot_engine_reload_model(engine_.get(), user.c_str()) != 0 &&
-            orot_engine_reload_model(engine_.get(), OROT_MODEL) != 0) {
+        // 사용자가 넣은 언어팩 → 설치된 언어팩 → 사용자 model.orot → 설치된 model.orot 순서.
+        const auto userPacks = userDir() / "packs";
+        const auto userModel = userDir() / "model.orot";
+        const bool loaded =
+            (std::filesystem::is_directory(userPacks) &&
+             orot_engine_reload_model(engine_.get(), userPacks.c_str()) == 0) ||
+            (std::filesystem::is_directory(OROT_PACKS) &&
+             orot_engine_reload_model(engine_.get(), OROT_PACKS) == 0) ||
+            orot_engine_reload_model(engine_.get(), userModel.c_str()) == 0 ||
+            orot_engine_reload_model(engine_.get(), OROT_MODEL) == 0;
+        if (!loaded) {
             FCITX_WARN() << "Orot: no usable model, typing without it";
         }
         orot_engine_load_personal(engine_.get(), personal_.c_str());
@@ -212,6 +226,7 @@ private:
     };
 
     bool korean() const { return orot_engine_get_mode(engine_.get()) == OROT_MODE_KOREAN; }
+    bool isSebeolsik() const { return *config_.sebeolsik || *config_.sebeolsik390; }
     std::string modeLabel() const { return korean() ? "한" : "A"; }
 
     void applyConfig() {
@@ -219,7 +234,18 @@ private:
         orot_engine_set_ml_options(engine_.get(), !manual && *config_.autoSwitch,
                                    !manual && *config_.typoFix, false);
         orot_engine_set_learning(engine_.get(), *config_.learnWords);
-        orot_engine_set_layout(engine_.get(), *config_.sebeolsik ? 1 : 0);
+        const uint8_t koLayout = *config_.sebeolsik390 ? 2 : (*config_.sebeolsik ? 1 : 0);
+        orot_engine_set_layout(engine_.get(), koLayout);
+        std::string en = *config_.englishLayout;
+        std::transform(en.begin(), en.end(), en.begin(),
+                       [](unsigned char c) { return std::tolower(c); });
+        const uint8_t enLayout = (en == "colemak") ? 1 : (en == "dvorak" ? 2 : 0);
+        orot_engine_set_en_layout(engine_.get(), enLayout);
+        orot_engine_set_ja_options(engine_.get(), *config_.japanese,
+                                   !manual && *config_.autoSwitch,
+                                   !manual && *config_.japaneseEnParticle);
+        orot_engine_set_zh_options(engine_.get(), *config_.chinese,
+                                   !manual && *config_.autoSwitch);
         orot_engine_set_esc_to_english(engine_.get(), *config_.escToEnglish);
     }
 
@@ -252,7 +278,7 @@ private:
             const uint32_t lower = Key::keySymToUnicode(sym) | 0x20;
             return press(ic, OROT_KEY_LETTER, lower,
                          shift || (key.states().test(KeyState::CapsLock) &&
-                                  !(*config_.sebeolsik && korean())));
+                                  !(isSebeolsik() && korean())));
         }
         if (*config_.backtickInKorean && korean() &&
             (sym == FcitxKey_grave || sym == FcitxKey_asciitilde)) {
@@ -279,7 +305,7 @@ private:
         const uint32_t ch = Key::keySymToUnicode(sym);
         if (ch >= 0x21 && ch != 0x7f) {
             // 숫자 키패드는 세벌식에서도 숫자다
-            const bool pad = *config_.sebeolsik && key.isKeyPad();
+            const bool pad = isSebeolsik() && key.isKeyPad();
             return press(ic, pad ? OROT_KEY_FORCED_PUNCT : OROT_KEY_PUNCT, ch);
         }
         needsContext_ = true;

@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use orot_advisor::{Model, ModelAdvisor};
-use orot_core::{Advisor, AdvisorContext, Feedback, Layout, Mode, Suggestion, SuggestionReason};
+use orot_core::{Advisor, AdvisorContext, Feedback, Mode, Suggestion, SuggestionReason};
 use orot_tsf::protocol::{decode_request, encode_response, Opts, Request, Response, ToggleKey};
 
 /// 사용자 설정 (`%APPDATA%\Orot\config.ini`). 설정 창, 트레이, 단축키가 함께 바꾼다.
@@ -44,13 +44,41 @@ impl Config {
                 "manual_mode" => c.opts.manual_mode = on,
                 "auto_switch" => c.opts.auto_switch = on,
                 "typo_fix" => c.opts.typo_fix = on,
-                "sebeolsik" => c.opts.sebeolsik = on,
+                "sebeolsik" => {
+                    c.opts.ko_layout = match v {
+                        "2" | "390" => 2,
+                        "1" | "true" | "TRUE" => 1,
+                        _ => 0,
+                    };
+                }
+                "en_layout" => {
+                    c.opts.en_layout = match v {
+                        "1" | "colemak" => 1,
+                        "2" | "dvorak" => 2,
+                        _ => 0,
+                    };
+                }
                 "languages" => {
-                    c.opts.only = match v {
-                        "ko" => Some(Mode::Korean),
-                        "en" => Some(Mode::English),
-                        _ => None,
+                    let mut ko = false;
+                    let mut en = false;
+                    let mut ja = false;
+                    let mut zh = false;
+                    for tok in v.split(['|', ',']).map(str::trim) {
+                        match tok {
+                            "ko" => ko = true,
+                            "en" => en = true,
+                            "ja" => ja = true,
+                            "zh" => zh = true,
+                            _ => {}
+                        }
                     }
+                    c.opts.only = match (ko, en) {
+                        (true, false) => Some(Mode::Korean),
+                        (false, true) => Some(Mode::English),
+                        _ => None,
+                    };
+                    c.opts.ja_enabled = ja;
+                    c.opts.zh_enabled = zh;
                 }
                 "learn_words" => c.opts.learn_words = on,
                 "esc_to_english" => c.opts.esc_to_english = on,
@@ -76,18 +104,28 @@ impl Config {
 
     fn to_ini(&self) -> String {
         let o = &self.opts;
+        let mut langs = Vec::with_capacity(4);
+        if o.only != Some(Mode::English) {
+            langs.push("ko");
+        }
+        if o.only != Some(Mode::Korean) {
+            langs.push("en");
+        }
+        if o.ja_enabled {
+            langs.push("ja");
+        }
+        if o.zh_enabled {
+            langs.push("zh");
+        }
         format!(
-            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nlearn_words={}\nlanguages={}\nsebeolsik={}\nesc_to_english={}\ncaps_double={}\ntoggle_key={}\ndouble_tap_ms={}\nexcluded={}\n",
+            "manual_mode={}\nauto_switch={}\ntypo_fix={}\nlearn_words={}\nlanguages={}\nsebeolsik={}\nen_layout={}\nesc_to_english={}\ncaps_double={}\ntoggle_key={}\ndouble_tap_ms={}\nexcluded={}\n",
             u8::from(o.manual_mode),
             u8::from(o.auto_switch),
             u8::from(o.typo_fix),
             u8::from(o.learn_words),
-            match o.only {
-                Some(Mode::Korean) => "ko",
-                Some(Mode::English) => "en",
-                None => "ko|en",
-            },
-            u8::from(o.sebeolsik),
+            langs.join("|"),
+            o.ko_layout,
+            o.en_layout,
             u8::from(o.esc_to_english),
             u8::from(o.caps_double),
             match o.toggle_key {
@@ -368,17 +406,28 @@ impl Daemon {
         let mut adv = self.advisor();
         adv.auto_switch = opts.auto();
         adv.typo_fix = opts.typo();
-        adv.set_layout(Layout::from_u8(opts.sebeolsik as u8));
+        adv.set_layout(opts.layout());
         if let Some(m) = adv.model.as_mut() {
             m.set_learning(opts.learn_words);
+            m.set_ja_options(opts.ja_enabled, opts.auto(), opts.auto());
+            m.set_zh_options(opts.zh_enabled, opts.auto());
         }
         adv
     }
 }
 
-/// 설치본과 내려받은 모델 중 새 버전을 고른다. 한쪽이 깨졌으면 다른 쪽을 쓴다.
+/// 설치본(`packs/` 디렉터리 또는 `model.orot`)과 내려받은 모델 중 새 버전을 고른다. 한쪽이 깨졌으면 다른 쪽을 쓴다.
 fn load_newest_model(installed: &Path, downloaded: Option<&Path>) -> Option<Model> {
-    let base = Model::load_from_path(installed).ok();
+    let base_path = if installed.is_file() {
+        let sibling_packs = installed.parent().map(|d| d.join("packs"));
+        match sibling_packs {
+            Some(p) if p.join("ko.opack").is_file() && p.join("en.opack").is_file() => p,
+            _ => installed.to_path_buf(),
+        }
+    } else {
+        installed.to_path_buf()
+    };
+    let base = Model::load_from_path(&base_path).ok();
     let user = downloaded.and_then(|p| Model::load_from_path(p).ok());
     match (base, user) {
         (Some(b), Some(u)) => Some(if is_newer_version(u.version(), b.version()) { u } else { b }),
@@ -831,7 +880,15 @@ fn main() {
     let installed = arg.filter(|a| a != "--settings").map(PathBuf::from).unwrap_or_else(|| {
         std::env::current_exe()
             .ok()
-            .and_then(|exe| Some(exe.parent()?.join("model.orot")))
+            .and_then(|exe| {
+                let dir = exe.parent()?;
+                let packs = dir.join("packs");
+                if packs.join("ko.opack").is_file() && packs.join("en.opack").is_file() {
+                    Some(packs)
+                } else {
+                    Some(dir.join("model.orot"))
+                }
+            })
             .unwrap_or_else(|| "model.orot".into())
     });
     let user_dir = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Orot"));
@@ -956,7 +1013,7 @@ mod tests {
         assert!(b.import(&file) && b.import(&file));
         assert_eq!(b.learned_words().len(), 2);
         assert!(b.learned_words().contains(&format!("ㅈㅅ\t{SNIPPET_MARK}죄송합니다")));
-        assert!(b.config().opts.sebeolsik);
+        assert_eq!(b.config().opts.ko_layout, 1);
         assert_eq!(b.config().excluded, ["code.exe", "vim.exe"]);
         b.remove_snippet("ㅈㅅ");
         assert_eq!(b.learned_words().len(), 1);
@@ -1014,7 +1071,7 @@ mod tests {
                 caps_double: false,
                 toggle_key: ToggleKey::Ctrl,
                 double_tap_ms: 450,
-                sebeolsik: true,
+                ko_layout: 1,
                 ..Opts::default()
             },
             excluded: vec!["code.exe".into(), "카카오톡.exe".into()],
