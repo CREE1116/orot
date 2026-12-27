@@ -21,7 +21,7 @@ final class UpdateChecker: NSObject, UNUserNotificationCenterDelegate {
     private override init() {}
 
     var currentAppVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.12"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.7.0"
     }
 
     func start() {
