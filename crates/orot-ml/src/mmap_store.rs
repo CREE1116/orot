@@ -26,6 +26,10 @@ pub const SEC_EN_GRAMS: usize = 2;
 pub const SEC_KO_VOCAB: usize = 3;
 pub const SEC_EN_VOCAB: usize = 4;
 pub const SEC_SYLL: usize = 5;
+/// Bayes-MBR v5 확장 섹션 (기존 OROT3 헤더의 빈 슬롯 6..8 사용 — 구버전 파일과 100% 하위 호환)
+pub const SEC_BAYES: usize = 6;
+pub const SEC_KO_CLASS: usize = 7;
+pub const SEC_CTX_LM: usize = 8;
 
 /// 읽기 전용 메모리 매핑 또는 소유 바이트 버퍼.
 pub enum MappedBuf {
@@ -353,6 +357,11 @@ fn spread(h: u64) -> u64 {
 }
 
 impl VocabTable {
+    #[inline]
+    pub fn bytes(&self) -> &[u8] {
+        &self.buf.as_slice()[self.starts - 4..self.end]
+    }
+
     pub fn from_mapped(buf: Arc<MappedBuf>, offset: usize, len: usize) -> io::Result<Self> {
         let data = buf.as_slice().get(..offset + len).ok_or_else(|| invalid("vocab"))?;
         let (bits, starts, end) = (u32_at(data, offset) as u32, offset + 4, data.len());

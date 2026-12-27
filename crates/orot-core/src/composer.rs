@@ -349,6 +349,30 @@ impl HangulComposer {
 
     fn push_consonant(&mut self, c: u8) {
         let Some(mut cur) = self.active else {
+            // 뒷 음절을 ⌫로 지워 `active`가 비었을 때, 직전 확정 음절(`done` 끝)에 받침으로 붙을 수 있으면 다시 열어 결합한다.
+            // 예: `토악` -> ⌫×3 (`토`) -> `ㅇ` => `통` (이어서 `ㅏ`를 치면 자동으로 `토아`로 분리됨)
+            if let Some(&prev) = self.done.last() {
+                if ('가'..='힣').contains(&prev) {
+                    let code = (prev as u32) - 0xAC00;
+                    let cho = (code / 588) as u8;
+                    let jung = ((code % 588) / 28) as u8;
+                    let jong = (code % 28) as u8;
+                    let new_jong = if jong == 0 {
+                        cho_to_jong(c)
+                    } else {
+                        combine_jong(jong, c)
+                    };
+                    if let Some(j) = new_jong {
+                        self.done.pop();
+                        self.active = Some(Syllable {
+                            cho: Some(cho),
+                            jung: Some(jung),
+                            jong: j,
+                        });
+                        return;
+                    }
+                }
+            }
             self.active = Some(Syllable {
                 cho: Some(c),
                 jung: None,
@@ -576,6 +600,26 @@ mod tests {
         assert_eq!(c.text(), "ㄱ");
         c.backspace();
         assert_eq!(c.text(), "");
+    }
+
+    #[test]
+    fn reattaches_jongseong_after_deleting_trailing_syllable() {
+        let mut c = HangulComposer::new();
+        for ch in ['x', 'h', 'd', 'k', 'r'] {
+            c.push(KeyStroke::new(ch, false));
+        }
+        assert_eq!(c.text(), "토악");
+        assert!(c.backspace());
+        assert_eq!(c.text(), "토아");
+        assert!(c.backspace());
+        assert_eq!(c.text(), "토ㅇ");
+        assert!(c.backspace());
+        assert_eq!(c.text(), "토");
+        // 이제 `ㅇ`을 치면 `토ㅇ`이 아니라 `통`으로 붙고, 이어서 `ㅏ`를 치면 `토아`로 분리된다
+        c.push(KeyStroke::new('d', false));
+        assert_eq!(c.text(), "통");
+        c.push(KeyStroke::new('k', false));
+        assert_eq!(c.text(), "토아");
     }
 
     #[test]

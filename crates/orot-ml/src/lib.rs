@@ -1,20 +1,31 @@
 pub mod channel;
+pub mod context_lm;
 pub mod decoder;
 pub mod hangul;
+pub mod ja_pack;
+pub mod key_channel;
 pub mod lang_pack;
 pub mod mmap_store;
+pub mod opack;
 pub mod personal;
+pub mod pinyin;
+pub mod romaji;
 pub mod syllable;
 pub mod types;
 pub mod v6;
+pub mod zh_pack;
 
+pub use context_lm::ContextLm;
 pub use decoder::OrotAdvisor;
+pub use ja_pack::JaPack;
 pub use lang_pack::{ComposerKind, LangPack};
+pub use opack::{MmapLangPack, OpackFile, PackDescriptor};
+pub use zh_pack::ZhPack;
 pub use types::{
     Advisor, AdvisorContext, AppProfile, Feedback, KeyStroke, Mode, PrevWord, ScoreBreakdown,
     Suggestion, SuggestionReason,
 };
-pub use v6::{SegKind, V6Decoder};
+pub use v6::{DecodeMode, MbrConfig, SegKind, V6Decoder};
 
 #[cfg(test)]
 mod tests {

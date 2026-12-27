@@ -167,6 +167,8 @@ impl V6Decoder {
 
     pub(super) fn forget_recent(&mut self) {
         self.recent.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
+        self.recent_unpen.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
+        self.recent_bayes.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     /// 조사를 떼고 남을 수 있는 앞부분들 (제도는 → 제|도는, 제도|는)

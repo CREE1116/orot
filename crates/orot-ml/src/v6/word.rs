@@ -297,6 +297,14 @@ impl V6Decoder {
 
     /// 어절 하나의 모든 해석 (문맥 없이). 같은 글자가 되는 해석은 점수가 높은 것만 남긴다.
     pub fn word_hyps(&self, keys: &str, w: &Feats) -> Vec<Hyp> {
+        self.word_hyps_opt(keys, w, CHANGE_COST)
+    }
+
+    pub fn word_hyps_unpenalized(&self, keys: &str, w: &Feats) -> Vec<Hyp> {
+        self.word_hyps_opt(keys, w, 0.0)
+    }
+
+    fn word_hyps_opt(&self, keys: &str, w: &Feats, change_cost: f32) -> Vec<Hyp> {
         let mut out: FastMap<String, Hyp> = FastMap::default();
         if keys.is_empty() || keys.len() > MAX_KEYS || !keys.is_ascii() {
             return Vec::new();
@@ -346,7 +354,7 @@ impl V6Decoder {
                 }
             }
             let start = if first_ko { Mode::Korean } else { Mode::English };
-            let score = feats.iter().zip(w).map(|(a, b)| a * b).sum::<f32>() - if touched.is_some() { CHANGE_COST } else { 0.0 };
+            let score = feats.iter().zip(w).map(|(a, b)| a * b).sum::<f32>() - if touched.is_some() { change_cost } else { 0.0 };
             let literal = (literal && cuts.is_empty()).then_some(start);
             let segs = || spans().map(|(ko, a, b)| (if ko { SegKind::Ko } else { SegKind::En }, k[a..b].to_string())).collect();
             match out.get_mut(&text) {
@@ -459,6 +467,14 @@ impl V6Decoder {
 
     /// 이어진 어절들을 한 번에 푸는 빔 탐색. 앞 어절이 끝난 언어가 다음 어절의 모드다. 점수 순.
     pub fn paths(&self, words: &[Vec<Hyp>], mode: Mode, prev: Option<&PrevWord>, w: &Feats, beam: usize) -> Vec<Path> {
+        self.paths_opt(words, mode, prev, w, beam, CHANGE_COST)
+    }
+
+    pub fn paths_unpenalized(&self, words: &[Vec<Hyp>], mode: Mode, prev: Option<&PrevWord>, w: &Feats, beam: usize) -> Vec<Path> {
+        self.paths_opt(words, mode, prev, w, beam, 0.0)
+    }
+
+    fn paths_opt(&self, words: &[Vec<Hyp>], mode: Mode, prev: Option<&PrevWord>, w: &Feats, beam: usize, change_cost: f32) -> Vec<Path> {
         let mut cur = vec![Path { picks: Vec::new(), feats: [0.0; NF], score: 0.0 }];
         for (n, hyps) in words.iter().enumerate() {
             let mut next = Vec::with_capacity(cur.len() * hyps.len());
@@ -468,7 +484,7 @@ impl V6Decoder {
                 let prev = last.map(|h| (h.text.as_str(), h.end())).or(prev.map(|p| (p.text.as_str(), p.mode)));
                 for (i, h) in hyps.iter().enumerate() {
                     let ctx = self.context(h, mode, prev);
-                    next.push((p, i, p.score + h.score - if h.literal == Some(mode) { 0.0 } else { CHANGE_COST } + ctx.iter().map(|&(f, v)| v * w[f as usize]).sum::<f32>(), ctx));
+                    next.push((p, i, p.score + h.score - if h.literal == Some(mode) { 0.0 } else { change_cost } + ctx.iter().map(|&(f, v)| v * w[f as usize]).sum::<f32>(), ctx));
                 }
             }
             next.sort_by(|a, b| b.2.total_cmp(&a.2));
@@ -508,8 +524,129 @@ impl V6Decoder {
         (hyps, paths)
     }
 
+    fn recent_unpen_hyps(&self, keys: &str) -> Vec<Hyp> {
+        const PER_WORD: usize = 24;
+        let mut recent = self.recent_unpen.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, v)) = recent.iter().find(|(k, _)| k == keys) {
+            return v.clone();
+        }
+        let mut v = self.word_hyps_unpenalized(keys, &self.word_weights);
+        v.truncate(PER_WORD);
+        if recent.len() == 4 {
+            recent.remove(0);
+        }
+        recent.push((keys.to_string(), v.clone()));
+        v
+    }
+
+    pub(super) fn v6_solve_unpenalized(&self, words: &[&str], ctx: &AdvisorContext) -> (Vec<Vec<Hyp>>, Vec<Path>) {
+        const BEAM: usize = 16;
+        let hyps: Vec<Vec<Hyp>> = words.iter().map(|k| self.recent_unpen_hyps(k)).collect();
+        let paths = self.paths_unpenalized(&hyps, ctx.mode, ctx.prev_words.last(), &self.word_weights, BEAM);
+        (hyps, paths)
+    }
+
+    fn v6_is_typo(h: &Hyp) -> bool {
+        h.feats[F::ED_LOST as usize] > 0.0
+            || h.feats[F::ED_GAIN as usize] > 0.0
+            || h.feats[F::ED_CROSS as usize] > 0.0
+            || h.feats[F::ED_SAME as usize] > 0.0
+            || h.feats[F::ED_DUP as usize] > 0.0
+    }
+
+    fn v6_mbr_decide(&self, words: &[&str], ctx: &AdvisorContext) -> Vec<Option<Suggestion>> {
+        if words.len() == 1 && words[0].len() == 1 && (words[0] != "I" || self.reader.is_some()) {
+            return vec![None];
+        }
+        let (hyps, paths) = self.v6_solve_unpenalized(words, ctx);
+        if paths.is_empty() {
+            return vec![None; words.len()];
+        }
+        let mut cur_mode = ctx.mode;
+        words
+            .iter()
+            .enumerate()
+            .map(|(n, keys)| {
+                if self.is_bare_symbols(keys) || self.is_guarded(keys, ctx.mode) {
+                    return None;
+                }
+                let Some(marg) = super::bayes::marginalize_word_ref(
+                    paths.iter().map(|p| p.score),
+                    |p_idx| {
+                        let p = &paths[p_idx];
+                        let h = &hyps[n][p.picks[n]];
+                        (h.text.as_str(), p.score, h.literal == Some(ctx.mode), Self::v6_is_typo(h), h.segs.len() > 1, h.end())
+                    },
+                    self.mbr.temp,
+                ) else {
+                    return None;
+                };
+                let cont_mode = (n > 0 && cur_mode != ctx.mode).then_some(cur_mode);
+                let (Some((text, prob, _is_typo, is_mixed, end_mode)), _) = super::bayes::mbr_decide_with_cont(marg, &self.mbr, cont_mode) else {
+                    return None;
+                };
+                let against_user = ctx.manual_switch && n == 0 && !is_mixed && end_mode != ctx.mode;
+                if against_user {
+                    return None;
+                }
+                cur_mode = end_mode;
+                let reason = if is_mixed {
+                    SuggestionReason::MixedLang
+                } else if end_mode != ctx.mode {
+                    SuggestionReason::AutoLangSwitch
+                } else {
+                    SuggestionReason::TypoCorrection
+                };
+                Some(Suggestion {
+                    text: text.to_string(),
+                    mode: end_mode,
+                    reason,
+                    score: prob,
+                    breakdown: ScoreBreakdown { detail: "OrotV6(v6-mbr)".to_string(), ..Default::default() },
+                })
+            })
+            .collect()
+    }
+
+    fn v6_mbr_is_ambiguous(&self, words: &[&str], ctx: &AdvisorContext) -> bool {
+        let Some(last) = words.last() else { return false };
+        if self.is_guarded(last, ctx.mode) || self.is_bare_symbols(last) {
+            return false;
+        }
+        let (hyps, paths) = self.v6_solve_unpenalized(words, ctx);
+        if paths.is_empty() {
+            return false;
+        }
+        let n = words.len() - 1;
+        let Some(marg) = super::bayes::marginalize_word_ref(
+            paths.iter().map(|p| p.score),
+            |p_idx| {
+                let p = &paths[p_idx];
+                let h = &hyps[n][p.picks[n]];
+                (h.text.as_str(), p.score, h.literal == Some(ctx.mode), Self::v6_is_typo(h), h.segs.len() > 1, h.end())
+            },
+            self.mbr.temp,
+        ) else {
+            return false;
+        };
+        if last.len() == 1 && marg.1.is_some_and(|b| b.1 > marg.0) {
+            return true;
+        }
+        let (_, hold_margin) = super::bayes::mbr_decide_ref(marg, &self.mbr);
+        hold_margin.is_finite() && hold_margin.abs() < self.mbr.hold_delta
+    }
+
     /// 이어진 어절들의 최종 판단. 친 그대로가 최선인 어절은 `None`. `ctx`는 첫 어절의 문맥이다.
+    /// (한국어·영어·일본어·중국어 후보 모두 `bayes_word_hyps` 안에서 단일 Bayes-MBR 사후확률로 경쟁한다.)
     pub fn decide(&self, words: &[&str], ctx: &AdvisorContext) -> Vec<Option<Suggestion>> {
+        match self.decode_mode {
+            DecodeMode::BayesMbr => self.bayes_decide(words, ctx),
+            DecodeMode::V6Mbr => self.v6_mbr_decide(words, ctx),
+            DecodeMode::Baseline => self.decide_baseline(words, ctx),
+        }
+    }
+
+    fn decide_baseline(&self, words: &[&str], ctx: &AdvisorContext) -> Vec<Option<Suggestion>> {
         // 한 글자만으로는 관사 a인지 글머리 ㅁ인지 알 수 없다. 두벌식에 없는 Shift 키(I)는 영어다
         if words.len() == 1 && words[0].len() == 1 && (words[0] != "I" || self.reader.is_some()) {
             return vec![None];
@@ -548,6 +685,11 @@ impl V6Decoder {
 
     /// 마지막 어절을 달리 읽은 해석과의 로그 확률비가 `HOLD_MARGIN`보다 작으면 다음 어절을 보고 정할 만하다.
     pub fn is_ambiguous(&self, words: &[&str], ctx: &AdvisorContext) -> bool {
+        match self.decode_mode {
+            DecodeMode::BayesMbr => return self.bayes_is_ambiguous(words, ctx),
+            DecodeMode::V6Mbr => return self.v6_mbr_is_ambiguous(words, ctx),
+            DecodeMode::Baseline => {}
+        }
         let Some(last) = words.last() else { return false };
         if self.is_guarded(last, ctx.mode) || self.is_bare_symbols(last) {
             return false;
@@ -568,10 +710,37 @@ impl V6Decoder {
         if self.reader.is_none() && !keys.bytes().all(|b| b.is_ascii_alphabetic()) || self.is_guarded(keys, Mode::English) {
             return None;
         }
-        let words = [self.word_hyps(keys, &self.word_weights)];
-        let best = self.paths(&words, Mode::English, None, &self.word_weights, 1).pop()?;
-        let h = &words[0][best.picks[0]];
-        matches!(h.segs.as_slice(), [(SegKind::En, _), (SegKind::Ko, _)]).then(|| h.text.clone())
+        match self.decode_mode {
+            DecodeMode::BayesMbr => {
+                let words = [self.bayes_word_hyps(keys, &self.bayes_weights)];
+                let best = self.bayes_paths(&words, Mode::English, None, &self.bayes_weights, 1).pop()?;
+                let h = &words[0][best.picks[0]];
+                matches!(h.segs.as_slice(), [(SegKind::En, _), (SegKind::Ko, _)]).then(|| h.text.clone())
+            }
+            DecodeMode::V6Mbr => {
+                let words = [self.word_hyps_unpenalized(keys, &self.word_weights)];
+                let best = self.paths_unpenalized(&words, Mode::English, None, &self.word_weights, 1).pop()?;
+                let h = &words[0][best.picks[0]];
+                matches!(h.segs.as_slice(), [(SegKind::En, _), (SegKind::Ko, _)]).then(|| h.text.clone())
+            }
+            DecodeMode::Baseline => {
+                let words = [self.word_hyps(keys, &self.word_weights)];
+                let best = self.paths(&words, Mode::English, None, &self.word_weights, 1).pop()?;
+                let h = &words[0][best.picks[0]];
+                matches!(h.segs.as_slice(), [(SegKind::En, _), (SegKind::Ko, _)]).then(|| h.text.clone())
+            }
+        }
+    }
+
+    /// 한국어 단어가 사전(또는 어간+조사 형태소)에 등재되어 있으면 로그확률을 반환한다.
+    pub fn ko_known_logp(&self, text: &str) -> Option<f32> {
+        let lp = self.morph_vocab_logp(text);
+        lp.is_finite().then_some(lp)
+    }
+
+    /// 영문 소문자 단어가 영어 사전에 등재되어 있으면 로그확률을 반환한다.
+    pub fn en_known_logp(&self, word: &str) -> Option<f32> {
+        self.en_vocab.get(word)
     }
 
     /// 띄어 쓴 키열을 통째로 읽는다 (평가·시험용).

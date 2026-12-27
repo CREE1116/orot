@@ -15,7 +15,7 @@ final class OrotController: IMKInputController {
     }
 
     override func commitComposition(_ sender: Any!) {
-        bridge.commit(client: sender as? IMKTextInput)
+        bridge.commitFromSystem(client: sender as? IMKTextInput)
     }
 
     override func activateServer(_ sender: Any!) {

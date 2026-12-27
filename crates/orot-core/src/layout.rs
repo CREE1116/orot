@@ -9,6 +9,61 @@ pub enum Layout {
     Dubeolsik = 0,
     /// 세벌식 최종(391)
     Sebeolsik = 1,
+    /// 세벌식 390
+    Sebeolsik390 = 2,
+}
+
+/// 영문 자판 배열 (물리 QWERTY 글쇠를 영문 모드에서 매핑한다).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum EnLayout {
+    #[default]
+    Qwerty = 0,
+    Colemak = 1,
+    Dvorak = 2,
+}
+
+impl EnLayout {
+    pub fn from_u8(n: u8) -> Self {
+        match n {
+            1 => Self::Colemak,
+            2 => Self::Dvorak,
+            _ => Self::Qwerty,
+        }
+    }
+
+    /// 물리 QWERTY 글자를 이 영문 자판의 출력 글자로 변환한다.
+    pub fn map_char(self, c: char) -> char {
+        match self {
+            Self::Qwerty => c,
+            Self::Colemak => match c {
+                'e' => 'f', 'r' => 'p', 't' => 'g', 'y' => 'j', 'u' => 'l', 'i' => 'u', 'o' => 'y', 'p' => ';',
+                's' => 'r', 'd' => 's', 'f' => 't', 'g' => 'd', 'j' => 'n', 'k' => 'e', 'l' => 'i', ';' => 'o',
+                'n' => 'k',
+                'E' => 'F', 'R' => 'P', 'T' => 'G', 'Y' => 'J', 'U' => 'L', 'I' => 'U', 'O' => 'Y', 'P' => ':',
+                'S' => 'R', 'D' => 'S', 'F' => 'T', 'G' => 'D', 'J' => 'N', 'K' => 'E', 'L' => 'I', ':' => 'O',
+                'N' => 'K',
+                _ => c,
+            },
+            Self::Dvorak => match c {
+                '-' => '[', '=' => ']',
+                'q' => '\'', 'w' => ',', 'e' => '.', 'r' => 'p', 't' => 'y', 'y' => 'f', 'u' => 'g', 'i' => 'c', 'o' => 'r', 'p' => 'l', '[' => '/', ']' => '=',
+                's' => 'o', 'd' => 'e', 'f' => 'u', 'g' => 'i', 'h' => 'd', 'j' => 'h', 'k' => 't', 'l' => 'n', ';' => 's', '\'' => '-',
+                'z' => ';', 'x' => 'q', 'c' => 'j', 'v' => 'k', 'b' => 'x', 'n' => 'b', ',' => 'w', '.' => 'v', '/' => 'z',
+                '_' => '{', '+' => '}',
+                'Q' => '"', 'W' => '<', 'E' => '>', 'R' => 'P', 'T' => 'Y', 'Y' => 'F', 'U' => 'G', 'I' => 'C', 'O' => 'R', 'P' => 'L', '{' => '?', '}' => '+',
+                'S' => 'O', 'D' => 'E', 'F' => 'U', 'G' => 'I', 'H' => 'D', 'J' => 'H', 'K' => 'T', 'L' => 'N', ':' => 'S', '"' => '_',
+                'Z' => ':', 'X' => 'Q', 'C' => 'J', 'V' => 'K', 'B' => 'X', 'N' => 'B', '<' => 'W', '>' => 'V', '?' => 'Z',
+                _ => c,
+            },
+        }
+    }
+
+    /// 자판 그림에 표시할 글자.
+    pub fn face(self, c: char) -> char {
+        let m = self.map_char(c);
+        if m.is_ascii_lowercase() { m.to_ascii_uppercase() } else { m }
+    }
 }
 
 /// 세벌식 글쇠 하나가 내는 것. 번호는 유니코드 초성·중성·종성 차례 (종성은 1부터)
@@ -47,9 +102,43 @@ fn sebeol(c: char) -> Option<Unit> {
     })
 }
 
+/// 세벌식 390 (libhangul `hangul-keyboard-39` 기준). `!`부터 `~`까지 QWERTY 글자 차례
+fn sebeol390(c: char) -> Option<Unit> {
+    use Unit::*;
+    Some(match c {
+        // 초성 (391과 동일)
+        'k' => Cho(0), 'h' => Cho(2), 'u' => Cho(3), 'y' => Cho(5), 'i' => Cho(6), ';' => Cho(7), 'n' => Cho(9),
+        'j' => Cho(11), 'l' => Cho(12), 'o' => Cho(14), '0' => Cho(15), '\'' => Cho(16), 'p' => Cho(17), 'm' => Cho(18),
+        // 중성 (`R`이 ㅒ, `/`와 `9`는 겹모음용 ㅗ, ㅜ)
+        'f' => Jung(0), 'r' => Jung(1), '6' => Jung(2), 'R' => Jung(3), 't' => Jung(4), 'c' => Jung(5), 'e' => Jung(6),
+        '7' => Jung(7), 'v' | '/' => Jung(8), '4' => Jung(12), 'b' | '9' => Jung(13), '5' => Jung(17), 'g' => Jung(18),
+        '8' => Jung(19), 'd' => Jung(20),
+        // 종성 (겹받침 중 ㄳ·ㄵ·ㄼ·ㄽ·ㄾ·ㄿ은 낱받침 조합)
+        'x' => Jong(1), 'F' => Jong(2), 's' => Jong(4), 'S' => Jong(6), 'A' => Jong(7),
+        'w' => Jong(8), 'D' => Jong(9), 'C' => Jong(10), 'V' => Jong(15),
+        'z' => Jong(16), '3' => Jong(17), 'X' => Jong(18), 'q' => Jong(19), '2' => Jong(20), 'a' => Jong(21),
+        '!' => Jong(22), 'Z' => Jong(23), 'E' => Jong(24), 'W' => Jong(25), 'Q' => Jong(26), '1' => Jong(27),
+        // 숫자와 기호 (QWERTY 기호 호환, 숫자는 Shift + 오른손)
+        'N' => Sym('0'), 'M' => Sym('1'), '<' => Sym('2'), '>' => Sym('3'), 'J' => Sym('4'),
+        'K' => Sym('5'), 'L' => Sym('6'), 'U' => Sym('7'), 'I' => Sym('8'), 'O' => Sym('9'),
+        'B' => Sym('!'), 'G' => Sym('/'), 'H' => Sym('\''), 'P' => Sym('>'), 'T' => Sym(';'), 'Y' => Sym('<'),
+        '"' | '#' | '$' | '%' | '&' | '(' | ')' | '*' | '+' | ',' | '-' | '.' | ':' | '=' | '?' | '@' | '[' | '\\'
+        | ']' | '^' | '_' | '`' | '{' | '|' | '}' | '~' => Sym(c),
+        _ => return None,
+    })
+}
+
 impl Layout {
     pub fn from_u8(n: u8) -> Self {
-        if n == 1 { Self::Sebeolsik } else { Self::Dubeolsik }
+        match n {
+            1 => Self::Sebeolsik,
+            2 => Self::Sebeolsik390,
+            _ => Self::Dubeolsik,
+        }
+    }
+
+    pub fn is_sebeolsik(self) -> bool {
+        matches!(self, Self::Sebeolsik | Self::Sebeolsik390)
     }
 
     /// 글쇠가 QWERTY에서 내는 글자를 이 자판으로 읽는다. 두벌식은 조합기가 스스로 읽는다.
@@ -57,6 +146,7 @@ impl Layout {
         match self {
             Self::Dubeolsik => None,
             Self::Sebeolsik => sebeol(c),
+            Self::Sebeolsik390 => sebeol390(c),
         }
     }
 
@@ -111,7 +201,26 @@ impl Layout {
                 Some(i @ 14..=16) => out.extend(['9'].into_iter().chain(key(Unit::Jung([4, 5, 20][i as usize - 14])))),
                 _ => out.extend(jung.and_then(|i| key(Unit::Jung(i)))),
             }
-            out.extend(jong.and_then(|i| key(Unit::Jong(i))));
+            if let Some(i) = jong {
+                if let Some(k) = key(Unit::Jong(i)) {
+                    out.push(k);
+                } else {
+                    // 세벌식 390에서 직접 배당되지 않은 겹받침은 두 낱받침 글쇠로 풀어 적는다
+                    let pair = match i {
+                        3 => Some((1, 19)),   // ㄳ = ㄱ+ㅅ
+                        5 => Some((4, 22)),   // ㄵ = ㄴ+ㅈ
+                        11 => Some((8, 17)),  // ㄼ = ㄹ+ㅂ
+                        12 => Some((8, 19)),  // ㄽ = ㄹ+ㅅ
+                        13 => Some((8, 25)),  // ㄾ = ㄹ+ㅌ
+                        14 => Some((8, 26)),  // ㄿ = ㄹ+ㅍ
+                        _ => None,
+                    };
+                    if let Some((a, b)) = pair {
+                        out.extend(key(Unit::Jong(a)));
+                        out.extend(key(Unit::Jong(b)));
+                    }
+                }
+            }
         }
         out
     }
@@ -158,6 +267,40 @@ mod tests {
         let row = |l: Layout, keys: &str| keys.chars().map(|c| l.face(c)).collect::<String>();
         assert_eq!(row(Layout::Dubeolsik, "1qwk;"), "1ㅂㅈㅏ;");
         assert_eq!(row(Layout::Sebeolsik, "1qk;-"), "ㅎㅅㄱㅂ)");
+        assert_eq!(row(Layout::Sebeolsik390, "1qk;-"), "ㅎㅅㄱㅂ-");
+        assert_eq!(EnLayout::Colemak.face('e'), 'F');
+        assert_eq!(EnLayout::Colemak.face(';'), 'O');
+        assert_eq!(EnLayout::Dvorak.face('d'), 'E');
+        assert_eq!(EnLayout::Dvorak.face(';'), 'S');
+    }
+
+    #[test]
+    fn sebeolsik_390_words_and_roundtrip() {
+        for (keys, want) in [
+            ("jfshea", "안녕"),
+            ("mfskgw", "한글"),
+            ("kfXjd", "값이"),
+            ("kf3qjd", "값이"),
+            ("ufD", "닭"),
+            ("nfC", "삶"),
+            ("jfs!kf", "앉가"),
+            ("j/f2hgs", "왔는"),
+            ("MNM<hes?", "1012년?"),
+            ("kR", "걔"),
+        ] {
+            assert_eq!(Layout::Sebeolsik390.compose(keys), want, "{keys}");
+        }
+        assert_eq!(Layout::Sebeolsik390.compose(&Layout::Sebeolsik390.keys("앉아닭삶값")), "앉아닭삶값");
+        // Colemak / Dvorak 영문 자판 매핑 검증
+        let map_str = |l: EnLayout, s: &str| s.chars().map(|c| l.map_char(c)).collect::<String>();
+        assert_eq!(map_str(EnLayout::Colemak, "hkuu;"), "hello");
+        assert_eq!(map_str(EnLayout::Dvorak, "jdpps"), "hello");
+        assert_eq!(map_str(EnLayout::Dvorak, "qwe;"), "',.s");
+        let units: Vec<Unit> = ('!'..='~').map(|c| sebeol390(c).unwrap_or_else(|| panic!("{c}"))).collect();
+        for digit in '0'..='9' {
+            assert!(units.contains(&Unit::Sym(digit)), "{digit}");
+        }
+        assert_eq!(units.iter().filter(|u| matches!(u, Unit::Cho(_))).count(), 14);
     }
 
     #[test]

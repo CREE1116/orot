@@ -10,6 +10,7 @@ use orot_core::{
     Advisor as CoreAdvisor, AdvisorContext as CoreContext, AppProfile, Feedback as CoreFeedback,
     KeyStroke, Layout, Mode, Suggestion as CoreSuggestion, SuggestionReason as CoreReason,
 };
+pub use orot_ml::{ContextLm, DecodeMode, MbrConfig};
 use orot_ml::{
     Advisor as MlAdvisor, AdvisorContext as MlContext, AppProfile as MlAppProfile,
     Feedback as MlFeedback, KeyStroke as MlKeyStroke, Mode as MlMode, OrotAdvisor,
@@ -53,6 +54,9 @@ fn guard_load<T>(f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
 impl Model {
     pub fn load_from_path(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
+        if path.is_dir() {
+            return guard_load(|| Ok(Self::V6(V6Decoder::from_pack_dir(path)?)));
+        }
         let mut head = Vec::new();
         std::fs::File::open(path)?.take(512).read_to_end(&mut head)?;
         guard_load(|| {
@@ -88,6 +92,45 @@ impl Model {
 
     pub fn version(&self) -> &str {
         each!(self, m => m.model_version())
+    }
+
+    /// 현재 로드된 언어팩 요약 TSV (`lang_id\tversion\tdetail\n...`).
+    pub fn active_packs_tsv(&self) -> String {
+        match self {
+            Self::V6(m) => {
+                let mut out = String::new();
+                for p in m.active_packs() {
+                    let detail = if p.lang_id == "ja" {
+                        m.ja_pack()
+                            .map(|j| format!("{}개 읽기", j.entry_count()))
+                            .unwrap_or_else(|| "꺼짐".into())
+                    } else if p.lang_id == "zh" {
+                        m.zh_pack()
+                            .map(|z| format!("{}개 병음", z.entry_count()))
+                            .unwrap_or_else(|| "꺼짐".into())
+                    } else if p.has_ctx {
+                        "문맥 LM 포함".into()
+                    } else {
+                        "기본 팩".into()
+                    };
+                    out.push_str(&format!("{}\t{}\t{}\n", p.lang_id, p.version, detail));
+                }
+                out
+            }
+            Self::V5(_) => "ko\tv5\t레거시\nen\tv5\t레거시\n".into(),
+        }
+    }
+
+    pub fn set_ja_options(&mut self, enabled: bool, auto_convert: bool, en_particle: bool) {
+        if let Self::V6(m) = self {
+            m.set_ja_options(enabled, auto_convert, en_particle);
+        }
+    }
+
+    pub fn set_zh_options(&mut self, enabled: bool, auto_convert: bool) {
+        if let Self::V6(m) = self {
+            m.set_zh_options(enabled, auto_convert);
+        }
     }
 
     pub fn load_personal(&mut self, path: impl AsRef<Path>) -> io::Result<usize> {
@@ -162,11 +205,44 @@ impl Model {
         }
     }
 
+    pub fn set_decode_mode(&mut self, mode: DecodeMode) {
+        if let Self::V6(m) = self {
+            m.set_decode_mode(mode);
+        }
+    }
+
+    pub fn set_mbr_config(&mut self, cfg: MbrConfig) {
+        if let Self::V6(m) = self {
+            m.set_mbr_config(cfg);
+        }
+    }
+
+    pub fn load_bayes_weights_file(&mut self, path: impl AsRef<Path>) -> io::Result<usize> {
+        match self {
+            Self::V6(m) => m.load_bayes_weights_file(path),
+            Self::V5(_) => Err(io::ErrorKind::Unsupported.into()),
+        }
+    }
+
+    pub fn set_context_lm(&mut self, lm: Option<std::sync::Arc<ContextLm>>) {
+        if let Self::V6(m) = self {
+            m.set_context_lm(lm);
+        }
+    }
+
+    pub fn load_context_lm(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
+        match self {
+            Self::V6(m) => m.load_context_lm(path),
+            Self::V5(_) => Err(io::ErrorKind::Unsupported.into()),
+        }
+    }
+
     pub fn set_layout(&mut self, layout: Layout) {
         if let Self::V6(m) = self {
             m.set_reader(match layout {
                 Layout::Dubeolsik => None,
                 Layout::Sebeolsik => Some(|keys| Layout::Sebeolsik.compose(keys)),
+                Layout::Sebeolsik390 => Some(|keys| Layout::Sebeolsik390.compose(keys)),
             });
         }
     }
@@ -213,9 +289,17 @@ impl ModelAdvisor {
         Ok(())
     }
 
-    /// 한자 키로 고를 후보들
+    /// 한자·기호·일본어·중국어(팩 로드 시) 후보들
     pub fn candidates(&self, text: &str) -> Vec<Candidate> {
-        candidates(text, self.layout)
+        let mut out = candidates(text, self.layout);
+        if let Some(Model::V6(m)) = self.model.as_ref() {
+            for (cand, note) in m.ja_candidates(text).into_iter().chain(m.zh_candidates(text)) {
+                if !out.iter().any(|c| c.text == cand) {
+                    out.push(Candidate { text: cand, note: note.to_string() });
+                }
+            }
+        }
+        out
     }
 
     fn active(&self) -> bool {
@@ -243,12 +327,16 @@ impl ModelAdvisor {
     }
 
     /// 정해진 낱말이 상용구의 줄임말이면 풀어 쓴다. 자동 전환을 꺼도 된다.
+    /// 사용자가 직접 등록한 줄임말(예: `ㅈㅅ`)은 ML의 영문 전환보다 우선한다.
     fn expand(&self, keys: &[KeyStroke], mode: Mode, found: Option<CoreSuggestion>) -> Option<CoreSuggestion> {
-        let typed = || match mode {
+        let typed = match mode {
             Mode::Korean => self.layout.compose(&keys_to_string(keys)),
             Mode::English => keys_to_string(keys),
         };
-        let word = found.as_ref().map_or_else(typed, |s| s.text.clone());
+        if let Some(text) = self.model.as_ref().and_then(|m| m.snippet(&typed)) {
+            return Some(CoreSuggestion { text: text.to_string(), mode, reason: CoreReason::MixedLang, score: 1.0 });
+        }
+        let word = found.as_ref().map_or(typed, |s| s.text.clone());
         let Some(text) = self.model.as_ref().and_then(|m| m.snippet(&word)) else { return found };
         let mode = found.as_ref().map_or(mode, |s| s.mode);
         Some(CoreSuggestion { text: text.to_string(), mode, reason: CoreReason::MixedLang, score: 1.0 })

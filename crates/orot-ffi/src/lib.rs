@@ -1,5 +1,5 @@
 use orot_advisor::{Model, ModelAdvisor};
-use orot_core::{AppProfile, EngineOutput, KeyEvent, KeyStroke, Layout, Mode, OrotEngine};
+use orot_core::{AppProfile, EnLayout, EngineOutput, KeyEvent, KeyStroke, Layout, Mode, OrotEngine};
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -120,11 +120,19 @@ pub unsafe extern "C" fn orot_engine_set_learning(handle: *mut OrotEngineHandle,
     }
 }
 
-/// 한글 자판: 0 두벌식, 1 세벌식 최종. 조합 중이 아닐 때 부른다.
+/// 한글 자판: 0 두벌식, 1 세벌식 최종, 2 세벌식 390. 조합 중이 아닐 때 부른다.
 #[no_mangle]
 pub unsafe extern "C" fn orot_engine_set_layout(handle: *mut OrotEngineHandle, layout: u8) {
     if let Some(h) = handle.as_mut() {
         h.inner.set_layout(Layout::from_u8(layout));
+    }
+}
+
+/// 영문 자판: 0 QWERTY, 1 Colemak, 2 Dvorak. 조합 중이 아닐 때 부른다.
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_set_en_layout(handle: *mut OrotEngineHandle, layout: u8) {
+    if let Some(h) = handle.as_mut() {
+        h.inner.set_en_layout(EnLayout::from_u8(layout));
     }
 }
 
@@ -140,6 +148,12 @@ pub unsafe extern "C" fn orot_engine_set_languages(handle: *mut OrotEngineHandle
 #[no_mangle]
 pub extern "C" fn orot_layout_face(layout: u8, key: u8) -> u32 {
     Layout::from_u8(layout).face(key as char) as u32
+}
+
+/// 영문 자판 그림에 적을 글자의 유니코드 번호. `key`는 QWERTY 글자다.
+#[no_mangle]
+pub extern "C" fn orot_en_layout_face(layout: u8, key: u8) -> u32 {
+    EnLayout::from_u8(layout).face(key as char) as u32
 }
 
 #[no_mangle]
@@ -487,4 +501,45 @@ pub unsafe extern "C" fn orot_engine_model_version(
     CString::new(ml.version())
         .map(|c| c.into_raw())
         .unwrap_or(ptr::null_mut())
+}
+
+/// 로드된 언어팩 목록 TSV (`lang_id\tversion\tdetail\n...`). `orot_string_free`로 해제.
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_active_packs(
+    handle: *const OrotEngineHandle,
+) -> *mut c_char {
+    let Some(ml) = handle
+        .as_ref()
+        .and_then(|h| h.inner.advisor().model.as_ref())
+    else {
+        return ptr::null_mut();
+    };
+    CString::new(ml.active_packs_tsv())
+        .map(|c| c.into_raw())
+        .unwrap_or(ptr::null_mut())
+}
+
+/// 중국어 팩별 런타임 옵션을 설정한다.
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_set_zh_options(
+    handle: *mut OrotEngineHandle,
+    enabled: bool,
+    auto_convert: bool,
+) {
+    if let Some(m) = handle.as_mut().and_then(|h| h.inner.advisor_mut().model.as_mut()) {
+        m.set_zh_options(enabled, auto_convert);
+    }
+}
+
+/// 일본어 팩별 런타임 옵션을 설정한다.
+#[no_mangle]
+pub unsafe extern "C" fn orot_engine_set_ja_options(
+    handle: *mut OrotEngineHandle,
+    enabled: bool,
+    auto_convert: bool,
+    en_particle: bool,
+) {
+    if let Some(m) = handle.as_mut().and_then(|h| h.inner.advisor_mut().model.as_mut()) {
+        m.set_ja_options(enabled, auto_convert, en_particle);
+    }
 }

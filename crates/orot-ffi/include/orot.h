@@ -54,11 +54,13 @@ OrotEngineHandle *orot_engine_new_with_model(const char *model_path);
 bool orot_engine_has_model(const OrotEngineHandle *handle);
 void orot_engine_set_ml_options(OrotEngineHandle *handle, bool auto_switch, bool typo_fix, bool electron_one_syllable_safe);
 void orot_engine_set_learning(OrotEngineHandle *handle, bool enabled);
-void orot_engine_set_layout(OrotEngineHandle *handle, uint8_t layout); /* 0 두벌식, 1 세벌식 최종 */
+void orot_engine_set_layout(OrotEngineHandle *handle, uint8_t layout); /* 0 두벌식, 1 세벌식 최종, 2 세벌식 390 */
+void orot_engine_set_en_layout(OrotEngineHandle *handle, uint8_t layout); /* 0 QWERTY, 1 Colemak, 2 Dvorak */
 // 쓰는 언어. 둘 다이면 한국어와 영어를 오간다. 조합 중이 아닐 때 부른다.
 void orot_engine_set_languages(OrotEngineHandle *handle, bool korean, bool english);
 // 자판 그림에 적을 글자의 유니코드 번호. key는 QWERTY 글자다.
 uint32_t orot_layout_face(uint8_t layout, uint8_t key);
+uint32_t orot_en_layout_face(uint8_t layout, uint8_t key);
 void orot_engine_free(OrotEngineHandle *handle);
 void orot_engine_set_app_profile(OrotEngineHandle *handle, uint8_t profile);
 void orot_engine_set_esc_to_english(OrotEngineHandle *handle, bool enabled);
@@ -87,6 +89,9 @@ void orot_engine_replace_composition(OrotEngineHandle *handle, const char *picke
 int32_t orot_engine_reload_model(OrotEngineHandle *handle, const char *path);
 char *orot_engine_model_label(const OrotEngineHandle *handle);
 char *orot_engine_model_version(const OrotEngineHandle *handle);
+char *orot_engine_active_packs(const OrotEngineHandle *handle);
+void orot_engine_set_ja_options(OrotEngineHandle *handle, bool enabled, bool auto_convert, bool en_particle);
+void orot_engine_set_zh_options(OrotEngineHandle *handle, bool enabled, bool auto_convert);
 void orot_engine_sync_context(OrotEngineHandle *handle, const char *utf8_before);
 
 #ifdef __cplusplus

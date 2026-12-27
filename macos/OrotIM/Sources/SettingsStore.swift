@@ -1,13 +1,42 @@
 import Cocoa
 import Combine
 
-/// 쓸 수 있는 언어. 언어마다 고를 수 있는 자판이 있다.
+/// 쓸 수 있는 언어. 언어마다 독립 `.opack` 팩과 자판·전용 옵션이 있다.
 enum Language: String, CaseIterable {
-    case korean = "ko", english = "en"
+    case korean = "ko", english = "en", japanese = "ja", chinese = "zh"
 
-    var title: String { self == .korean ? "한국어" : "영어" }
-    var badge: String { self == .korean ? "한" : "A" }
-    var layouts: [String] { self == .korean ? ["두벌식", "세벌식"] : ["QWERTY"] }
+    var title: String {
+        switch self {
+        case .korean: return "한국어"
+        case .english: return "영어"
+        case .japanese: return "일본어"
+        case .chinese: return "중국어"
+        }
+    }
+    var badge: String {
+        switch self {
+        case .korean: return "한"
+        case .english: return "A"
+        case .japanese: return "あ"
+        case .chinese: return "中"
+        }
+    }
+    var layouts: [String] {
+        switch self {
+        case .korean: return ["두벌식", "세벌식 390", "세벌식 최종"]
+        case .english: return ["QWERTY", "Colemak", "Dvorak"]
+        case .japanese: return ["로마자 (Romaji)"]
+        case .chinese: return ["병음 (Pinyin)"]
+        }
+    }
+    var packFileName: String { "\(rawValue).opack" }
+}
+
+struct PackInfo: Identifiable, Equatable {
+    let id: String      // "ko", "en", "ja", "zh"
+    let version: String
+    let detail: String
+    let sizeText: String
 }
 
 /// 설정 저장소 (`local.orot` UserDefaults) 및 SwiftUI 갱신 모델.
@@ -150,19 +179,54 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    func layout(_ language: Language) -> Int { language == .korean && sebeolsik ? 1 : 0 }
-
-    func setLayout(_ language: Language, _ index: Int) {
-        if language == .korean { sebeolsik = index == 1 }
+    func layout(_ language: Language) -> Int {
+        switch language {
+        case .korean: return koLayout
+        case .english: return enLayout
+        default: return 0
+        }
     }
 
-    /// 두벌식 대신 세벌식 최종 자판
-    var sebeolsik: Bool {
+    func setLayout(_ language: Language, _ index: Int) {
+        switch language {
+        case .korean: koLayout = index
+        case .english: enLayout = index
+        default: break
+        }
+    }
+
+    /// 한국어 자판 UI 인덱스: 0 두벌식, 1 세벌식 390, 2 세벌식 최종
+    var koLayout: Int {
         didSet {
-            defaults.set(sebeolsik, forKey: "opt.sebeolsik")
+            defaults.set(koLayout, forKey: "opt.koLayout")
+            defaults.set(koLayout != 0, forKey: "opt.sebeolsik")
             onMlOptionsChanged?()
             objectWillChange.send()
         }
+    }
+
+    /// Rust 엔진 `Layout` 코드 (0 두벌식, 1 세벌식 최종, 2 세벌식 390)
+    var koEngineLayout: UInt8 {
+        switch koLayout {
+        case 1: return 2
+        case 2: return 1
+        default: return 0
+        }
+    }
+
+    /// 영문 자판: 0 QWERTY, 1 Colemak, 2 Dvorak
+    var enLayout: Int {
+        didSet {
+            defaults.set(enLayout, forKey: "opt.enLayout")
+            onMlOptionsChanged?()
+            objectWillChange.send()
+        }
+    }
+
+    /// 세벌식 계열 사용 여부 (두벌식 오타 교정·쌍자음 비활성화 가드용)
+    var sebeolsik: Bool {
+        get { koLayout != 0 }
+        set { koLayout = newValue ? 2 : 0 }
     }
 
     /// ⌥Return으로 후보 창(다시 바꾸기·한자·기호·이모지)을 연다
@@ -187,6 +251,44 @@ final class SettingsStore: ObservableObject {
             onMlOptionsChanged?()
             objectWillChange.send()
         }
+    }
+
+    /// 일본어 팩: 로마자 단어 및 연속 문장(Viterbi) 자동 변환
+    var jaAutoConvert: Bool {
+        didSet {
+            defaults.set(jaAutoConvert, forKey: "opt.jaAutoConvert")
+            onMlOptionsChanged?()
+            objectWillChange.send()
+        }
+    }
+
+    /// 일본어 팩: 영문 약어/코드 뒤 일본어 조사 (`APIで`, `PRを`) 자동 변환
+    var jaEnParticle: Bool {
+        didSet {
+            defaults.set(jaEnParticle, forKey: "opt.jaEnParticle")
+            onMlOptionsChanged?()
+            objectWillChange.send()
+        }
+    }
+
+    /// 중국어 팩: 병음 단어 및 연속 문장(Viterbi) 자동 변환
+    var zhAutoConvert: Bool {
+        didSet {
+            defaults.set(zhAutoConvert, forKey: "opt.zhAutoConvert")
+            onMlOptionsChanged?()
+            objectWillChange.send()
+        }
+    }
+
+    /// 현재 메모리에 매핑된 언어팩(`.opack`) 정보
+    var loadedPacks: [PackInfo] = [] {
+        didSet {
+            if oldValue != loadedPacks { objectWillChange.send() }
+        }
+    }
+
+    func packInfo(for lang: Language) -> PackInfo? {
+        loadedPacks.first { $0.id == lang.rawValue }
     }
 
     var modelLoaded: Bool = false {
@@ -288,10 +390,19 @@ final class SettingsStore: ObservableObject {
         self.autoLangSwitch = defaults.object(forKey: "opt.autoLangSwitch") as? Bool ?? true
         self.typoCorrection = defaults.object(forKey: "opt.typoCorrection") as? Bool ?? true
         let languages = (defaults.stringArray(forKey: "opt.languages") ?? []).compactMap(Language.init)
-        self.languages = languages.isEmpty ? Language.allCases : languages
-        self.sebeolsik = defaults.bool(forKey: "opt.sebeolsik")
+        self.languages = languages.isEmpty ? [.korean, .english] : languages
+        if let savedKo = defaults.object(forKey: "opt.koLayout") as? Int {
+            self.koLayout = min(max(savedKo, 0), 2)
+        } else {
+            self.koLayout = defaults.bool(forKey: "opt.sebeolsik") ? 2 : 0
+        }
+        let savedEn = defaults.object(forKey: "opt.enLayout") as? Int ?? 0
+        self.enLayout = min(max(savedEn, 0), 2)
         self.candidateKey = defaults.object(forKey: "opt.candidateKey") as? Bool ?? true
         self.learnWords = defaults.object(forKey: "opt.learnWords") as? Bool ?? true
+        self.jaAutoConvert = defaults.object(forKey: "opt.jaAutoConvert") as? Bool ?? true
+        self.jaEnParticle = defaults.object(forKey: "opt.jaEnParticle") as? Bool ?? true
+        self.zhAutoConvert = defaults.object(forKey: "opt.zhAutoConvert") as? Bool ?? true
         self.electronOneSyllableSafe = defaults.object(forKey: "opt.electronOneSyllableSafe") as? Bool ?? false
         self.menuBarStyle = defaults.string(forKey: "opt.menuBarStyle") ?? "plain"
         if self.menuBarStyle == "jikgyeol" {

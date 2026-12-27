@@ -29,11 +29,11 @@ pub fn flip(text: &str, layout: Layout) -> String {
     if text.chars().any(is_hangul) {
         return match layout {
             Layout::Dubeolsik => text_to_keys(text).chars().map(split_jamo).collect(),
-            Layout::Sebeolsik => layout.keys(text),
+            Layout::Sebeolsik | Layout::Sebeolsik390 => layout.keys(text),
         };
     }
     // 두벌식에서 숫자와 기호는 자모가 아니다
-    let is_key = |c: char| c.is_ascii_alphabetic() || layout == Layout::Sebeolsik && c.is_ascii_graphic();
+    let is_key = |c: char| c.is_ascii_alphabetic() || layout.is_sebeolsik() && c.is_ascii_graphic();
     let mut out = String::new();
     let mut rest = text;
     while let Some(c) = rest.chars().next() {

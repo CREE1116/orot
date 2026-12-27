@@ -10,6 +10,7 @@ on:
       - "crates/orot-ffi/**"
       - "macos/**"
       - "models/model.orot"
+      - "models/packs/**"
       - ".github/workflows/macos.yml"
   pull_request:
     paths: *paths

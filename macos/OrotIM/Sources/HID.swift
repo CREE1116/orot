@@ -74,7 +74,15 @@ final class HIDMapper {
     func startF19Tap(handler: @escaping (Bool, Bool, CGEventFlags) -> Void) {
         f19TapHandler = handler
         guard f19Tap == nil else { return }
-        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
+        // keyDown(10), keyUp(11), left/rightMouseDown(1,3),
+        // 트랙패드 스페이스/미션컨트롤 전환 제스처: beginGesture(19), gesture(29), swipe(31)
+        let mask: UInt64 = (1 << UInt64(CGEventType.keyDown.rawValue))
+            | (1 << UInt64(CGEventType.keyUp.rawValue))
+            | (1 << UInt64(CGEventType.leftMouseDown.rawValue))
+            | (1 << UInt64(CGEventType.rightMouseDown.rawValue))
+            | (1 << 19)
+            | (1 << 29)
+            | (1 << 31)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -90,10 +98,29 @@ final class HIDMapper {
                     }
                     return Unmanaged.passUnretained(event)
                 }
+                // 다른 창 클릭 또는 트랙패드 스페이스/미션컨트롤 전환 제스처가 시작되는 첫 프레임에
+                // WindowServer가 브라우저를 blur하기 직전 headInsertEventTap에서 동기 확정한다.
+                let rawType = type.rawValue
+                if type == .leftMouseDown || type == .rightMouseDown || rawType == 19 || rawType == 29 || rawType == 31 {
+                    if mapper.isOrotCurrentInputSource() {
+                        EngineBridge.shared.commitBeforeWindowSwitch()
+                    }
+                    return Unmanaged.passUnretained(event)
+                }
                 guard type == .keyDown || type == .keyUp else {
                     return Unmanaged.passUnretained(event)
                 }
                 let kc = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+                // Cmd+Tab / Cmd+` 창 전환은 WindowServer가 IMK보다 먼저 가로채므로,
+                // 메인 런루프에서 동기 확정해 브라우저가 blur되기 전에 insertText를 완료한다.
+                if type == .keyDown
+                    && event.flags.contains(.maskCommand)
+                    && (kc == KeyCode.tab || kc == KeyCode.grave)
+                    && mapper.isOrotCurrentInputSource()
+                {
+                    EngineBridge.shared.commitBeforeWindowSwitch()
+                    return Unmanaged.passUnretained(event)
+                }
                 guard kc == KeyCode.f19, mapper.isOrotCurrentInputSource() else {
                     return Unmanaged.passUnretained(event)
                 }

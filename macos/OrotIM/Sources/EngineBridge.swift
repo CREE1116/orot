@@ -15,7 +15,13 @@ final class EngineBridge {
     private var lastMarkedText: String = ""
     private var needsContextSync: Bool = true
     private var isInputActive: Bool = false
+    private var isCommitting: Bool = false
     private weak var lastClient: (AnyObject & IMKTextInput)?
+    /// Electron/Chromium에서 blur(deactivate) 중 insertText가 렌더러에 무시되는 문제를 막기 위해,
+    /// deactivate 시점의 미확정 문자열을 보관했다가 해당 창이 진짜 포커스를 되찾았을 때 1회 확정한다.
+    private var deferredElectronCommits: [ObjectIdentifier: String] = [:]
+    private var deferredFlushWork: DispatchWorkItem?
+    private var mouseDownMonitor: Any?
     private var lastPersonalSave = Date.distantPast
     private let supportDir: URL
     private let personalURL: URL
@@ -40,7 +46,15 @@ final class EngineBridge {
         self.hotSwapModelURL = mURL
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let modelPath: String?
-        if let bundledOrot = Bundle.main.url(forResource: "model", withExtension: "orot")?.path {
+        let userPacksURL = dir.appendingPathComponent("packs", isDirectory: true)
+        if FileManager.default.fileExists(atPath: userPacksURL.appendingPathComponent("ko.opack").path),
+           FileManager.default.fileExists(atPath: userPacksURL.appendingPathComponent("en.opack").path) {
+            modelPath = userPacksURL.path
+        } else if let packsURL = Bundle.main.resourceURL?.appendingPathComponent("packs", isDirectory: true),
+           FileManager.default.fileExists(atPath: packsURL.appendingPathComponent("ko.opack").path),
+           FileManager.default.fileExists(atPath: packsURL.appendingPathComponent("en.opack").path) {
+            modelPath = packsURL.path
+        } else if let bundledOrot = Bundle.main.url(forResource: "model", withExtension: "orot")?.path {
             modelPath = bundledOrot
         } else {
             modelPath = Bundle.main.url(forResource: "orot_v2", withExtension: "dat")?.path
@@ -83,6 +97,12 @@ final class EngineBridge {
         settings.onMlOptionsChanged = { [weak self] in
             self?.syncMlOptions()
         }
+        // 손쉬운 사용 권한이 없어 CGEventTap을 못 쓰는 환경용 fallback 모니터
+        mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard let self, !HIDMapper.shared.isF19TapActive else { return }
+            guard !self.lastMarkedText.isEmpty, !CandidatePanel.shared.isOpen else { return }
+            self.commit(client: self.lastClient)
+        }
     }
 
     private func syncMlOptions() {
@@ -95,14 +115,109 @@ final class EngineBridge {
             settings.electronOneSyllableSafe
         )
         orot_engine_set_learning(handle, settings.learnWords)
-        orot_engine_set_layout(handle, settings.sebeolsik ? 1 : 0)
+        orot_engine_set_layout(handle, settings.koEngineLayout)
+        orot_engine_set_en_layout(handle, UInt8(settings.enLayout))
         orot_engine_set_languages(handle, settings.languages.contains(.korean), settings.languages.contains(.english))
+        orot_engine_set_ja_options(
+            handle,
+            settings.languages.contains(.japanese),
+            !settings.manualMode && settings.jaAutoConvert,
+            !settings.manualMode && settings.jaEnParticle
+        )
+        orot_engine_set_zh_options(
+            handle,
+            settings.languages.contains(.chinese),
+            !settings.manualMode && settings.zhAutoConvert
+        )
+        refreshPacksStatus()
         syncModeUI(mode: orot_engine_get_mode(handle))
     }
 
+    private func activePacksDirectory() -> URL? {
+        let userPacks = supportDir.appendingPathComponent("packs", isDirectory: true)
+        if FileManager.default.fileExists(atPath: userPacks.appendingPathComponent("ko.opack").path) {
+            return userPacks
+        }
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("packs", isDirectory: true),
+           FileManager.default.fileExists(atPath: bundled.appendingPathComponent("ko.opack").path) {
+            return bundled
+        }
+        return nil
+    }
+
+    private func formatBytes(_ bytes: UInt64) -> String {
+        if bytes >= 1_048_576 {
+            return String(format: "%.1f MB", Double(bytes) / 1_048_576.0)
+        }
+        if bytes >= 1024 {
+            return "\(bytes / 1024) KB"
+        }
+        return "\(bytes) B"
+    }
+
+    func refreshPacksStatus() {
+        guard let raw = orot_engine_active_packs(handle) else {
+            settings.loadedPacks = []
+            return
+        }
+        defer { orot_string_free(raw) }
+        let tsv = String(cString: raw)
+        let dir = activePacksDirectory()
+        var list: [PackInfo] = []
+        for line in tsv.split(separator: "\n") {
+            let p = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard p.count >= 3 else { continue }
+            var sizeStr = ""
+            if let dir,
+               let attrs = try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("\(p[0]).opack").path),
+               let sz = attrs[.size] as? UInt64 {
+                sizeStr = formatBytes(sz)
+            }
+            list.append(PackInfo(id: p[0], version: p[1], detail: p[2], sizeText: sizeStr))
+        }
+        settings.loadedPacks = list
+    }
+
+    /// 외부 `.opack` 파일(예: `ko.opack`, `en.opack`, `ja.opack`)을 지원 폴더의 `packs/`로 복사하고 즉시 리로드한다.
+    @discardableResult
+    func installPack(from sourceURL: URL) -> Bool {
+        guard sourceURL.pathExtension.lowercased() == "opack" else { return false }
+        let userPacks = supportDir.appendingPathComponent("packs", isDirectory: true)
+        let fm = FileManager.default
+        try? fm.createDirectory(at: userPacks, withIntermediateDirectories: true)
+        // 최초 사용자 팩 설치 시 번들에 있던 기존 팩들도 함께 복사해 ko/en/ja 구성을 유지한다.
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("packs", isDirectory: true),
+           let items = try? fm.contentsOfDirectory(at: bundled, includingPropertiesForKeys: nil) {
+            for item in items where item.pathExtension.lowercased() == "opack" {
+                let dst = userPacks.appendingPathComponent(item.lastPathComponent)
+                if !fm.fileExists(atPath: dst.path) {
+                    try? fm.copyItem(at: item, to: dst)
+                }
+            }
+        }
+        let target = userPacks.appendingPathComponent(sourceURL.lastPathComponent)
+        do {
+            if fm.fileExists(atPath: target.path) {
+                try fm.removeItem(at: target)
+            }
+            try fm.copyItem(at: sourceURL, to: target)
+        } catch {
+            return false
+        }
+        return reloadModel(from: userPacks)
+    }
+
     deinit {
+        if let m = mouseDownMonitor { NSEvent.removeMonitor(m) }
         modelDirWatcher?.cancel()
         orot_engine_free(handle)
+    }
+
+    /// Cmd+Tab / Cmd+` / 클릭 / 제스처 전환 직전에 호출된다.
+    /// Electron/Chromium은 commitFromSystem을 통해 50ms 유예 후 창 전환 시 복귀 시점으로 확정을 미룬다.
+    func commitBeforeWindowSwitch() {
+        guard !lastMarkedText.isEmpty, !CandidatePanel.shared.isOpen else { return }
+        commitFromSystem(client: lastClient)
     }
 
     private func fileStamp(for url: URL) -> (mtime: Date, size: UInt64)? {
@@ -133,6 +248,7 @@ final class EngineBridge {
         } else {
             settings.modelVersion = ""
         }
+        refreshPacksStatus()
     }
 
     private func startWatchingHotSwapModel() {
@@ -211,16 +327,64 @@ final class EngineBridge {
         }
     }
 
+    /// Electron/Chromium 창이 포커스를 되찾았을 때 보관해 둔 미확정 문자열을 1회 확정(밑줄 해제)한다.
+    @discardableResult
+    private func flushDeferredElectronCommit(for client: IMKTextInput) -> String? {
+        let key = ObjectIdentifier(client as AnyObject)
+        guard let text = deferredElectronCommits.removeValue(forKey: key), !text.isEmpty else {
+            return nil
+        }
+        deferredFlushWork?.cancel()
+        deferredFlushWork = nil
+        let notFound = NSRange(location: NSNotFound, length: NSNotFound)
+        client.insertText(text, replacementRange: notFound)
+        DebugLogger.shared.record(
+            src: "deferred_commit",
+            app: client.bundleIdentifier() ?? settings.activeAppName,
+            profile: settings.activeAppProfile,
+            mode: orot_engine_get_mode(handle),
+            commit: text,
+            preedit: "",
+            lastMarked: lastMarkedText,
+            consumed: false,
+            clientOK: true
+        )
+        return "DEFERRED_FLUSH(\(text.count))"
+    }
+
     func activate(client: IMKTextInput?) {
         isInputActive = true
+        deferredFlushWork?.cancel()
+        deferredFlushWork = nil
+        var extraFlags: [String] = []
         if let c = client {
             if let prev = lastClient, (prev as AnyObject) !== (c as AnyObject), !lastMarkedText.isEmpty {
-                commit(client: prev)
+                if !deferElectronCommitIfNeeded(client: prev) {
+                    commit(client: prev)
+                }
+            } else if !lastMarkedText.isEmpty, c.markedRange().location == NSNotFound {
+                // 같은 창/탭으로 돌아왔을 때 앱이 이미 조합을 비웠다면 엔진 상태만 동기화해 잔여 조합 꼬임을 막는다
+                orot_engine_abandon(handle)
+                lastMarkedText = ""
+                needsContextSync = true
             }
             lastClient = c
+            // 스페이스 스와이프 도중 발생하는 10ms짜리 가짜 activate 바운스를 피하기 위해
+            // 150ms 뒤에도 여전히 이 창이 활성이면 보관해 둔 미확정 문자열을 확정(밑줄 해제)한다.
+            let key = ObjectIdentifier(c as AnyObject)
+            if deferredElectronCommits[key] != nil {
+                extraFlags.append("HAS_DEFERRED")
+                let work = DispatchWorkItem { [weak self, weak c] in
+                    guard let self, let c, self.isInputActive, (self.lastClient as AnyObject?) === (c as AnyObject) else { return }
+                    _ = self.flushDeferredElectronCommit(for: c)
+                }
+                deferredFlushWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+            }
         }
         updateActiveApp(for: client)
         let mode = orot_engine_get_mode(handle)
+        if !lastMarkedText.isEmpty { extraFlags.append("STALE_MARKED_ON_ACTIVATE") }
         DebugLogger.shared.record(
             src: "activate",
             app: client?.bundleIdentifier() ?? settings.activeAppName,
@@ -228,7 +392,7 @@ final class EngineBridge {
             mode: mode,
             lastMarked: lastMarkedText,
             clientOK: client != nil,
-            extraFlags: lastMarkedText.isEmpty ? [] : ["STALE_MARKED_ON_ACTIVATE"]
+            extraFlags: extraFlags
         )
         syncModeUI(mode: mode)
     }
@@ -247,6 +411,8 @@ final class EngineBridge {
             )
             return
         }
+        deferredFlushWork?.cancel()
+        deferredFlushWork = nil
         DebugLogger.shared.record(
             src: "deactivate",
             app: client?.bundleIdentifier() ?? settings.activeAppName,
@@ -256,8 +422,53 @@ final class EngineBridge {
             clientOK: (client ?? lastClient) != nil
         )
         isInputActive = false
-        commit(client: client ?? lastClient)
+        let target = client ?? lastClient
+        // Electron/Chromium은 deactivate 시점에 이미 렌더러가 blur되어 insertText를 무시하고 밑줄을 남긴다.
+        // Rust 엔진만 비워 확정 문자열을 보관해 두고, 이 창으로 돌아와 포커스가 살아났을 때 1회 확정한다.
+        if let target, deferElectronCommitIfNeeded(client: target) {
+            return
+        }
+        commit(client: target)
         savePersonal(force: false)
+    }
+
+    /// Electron/Chromium의 blur 직전/직후(`commitComposition` 또는 `deactivate`) 호출 시
+    /// 이미 blur된 렌더러에 insertText를 버리지 않고 보관했다가 포커스 복귀 시 1회 확정한다.
+    private func deferElectronCommitIfNeeded(client target: IMKTextInput) -> Bool {
+        guard !lastMarkedText.isEmpty,
+              settings.activeAppProfile == UInt8(OROT_APP_ELECTRON) else {
+            return false
+        }
+        CandidatePanel.shared.close()
+        let res = orot_engine_force_commit(handle)
+        let commitStr = res.commit.map { String(cString: $0) } ?? lastMarkedText
+        orot_result_free(res)
+        if !commitStr.isEmpty {
+            deferredElectronCommits[ObjectIdentifier(target as AnyObject)] = commitStr
+        }
+        lastMarkedText = ""
+        needsContextSync = true
+        savePersonal(force: false)
+        return true
+    }
+
+    /// macOS `IMKInputController.commitComposition` 진입점.
+    /// Electron/Chromium에서 창/스페이스 전환 blur 직전(1ms 전)에 호출되는 경우를 대비해
+    /// 50ms 대기 후 `deactivate`가 오지 않고 같은 창이 계속 활성일 때만 바로 확정하고,
+    /// `deactivate`가 오면 창 복귀 시점으로 확정을 미룬다.
+    func commitFromSystem(client: IMKTextInput?) {
+        let target = client ?? lastClient
+        if let target, deferElectronCommitIfNeeded(client: target) {
+            deferredFlushWork?.cancel()
+            let work = DispatchWorkItem { [weak self, weak target] in
+                guard let self, let target, self.isInputActive, (self.lastClient as AnyObject?) === (target as AnyObject) else { return }
+                _ = self.flushDeferredElectronCommit(for: target)
+            }
+            deferredFlushWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
+            return
+        }
+        commit(client: target)
     }
 
     func savePersonal(force: Bool = true) {
@@ -342,9 +553,14 @@ final class EngineBridge {
     }
 
     func commit(client: IMKTextInput?) {
+        // insertText 동기 XPC 실행 중 deactivate/commitComposition이 재진입하면
+        // 빈 preedit로 setMarkedText("")가 호출되어 확정 글자를 지울 수 있으므로 재진입을 차단한다.
+        if isCommitting { return }
         if let c = client, let active = lastClient, (c as AnyObject) !== (active as AnyObject) {
             return
         }
+        isCommitting = true
+        defer { isCommitting = false }
         lastLangSwitchTime = nil
         CandidatePanel.shared.close()
         let target = client ?? lastClient
@@ -433,9 +649,12 @@ final class EngineBridge {
 
         // 1. QWERTY 알파벳 키
         if let ascii = qwertyLetterKeys[kc] {
-            if lastMarkedText.isEmpty && needsContextSync {
-                needsContextSync = false
-                syncContextFromClient(client)
+            if lastMarkedText.isEmpty {
+                _ = flushDeferredElectronCommit(for: client)
+                if needsContextSync {
+                    needsContextSync = false
+                    syncContextFromClient(client)
+                }
             }
             if settings.isActiveAppPassthrough && !isKorean && lastMarkedText.isEmpty {
                 return false
@@ -488,11 +707,11 @@ final class EngineBridge {
         // 3. 숫자·문장부호 등 출력 가능한 단일 문자
         if let chars = event.characters, chars.unicodeScalars.count == 1,
            let scalar = chars.unicodeScalars.first, scalar.value >= 0x21 && scalar.value != 0x7F {
-            if settings.sebeolsik {
+            if settings.sebeolsik || (!isKorean && settings.enLayout != 0) {
                 if settings.isActiveAppPassthrough && !isKorean && lastMarkedText.isEmpty {
                     return false
                 }
-                // 숫자 키패드는 세벌식에서도 숫자다
+                // 숫자 키패드는 세벌식·대체 영문 자판에서도 그대로 숫자다
                 if event.modifierFlags.contains(.numericPad) {
                     let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_FORCED_PUNCT), scalar.value, shift)
                     return apply(res, to: client, src: "fpunct", key: chars)
@@ -663,19 +882,20 @@ final class EngineBridge {
 
         if let client {
             if let commitStr, !commitStr.isEmpty {
-                // insertText는 현재 markedText를 대체하며 compositionend를 동기적으로 완료한다.
-                client.insertText(commitStr, replacementRange: notFoundRange)
+                // insertText는 동기 XPC 호출이라 실행 중 deactivate/commitComposition이 재진입할 수 있다.
+                // 재진입 시 setMarkedText("")가 호출되지 않도록 상태를 먼저 비운 뒤 insertText를 호출한다.
                 lastMarkedText = ""
+                client.insertText(commitStr, replacementRange: notFoundRange)
                 if !preeditStr.isEmpty {
+                    lastMarkedText = preeditStr
                     let sel = NSRange(location: preeditStr.utf16.count, length: 0)
                     client.setMarkedText(preeditStr, selectionRange: sel, replacementRange: notFoundRange)
-                    lastMarkedText = preeditStr
                 }
             } else if preeditStr != lastMarkedText {
                 // 직전과 다른 경우에만 setMarkedText 호출 (Slate/ProseMirror 불필요 갱신 차단)
+                lastMarkedText = preeditStr
                 let sel = NSRange(location: preeditStr.utf16.count, length: 0)
                 client.setMarkedText(preeditStr, selectionRange: sel, replacementRange: notFoundRange)
-                lastMarkedText = preeditStr
             }
 
             // 시스템 selectMode 대신 오롯 자체 메뉴바 아이콘을 즉시 갱신한다 (조합 중 강제 확정 방지)

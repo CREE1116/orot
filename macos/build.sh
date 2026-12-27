@@ -24,7 +24,10 @@ cp "$ROOT/macos/OrotIM/Resources/OrotSebeol-Serif.ttf" "$APP/Contents/Resources/
 if [ -f "$ROOT/macos/OrotIM/Resources/AppIcon.icns" ]; then
     cp "$ROOT/macos/OrotIM/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 fi
-if [ -f "$ROOT/models/model.orot" ]; then
+if [ -f "$ROOT/models/packs/ko.opack" ] && [ -f "$ROOT/models/packs/en.opack" ]; then
+    mkdir -p "$APP/Contents/Resources/packs"
+    cp "$ROOT/models/packs/"*.opack "$APP/Contents/Resources/packs/"
+elif [ -f "$ROOT/models/model.orot" ]; then
     cp "$ROOT/models/model.orot" "$APP/Contents/Resources/model.orot"
 elif [ -f "$ROOT/models/orot_v2.dat" ]; then
     cp "$ROOT/models/orot_v2.dat" "$APP/Contents/Resources/orot_v2.dat"

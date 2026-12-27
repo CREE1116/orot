@@ -4,10 +4,14 @@ use crate::advisor::{
 use crate::composer::{compose_hangul_keys, HangulComposer};
 use crate::diag::DiagRing;
 use crate::key::{AppProfile, KeyEvent, KeyStroke, Mode};
-use crate::layout::Layout;
+use crate::layout::{EnLayout, Layout};
 use std::collections::VecDeque;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{Duration, Instant};
 
 const MAX_PREV_WORDS: usize = 4;
+#[cfg(not(target_arch = "wasm32"))]
+const MANUAL_SWITCH_TTL: Duration = Duration::from_secs(5);
 
 /// 키 이벤트 하나를 처리한 결과. 플랫폼 입력기(Swift IMK 등)가 이 결과를 그대로 적용한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,12 +39,17 @@ pub struct OrotEngine<A: Advisor = NoopAdvisor> {
     raw_passthrough_token: bool,
     /// 영문 조각에 바로 이어진 `.`·`/` 뒤인지 (`main.o에`). 조합은 하되 언어 전환 없이 조사만 살핀다
     after_connector: bool,
+    /// 직전 문자가 ASCII 숫자(`0`..=`9`)인지 (`3대`, `75.0도` 등 단위명사 오교정 방지)
+    after_digit: bool,
     /// 스페이스 뒤에도 확정하지 않고 친 그대로 밑줄로 들고 있는 애매한 어절들. 다음 어절이 정해지면 함께 확정한다
     held: Vec<(Vec<KeyStroke>, PrevWord)>,
     /// Advisor가 중간에 텍스트를 덮어쓴 경우 표시용 오버라이드
     override_preedit: Option<String>,
     /// 사용자가 직접 한영 키를 누른 직후인지
     manual_switch: bool,
+    /// `manual_switch`가 설정된 시각 (5초 이상 지나면 만료되어 잊고 친 다음 단어의 자동 전환을 막지 않는다)
+    #[cfg(not(target_arch = "wasm32"))]
+    manual_switch_at: Option<Instant>,
     /// 현재 단어가 Advisor에 의해 자동 변환된 상태인지
     auto_changed: Option<(SuggestionReason, Mode)>,
     /// 직전에 확정한 어절
@@ -51,6 +60,9 @@ pub struct OrotEngine<A: Advisor = NoopAdvisor> {
     prev_words: VecDeque<PrevWord>,
     /// 방금 확정한 어절의 `Accepted`. 다음 어절까지 남아 있어야 모델에 알린다
     unconfirmed: Option<Feedback>,
+    /// 방금 확정한 어절이 자동 변환이었던 경우: (원본 키열, 원래 모드, 사유, 확정 글자 수).
+    /// 확정 직후 ⌫로 공백/구두점을 넘어 어절 본체를 지우면 즉시 `DeletedAfterAutoChange`를 보낸다.
+    retractable_auto: Option<(Vec<KeyStroke>, Mode, SuggestionReason, isize)>,
     /// 다음 어절이 띄어쓰기 없이 `unconfirmed`에 이어진다 (갤럭시 + 한/영 + S)
     glued: bool,
     /// 확정한 말을 지우는 중이면, 그 말과 띄어쓰기를 다 지우기까지 남은 글자 수
@@ -61,6 +73,8 @@ pub struct OrotEngine<A: Advisor = NoopAdvisor> {
     esc_to_english: bool,
     /// 쓰는 언어가 하나뿐이면 그 언어. 한/영 키도 자동 전환도 여기서 벗어나지 않는다
     only: Option<Mode>,
+    /// 영문 자판 배열 (QWERTY / Colemak / Dvorak)
+    en_layout: EnLayout,
     advisor: A,
     diag: DiagRing,
 }
@@ -86,19 +100,24 @@ impl<A: Advisor> OrotEngine<A> {
             raw_keys: Vec::new(),
             raw_passthrough_token: false,
             after_connector: false,
+            after_digit: false,
             held: Vec::new(),
             override_preedit: None,
             manual_switch: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            manual_switch_at: None,
             auto_changed: None,
             last_word: None,
             erased_from: None,
             prev_words: VecDeque::with_capacity(MAX_PREV_WORDS),
             unconfirmed: None,
+            retractable_auto: None,
             glued: false,
             erase_left: None,
             lang_switch_undo: None,
             esc_to_english: true,
             only: None,
+            en_layout: EnLayout::Qwerty,
             advisor,
             diag: DiagRing::new(),
         }
@@ -137,9 +156,46 @@ impl<A: Advisor> OrotEngine<A> {
         Some(out)
     }
 
+    /// 영문 자판을 바꾼다. 조합 중이던 글자는 확정해 돌려준다.
+    pub fn set_en_layout(&mut self, layout: EnLayout) -> Option<EngineOutput> {
+        if self.en_layout == layout {
+            return None;
+        }
+        let out = self.force_commit();
+        self.en_layout = layout;
+        Some(out)
+    }
+
     /// 숫자와 기호 글쇠도 자판에 맞게 읽는다. 자모면 낱말을 이루고, 빈자리의 다른 기호면 그 기호를 바로 넣는다.
     /// 셸이 가져갈 키인지 먼저 물어보는 OS(Windows)에서는 셸도 부른다.
     pub fn resolve(&self, event: KeyEvent) -> KeyEvent {
+        // 영문 모드 + 비-QWERTY 자판(Colemak/Dvorak)이면 물리 QWERTY 글쇠를 영문 자판 글자로 먼저 변환한다.
+        if self.mode == Mode::English && self.en_layout != EnLayout::Qwerty {
+            match event {
+                KeyEvent::Letter(ks) => {
+                    let raw = if ks.shift { ks.key.to_ascii_uppercase() } else { ks.key };
+                    let mapped = self.en_layout.map_char(raw);
+                    return if mapped.is_ascii_alphabetic() {
+                        KeyEvent::Letter(KeyStroke::new(mapped.to_ascii_lowercase(), mapped.is_ascii_uppercase()))
+                    } else if self.word_active() {
+                        KeyEvent::Punct(mapped)
+                    } else {
+                        KeyEvent::ForcedPunct(mapped)
+                    };
+                }
+                KeyEvent::Punct(c) => {
+                    let mapped = self.en_layout.map_char(c);
+                    return if mapped.is_ascii_alphabetic() {
+                        KeyEvent::Letter(KeyStroke::new(mapped.to_ascii_lowercase(), mapped.is_ascii_uppercase()))
+                    } else if mapped != c {
+                        if self.word_active() { KeyEvent::Punct(mapped) } else { KeyEvent::ForcedPunct(mapped) }
+                    } else {
+                        KeyEvent::Punct(c)
+                    };
+                }
+                _ => {}
+            }
+        }
         match event {
             KeyEvent::Punct(c)
                 if self.composer.layout().is_jamo_punct(c)
@@ -203,13 +259,42 @@ impl<A: Advisor> OrotEngine<A> {
         }
     }
 
+    fn mark_manual_switch(&mut self) {
+        self.manual_switch = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.manual_switch_at = Some(Instant::now());
+        }
+    }
+
+    fn clear_manual_switch(&mut self) {
+        self.manual_switch = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.manual_switch_at = None;
+        }
+    }
+
+    fn expire_stale_manual_switch(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.manual_switch {
+            if let Some(t) = self.manual_switch_at {
+                if t.elapsed() >= MANUAL_SWITCH_TTL {
+                    self.clear_manual_switch();
+                }
+            }
+        }
+    }
+
     /// 입력 메뉴 등에서 모드를 외부에서 직접 설정할 때 호출
     pub fn set_mode(&mut self, mode: Mode) -> EngineOutput {
         let committed = self.commit_internal(false);
         let committed = self.release_held(committed);
         self.mode = self.allowed(mode);
-        self.manual_switch = true;
+        self.mark_manual_switch();
         self.raw_passthrough_token = false;
+        self.after_digit = false;
+        self.retractable_auto = None;
         let out = EngineOutput {
             commit: committed,
             preedit: String::new(),
@@ -276,8 +361,10 @@ impl<A: Advisor> OrotEngine<A> {
         self.erase_left = None;
         self.held.clear();
         self.after_connector = false;
+        self.after_digit = false;
         self.prev_words.clear();
         self.raw_passthrough_token = false;
+        self.retractable_auto = None;
     }
 
     /// 조합 중이던 글자를 사용자가 후보에서 고른 `text`로 바꿨다. 글자는 셸이 넣는다.
@@ -304,14 +391,18 @@ impl<A: Advisor> OrotEngine<A> {
 
     /// 포커스 이동·마우스 클릭·앱 전환 시 강제 확정 (`commitComposition`)
     pub fn force_commit(&mut self) -> EngineOutput {
-        let committed = self.commit_internal(true);
+        // 백스페이스로 지우던 미완성 조합(예: "ㄱ 소ㅈ")은 강제 확정 시 모델에 넘기지 않고 그대로 확정한다.
+        let run_advisor = self.erased_from.is_none();
+        let committed = self.commit_internal(run_advisor);
         let committed = self.release_held(committed);
         self.glued = false;
         self.erase_left = None;
         self.prev_words.clear();
         self.after_connector = false;
-        self.manual_switch = false;
+        self.after_digit = false;
+        self.clear_manual_switch();
         self.raw_passthrough_token = false;
+        self.retractable_auto = None;
         let out = EngineOutput {
             commit: committed,
             preedit: String::new(),
@@ -346,7 +437,10 @@ impl<A: Advisor> OrotEngine<A> {
             self.record_diag("hold", &out);
             return out;
         }
-        if !matches!(event, KeyEvent::Letter(_) | KeyEvent::Backspace) && !self.word_active() {
+        if !matches!(event, KeyEvent::Letter(_) | KeyEvent::Backspace)
+            && !self.word_active()
+            && !(self.after_connector && matches!(event, KeyEvent::Punct(':' | '-')))
+        {
             self.after_connector = false;
             if event != KeyEvent::LangSwitch {
                 self.glued = false;
@@ -405,7 +499,93 @@ impl<A: Advisor> OrotEngine<A> {
         {
             return false;
         }
+        // 이미 조기 스페이스바 후보(`안ㄴ`, `프로ㄱ`)가 보류 중이면 2번째 어절은 보류하지 않고 즉시 병합·확정한다.
+        if self.held.len() == 1 && Self::has_dangling_ko_jamo(&self.held[0].1.text) {
+            return false;
+        }
+        // 완성 음절 + 깨진 자모(`프로ㄱ`, `안ㄴ`, `컴ㅍ`, `했ㅇ`)는 조기 스페이스바 가능성이 높으므로 1어절 보류한다.
+        // (`ㅋㅋ`, `ㅎㅎ` 같은 순수 자모 슬랭은 완성 음절이 없으므로 보류하지 않음)
+        if self.mode == Mode::Korean && Self::has_dangling_ko_jamo(&self.word_preedit()) {
+            return true;
+        }
         self.with_window(true, |advisor, words, ctx| advisor.is_ambiguous(words, ctx))
+    }
+
+    fn has_dangling_ko_jamo(text: &str) -> bool {
+        let mut chars = text.chars();
+        let Some(last) = chars.next_back() else { return false };
+        let mut has_syll = false;
+        for c in chars {
+            if ('가'..='힣').contains(&c) {
+                has_syll = true;
+            } else {
+                return false;
+            }
+        }
+        has_syll && ('ㄱ'..='ㅣ').contains(&last)
+    }
+
+    /// 조기 스페이스바 병합 시도:
+    /// - Case A: `안ㄴ` + `ㅕㅇ` -> `안녕` (앞 어절 깨진 자모 + 뒷 어절 자모 시작 + 합치면 완성형 한글)
+    /// - Case B: `프로ㄱ` + `램` -> `프로그램` (키 대신 스페이스바를 눌러 1키 누락된 경우, 모델의 누락 복원 채널로 검증)
+    fn try_merge_premature_space(&mut self) -> Option<Suggestion> {
+        if self.held.len() != 1 || self.mode != Mode::Korean || self.raw_keys.is_empty() {
+            return None;
+        }
+        let (ref w0_keys, ref w0_word) = self.held[0];
+        if w0_word.mode != Mode::Korean || !Self::has_dangling_ko_jamo(&w0_word.text) {
+            return None;
+        }
+        let w1_text = self.word_preedit();
+        let mut merged_keys = Vec::with_capacity(w0_keys.len() + self.raw_keys.len());
+        merged_keys.extend_from_slice(w0_keys);
+        merged_keys.extend_from_slice(&self.raw_keys);
+
+        let mut comp = HangulComposer::with_layout(self.composer.layout());
+        for &ks in &merged_keys {
+            comp.push(ks);
+        }
+        let merged_text = comp.text();
+
+        // Case A: 뒷 어절이 자모로 시작하고 합치면 깨짐 없는 완성형 한글이 되는 경우 (100% 조기 스페이스)
+        let w1_starts_jamo = w1_text.chars().next().is_some_and(|c| ('ㄱ'..='ㅣ').contains(&c));
+        let merged_suggestion = if w1_starts_jamo && crate::is_complete_hangul(&merged_text) {
+            Some(Suggestion {
+                text: merged_text,
+                mode: Mode::Korean,
+                reason: SuggestionReason::TypoCorrection,
+                score: 1.0,
+            })
+        } else if !crate::is_complete_hangul(&merged_text) {
+            // Case B: 다음 키 대신 스페이스바를 누른 경우 (`프로ㄱ` + `램` -> `프로그램`)
+            let known = self.prev_words.len().saturating_sub(self.held.len());
+            let prev: Vec<PrevWord> = self.prev_words.iter().take(known).cloned().collect();
+            let ctx = AdvisorContext {
+                keys: &[],
+                mode: Mode::Korean,
+                manual_switch: false,
+                prev_words: &prev,
+                app_profile: self.app_profile,
+            };
+            self.advisor
+                .on_words_end(&[merged_keys.clone()], &ctx)
+                .into_iter()
+                .next()
+                .flatten()
+                .filter(|s| {
+                    s.mode == Mode::Korean
+                        && s.reason == SuggestionReason::TypoCorrection
+                        && crate::is_complete_hangul(&s.text)
+                })
+        } else {
+            None
+        }?;
+
+        // 병합 확정: held[0]을 제거하고 raw_keys를 병합 키열로 교체한다.
+        self.held.clear();
+        self.prev_words.pop_back();
+        self.raw_keys = merged_keys;
+        Some(merged_suggestion)
     }
 
     /// 미뤄 둔 어절들(과 지금 어절)을 첫 어절의 문맥으로 모델에 보인다.
@@ -428,14 +608,28 @@ impl<A: Advisor> OrotEngine<A> {
 
     /// 미뤄 둔 어절들을 다시 판단한다. `current`면 지금 어절까지 함께 보고 그 판단을 돌려준다.
     fn settle_held(&mut self, current: bool) -> Option<Suggestion> {
+        if current {
+            if let Some(merged) = self.try_merge_premature_space() {
+                return Some(merged);
+            }
+        }
         let mut found = self.with_window(current, |advisor, words, ctx| advisor.on_words_end(words, ctx));
         let last = if current { found.pop().flatten() } else { None };
         let known = self.prev_words.len().saturating_sub(self.held.len());
         for (i, s) in found.into_iter().enumerate() {
             let Some(s) = s else { continue };
+            let orig_mode = self.held[i].1.mode;
             if i + 1 == self.held.len() {
                 if let Some(Feedback::Accepted { text, mode, was_auto_changed, .. }) = &mut self.unconfirmed {
                     (*text, *mode, *was_auto_changed) = (s.text.clone(), s.mode, true);
+                }
+                if !current && self.app_profile != AppProfile::Terminal {
+                    self.retractable_auto = Some((
+                        self.held[i].0.clone(),
+                        orig_mode,
+                        s.reason,
+                        s.text.chars().count() as isize,
+                    ));
                 }
             }
             self.held[i].1 = PrevWord { text: s.text, mode: s.mode };
@@ -535,6 +729,10 @@ impl<A: Advisor> OrotEngine<A> {
         self.lang_switch_undo = None;
         self.override_preedit = None;
         self.erased_from = None;
+        self.retractable_auto = None;
+        if !self.word_active() {
+            self.expire_stale_manual_switch();
+        }
         self.raw_keys.push(ks);
         if self.mode == Mode::Korean {
             self.composer.push(ks);
@@ -557,9 +755,11 @@ impl<A: Advisor> OrotEngine<A> {
             }
         }
 
-        // 중간 판단(on_key) 조회
-        if let Some(suggestion) = self.query_advisor(false) {
-            self.apply_suggestion(suggestion);
+        // 중간 판단(on_key) 조회 (`after_connector` 뒤에서는 언어 전환 없이 끝에서만 조사를 살핀다)
+        if !self.after_connector {
+            if let Some(suggestion) = self.query_advisor(false) {
+                self.apply_suggestion(suggestion);
+            }
         }
 
         EngineOutput {
@@ -576,6 +776,8 @@ impl<A: Advisor> OrotEngine<A> {
     fn handle_space(&mut self) -> EngineOutput {
         self.raw_passthrough_token = false;
         if !self.word_active() {
+            self.after_digit = false;
+            self.retractable_auto = None;
             return EngineOutput {
                 commit: None,
                 preedit: String::new(),
@@ -655,8 +857,27 @@ impl<A: Advisor> OrotEngine<A> {
         }
 
         if !self.word_active() {
+            self.retractable_auto = None;
             if !force {
-                if matches!(ch, '/' | '@' | '#' | ':' | '-' | '.') {
+                if ch.is_ascii_digit() {
+                    self.after_digit = true;
+                } else {
+                    self.after_digit = false;
+                    if matches!(ch, '.' | '!' | '?' | ';' | '\n') {
+                        self.prev_words.clear();
+                    }
+                }
+                if self.after_connector && ch == ':' {
+                    self.raw_passthrough_token = false;
+                } else if ch == '-'
+                    && self.mode == Mode::English
+                    && self.app_profile == AppProfile::Normal
+                    && self.advisor.wants_english_preedit()
+                {
+                    // 일반 앱 영문 모드에서 `--release로`, `-v에` 등 CLI 플래그 뒤 조사를 살핀다
+                    self.after_connector = true;
+                    self.raw_passthrough_token = false;
+                } else if matches!(ch, '/' | '@' | '#' | ':' | '-' | '.') {
                     self.raw_passthrough_token = true;
                 }
                 return EngineOutput {
@@ -668,6 +889,7 @@ impl<A: Advisor> OrotEngine<A> {
                 };
             }
             self.raw_passthrough_token = false;
+            self.after_digit = false;
             self.prev_words.clear();
             return EngineOutput {
                 commit: Some(ch.to_string()),
@@ -705,10 +927,14 @@ impl<A: Advisor> OrotEngine<A> {
         // 낱말이 어느 말로 정해졌는지에 따라 같은 글쇠가 다른 기호를 낸다
         let ch = if force { ch } else { self.symbol(ch) };
         text.push(ch);
-        self.prev_words.clear();
-        // 영문 조각에 이어진 `.`·`/`는 뒤에 조사가 붙을 수 있어 조합을 유지한다.
+        self.after_digit = ch.is_ascii_digit();
+        // 문장 종결 부호에서만 앞 문맥을 비우고, 쉼표·괄호·따옴표 등 절 내 부호에서는 앞말 문맥을 유지한다
+        if force || matches!(ch, '.' | '!' | '?' | ';' | '\n') {
+            self.prev_words.clear();
+        }
+        // 영문 조각에 이어진 `.`·`/`·`:`는 뒤에 조사가 붙을 수 있어 조합을 유지한다 (`main.rs에`, `std::io::Result를`).
         // 편집기(Electron)·터미널은 자동완성이 원시 키를 봐야 하므로 지금처럼 통과시킨다.
-        self.after_connector = matches!(ch, '/' | '.')
+        self.after_connector = matches!(ch, '/' | '.' | ':')
             && self.mode == Mode::English
             && self.app_profile == AppProfile::Normal
             && self.advisor.wants_english_preedit();
@@ -726,7 +952,9 @@ impl<A: Advisor> OrotEngine<A> {
     /// ESC: 조합 중이면 확정하고, 설정이 켜져 있으면 한글 모드에서 영어 모드로 전환한다 (ESC 키 자체는 앱으로 통과).
     fn handle_escape(&mut self) -> EngineOutput {
         self.raw_passthrough_token = false;
+        self.retractable_auto = None;
         let committed = self.commit_internal(true);
+        self.after_digit = false;
         self.prev_words.clear();
         let mut switched = false;
         if self.esc_to_english && self.only.is_none() && self.mode == Mode::Korean {
@@ -753,6 +981,8 @@ impl<A: Advisor> OrotEngine<A> {
     ) -> EngineOutput {
         self.raw_passthrough_token = false;
         if !self.word_active() {
+            self.after_digit = false;
+            self.retractable_auto = None;
             if reset_context {
                 self.prev_words.clear();
             }
@@ -795,12 +1025,26 @@ impl<A: Advisor> OrotEngine<A> {
 
     fn handle_backspace(&mut self) -> EngineOutput {
         if !self.word_active() {
+            self.after_digit = false;
             let left = self.erase_left.unwrap_or(match self.unconfirmed.take() {
                 Some(Feedback::Accepted { text, .. }) => text.chars().count() as isize + 1,
                 _ => 0,
             });
-            self.erase_left = Some(left - 1);
+            let next_left = left - 1;
+            self.erase_left = Some(next_left);
             self.glued = false;
+            // 직전 자동 변환 어절의 공백/구두점을 넘어 본체 글자를 지우기 시작하면 즉시 되돌림 피드백 전송
+            if let Some((_, _, _, word_len)) = self.retractable_auto {
+                if next_left < word_len {
+                    if let Some((keys, original_mode, reason, _)) = self.retractable_auto.take() {
+                        self.advisor.feedback(Feedback::DeletedAfterAutoChange {
+                            keys,
+                            original_mode,
+                            reason,
+                        });
+                    }
+                }
+            }
             return EngineOutput {
                 commit: None,
                 preedit: String::new(),
@@ -882,6 +1126,8 @@ impl<A: Advisor> OrotEngine<A> {
             };
         }
         self.raw_passthrough_token = false;
+        self.after_digit = false;
+        self.retractable_auto = None;
         // 0.5초 길게 누르기 시 되돌릴 수 있게 직전 상태 저장
         self.lang_switch_undo = Some((
             self.mode,
@@ -893,7 +1139,7 @@ impl<A: Advisor> OrotEngine<A> {
 
         if !self.word_active() {
             self.mode = new_mode;
-            self.manual_switch = true;
+            self.mark_manual_switch();
             return EngineOutput {
                 commit: None,
                 preedit: String::new(),
@@ -906,7 +1152,7 @@ impl<A: Advisor> OrotEngine<A> {
         // 자동 변환된 단어인 경우에만 단어 전체를 반대로 뒤집는다
         if let Some((reason, _orig)) = self.auto_changed.take() {
             self.mode = new_mode;
-            self.manual_switch = true;
+            self.mark_manual_switch();
             self.override_preedit = None;
             self.advisor.feedback(Feedback::RevertedByLangKey {
                 keys: self.raw_keys.clone(),
@@ -933,7 +1179,7 @@ impl<A: Advisor> OrotEngine<A> {
         let committed = self.commit_internal(false);
         self.glued = true;
         self.mode = new_mode;
-        self.manual_switch = true;
+        self.mark_manual_switch();
         EngineOutput {
             commit: committed,
             preedit: String::new(),
@@ -983,9 +1229,21 @@ impl<A: Advisor> OrotEngine<A> {
             return None;
         }
 
+        let after_digit = std::mem::take(&mut self.after_digit);
         if std::mem::take(&mut self.after_connector) {
             let keys = self.word_preedit();
-            if let Some(text) = self.advisor.identifier_tail(&keys).filter(|_| run_word_end_advisor) {
+            let tail = if run_word_end_advisor {
+                if let Some(pos) = keys.rfind(['-', '_']) {
+                    self.advisor
+                        .identifier_tail(&keys[pos + 1..])
+                        .map(|t| format!("{}{}", &keys[..=pos], t))
+                } else {
+                    self.advisor.identifier_tail(&keys)
+                }
+            } else {
+                None
+            };
+            if let Some(text) = tail {
                 self.apply_suggestion(Suggestion {
                     text,
                     mode: Mode::Korean,
@@ -1006,23 +1264,41 @@ impl<A: Advisor> OrotEngine<A> {
                 self.settle_held(true)
             };
             if let Some(suggestion) = suggestion {
-                self.apply_suggestion(suggestion);
+                // 숫자 직후 완성된 1음절 한글(`3대`, `75.0도` 등 단위명사)은 투기적 오타 교정을 억제한다
+                let suppress_digit_unit_typo = after_digit
+                    && suggestion.reason == SuggestionReason::TypoCorrection
+                    && self.mode == Mode::Korean
+                    && {
+                        let s = self.composer.text();
+                        s.chars().count() == 1 && s.chars().all(|c| ('가'..='힣').contains(&c))
+                    };
+                if !suppress_digit_unit_typo {
+                    self.apply_suggestion(suggestion);
+                }
             }
         }
 
         let final_text = self.word_preedit();
         let keys = std::mem::take(&mut self.raw_keys);
-        let was_auto = self.auto_changed.take().is_some();
+        let auto_change = self.auto_changed.take();
+        let was_auto = auto_change.is_some();
         self.erased_from = None;
         self.composer.clear();
         self.lang_switch_undo = None;
         self.override_preedit = None;
-        self.manual_switch = false;
+        self.clear_manual_switch();
 
         if final_text.is_empty() {
+            self.retractable_auto = None;
             return None;
         }
 
+        self.retractable_auto = if let Some((reason, orig_mode)) = auto_change {
+            (!keys.is_empty() && self.app_profile != AppProfile::Terminal)
+                .then(|| (keys.clone(), orig_mode, reason, final_text.chars().count() as isize))
+        } else {
+            None
+        };
         self.note_accepted(keys, &final_text, was_auto);
 
         if self.prev_words.len() == MAX_PREV_WORDS {
@@ -1629,5 +1905,221 @@ mod tests {
             assert_eq!(e.handle_key(KeyEvent::Backspace).preedit, left);
             assert_eq!(e.raw_keys.iter().map(|k| k.as_english_char()).collect::<String>(), keys);
         }
+    }
+
+    #[test]
+    fn namespace_double_colon_preserves_after_connector() {
+        struct Tail;
+        impl Advisor for Tail {
+            fn wants_english_preedit(&self) -> bool { true }
+            fn identifier_tail(&mut self, keys: &str) -> Option<String> {
+                (keys == "Resultfmf").then(|| "Result를".to_string())
+            }
+        }
+        let mut e = OrotEngine::with_advisor(Tail);
+        e.set_mode(Mode::English);
+        let mut out = String::new();
+        for c in "std::io::Resultfmf ".chars() {
+            let r = e.handle_key(match c {
+                ' ' => KeyEvent::Space,
+                ':' => KeyEvent::Punct(':'),
+                c => KeyEvent::Letter(KeyStroke::new(c.to_ascii_lowercase(), c.is_ascii_uppercase())),
+            });
+            out.push_str(&r.commit.unwrap_or_default());
+            if !r.consume_key {
+                out.push(c);
+            }
+        }
+        assert_eq!(out, "std::io::Result를 ");
+    }
+
+    #[test]
+    fn premature_space_merges_broken_hangul_and_keeps_slang() {
+        let mut e = OrotEngine::new();
+        // 1) "ㅋㅋ " 같은 순수 자모 슬랭은 보류하지 않고 즉시 확정
+        let mut committed = String::new();
+        for ch in ['z', 'z'] {
+            let o = e.handle_key(KeyEvent::Letter(KeyStroke::new(ch, false)));
+            if let Some(c) = o.commit { committed.push_str(&c); }
+        }
+        let o = e.handle_key(KeyEvent::Space);
+        if let Some(c) = o.commit { committed.push_str(&c); }
+        assert_eq!(committed, "ㅋㅋ ");
+        assert!(e.current_preedit().is_empty());
+
+        // 2) "안ㄴ" + Space + "ㅕㅇ" + Space -> "안녕 " (조기 스페이스바 자동 병합!)
+        committed.clear();
+        for ev in [
+            KeyEvent::Letter(KeyStroke::new('d', false)),
+            KeyEvent::Letter(KeyStroke::new('k', false)),
+            KeyEvent::Letter(KeyStroke::new('s', false)),
+            KeyEvent::Letter(KeyStroke::new('s', false)),
+            KeyEvent::Space,
+            KeyEvent::Letter(KeyStroke::new('u', false)),
+            KeyEvent::Letter(KeyStroke::new('d', false)),
+            KeyEvent::Space,
+        ] {
+            let o = e.handle_key(ev);
+            if let Some(c) = o.commit { committed.push_str(&c); }
+        }
+        assert_eq!(committed, "안녕 ");
+    }
+
+    #[test]
+    fn digit_glued_single_syllable_suppresses_typo_not_lang_switch() {
+        struct DigitTestAdvisor;
+        impl Advisor for DigitTestAdvisor {
+            fn on_word_end(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
+                let s: String = ctx.keys.iter().map(|k| k.as_english_char()).collect();
+                match (ctx.mode, s.as_str()) {
+                    (Mode::Korean, "eo") => Some(Suggestion {
+                        text: "때".into(),
+                        mode: Mode::Korean,
+                        reason: SuggestionReason::TypoCorrection,
+                        score: 2.0,
+                    }),
+                    (Mode::Korean, "kg") => Some(Suggestion {
+                        text: "kg".into(),
+                        mode: Mode::English,
+                        reason: SuggestionReason::AutoLangSwitch,
+                        score: 5.0,
+                    }),
+                    _ => None,
+                }
+            }
+        }
+
+        let mut e = OrotEngine::with_advisor(DigitTestAdvisor);
+        // `3대 `: 숫자 직후 1음절 한글 오타 교정은 억제되어 `3대 ` 유지
+        let mut out = String::new();
+        for ev in [
+            KeyEvent::Punct('3'),
+            KeyEvent::Letter(KeyStroke::new('e', false)),
+            KeyEvent::Letter(KeyStroke::new('o', false)),
+            KeyEvent::Space,
+        ] {
+            let r = e.handle_key(ev);
+            out.push_str(r.commit.as_deref().unwrap_or(""));
+            if !r.consume_key {
+                if let KeyEvent::Punct(c) = ev {
+                    out.push(c);
+                }
+            }
+        }
+        assert_eq!(out, "3대 ");
+
+        // `3kg `: 숫자 직후라도 AutoLangSwitch는 정상 동작
+        let mut out2 = String::new();
+        for ev in [
+            KeyEvent::Punct('3'),
+            KeyEvent::Letter(KeyStroke::new('k', false)),
+            KeyEvent::Letter(KeyStroke::new('g', false)),
+            KeyEvent::Space,
+        ] {
+            let r = e.handle_key(ev);
+            out2.push_str(r.commit.as_deref().unwrap_or(""));
+            if !r.consume_key {
+                if let KeyEvent::Punct(c) = ev {
+                    out2.push(c);
+                }
+            }
+        }
+        assert_eq!(out2, "3kg ");
+    }
+
+    #[test]
+    fn comma_preserves_prev_words_while_period_clears() {
+        let mut e = OrotEngine::new();
+        type_letters(&mut e, "dkssud"); // 안녕
+        e.handle_key(KeyEvent::Punct(','));
+        assert_eq!(ctx_texts(&e), vec![("안녕".into(), Mode::Korean)]);
+
+        type_letters(&mut e, "gktpdy"); // 하세요
+        e.handle_key(KeyEvent::Punct('.'));
+        assert!(ctx_texts(&e).is_empty());
+    }
+
+    #[test]
+    fn cli_flag_tail_converts_korean_particle_in_normal_app() {
+        struct FlagTail;
+        impl Advisor for FlagTail {
+            fn wants_english_preedit(&self) -> bool { true }
+            fn identifier_tail(&mut self, keys: &str) -> Option<String> {
+                match keys {
+                    "releasefh" => Some("release로".into()),
+                    "cachefh" => Some("cache로".into()),
+                    _ => None,
+                }
+            }
+        }
+        let run = |profile: AppProfile, input: &str| {
+            let mut e = OrotEngine::with_advisor(FlagTail);
+            e.set_app_profile(profile);
+            e.set_mode(Mode::English);
+            let mut out = String::new();
+            for c in input.chars() {
+                let r = e.handle_key(match c {
+                    ' ' => KeyEvent::Space,
+                    '-' => KeyEvent::Punct('-'),
+                    c => KeyEvent::Letter(KeyStroke::new(c, false)),
+                });
+                out.push_str(r.commit.as_deref().unwrap_or(""));
+                if !r.consume_key {
+                    out.push(c);
+                }
+            }
+            out
+        };
+        assert_eq!(run(AppProfile::Normal, "--releasefh "), "--release로 ");
+        assert_eq!(run(AppProfile::Normal, "--no-cachefh "), "--no-cache로 ");
+        assert_eq!(run(AppProfile::Terminal, "--releasefh "), "--releasefh ");
+    }
+
+    #[test]
+    fn post_space_backspace_retract_emits_deleted_after_auto_change() {
+        use std::sync::{Arc, Mutex};
+
+        struct AutoTypoAdvisor {
+            reverted: Arc<Mutex<Vec<(String, Mode, SuggestionReason)>>>,
+        }
+        impl Advisor for AutoTypoAdvisor {
+            fn on_word_end(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
+                let s: String = ctx.keys.iter().map(|k| k.as_english_char()).collect();
+                (ctx.mode == Mode::Korean && s == "eo").then(|| Suggestion {
+                    text: "때".into(),
+                    mode: Mode::Korean,
+                    reason: SuggestionReason::TypoCorrection,
+                    score: 3.0,
+                })
+            }
+            fn feedback(&mut self, signal: Feedback) {
+                if let Feedback::DeletedAfterAutoChange { keys, original_mode, reason } = signal {
+                    let s: String = keys.iter().map(|k| k.as_english_char()).collect();
+                    self.reverted.lock().unwrap().push((s, original_mode, reason));
+                }
+            }
+        }
+
+        let reverted = Arc::new(Mutex::new(Vec::new()));
+        let mut e = OrotEngine::with_advisor(AutoTypoAdvisor { reverted: reverted.clone() });
+
+        // 1) 스페이스만 지우고 쉼표를 치는 경우: 되돌림 피드백이 오발되면 안 됨
+        type_letters(&mut e, "eo");
+        assert_eq!(e.handle_key(KeyEvent::Space).commit.as_deref(), Some("때 "));
+        e.handle_key(KeyEvent::Backspace); // 공백만 삭제
+        assert!(reverted.lock().unwrap().is_empty());
+        e.handle_key(KeyEvent::Punct(','));
+        assert!(reverted.lock().unwrap().is_empty());
+
+        // 2) 스페이스 + 본체 글자까지 지우면 즉시 DeletedAfterAutoChange 발송
+        type_letters(&mut e, "eo");
+        assert_eq!(e.handle_key(KeyEvent::Space).commit.as_deref(), Some("때 "));
+        e.handle_key(KeyEvent::Backspace); // 공백 삭제
+        assert!(reverted.lock().unwrap().is_empty());
+        e.handle_key(KeyEvent::Backspace); // '때' 삭제 -> 즉시 피드백
+        assert_eq!(
+            *reverted.lock().unwrap(),
+            vec![("eo".into(), Mode::Korean, SuggestionReason::TypoCorrection)]
+        );
     }
 }

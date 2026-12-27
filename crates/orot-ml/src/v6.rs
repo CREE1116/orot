@@ -1,7 +1,9 @@
 //! 오롯(Orot) v6 — 모델 파일과 언어 모델 (키 5-gram, 음절, 어휘). 해석 탐색은 [`word`]에 있다.
 
+pub mod bayes;
 mod user;
 pub mod word;
+pub use bayes::{DecodeMode, MbrConfig};
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -9,13 +11,20 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
-use crate::channel::key_geom;
+use crate::channel::{hand_code, key_geom};
+use crate::context_lm::ContextLm;
 use crate::hangul::{choseong_to_keys, keys_to_hangul, shift_pair, text_to_keys};
+use crate::ja_pack::JaPack;
 use crate::lang_pack::{logaddexp, FastMap, FastSet, LN_2};
+use crate::zh_pack::ZhPack;
 use crate::syllable::{SyllableLm, SyllableRows};
 use crate::mmap_store::{
-    checksum, GramTable, MappedBuf, VocabTable, OROT3_HEADER_SIZE, OROT3_MAGIC, OROT3_SECTIONS, OROT3_VERSION, SEC_EN_GRAMS,
-    SEC_EN_VOCAB, SEC_KO_GRAMS, SEC_KO_VOCAB, SEC_META, SEC_SYLL,
+    checksum, GramTable, MappedBuf, VocabTable, OROT3_HEADER_SIZE, OROT3_MAGIC, OROT3_SECTIONS, OROT3_VERSION,
+    SEC_BAYES, SEC_CTX_LM, SEC_EN_GRAMS, SEC_EN_VOCAB, SEC_KO_CLASS, SEC_KO_GRAMS, SEC_KO_VOCAB, SEC_META, SEC_SYLL,
+};
+use crate::opack::{
+    OpackFile, PackDescriptor, OPACK_BAYES, OPACK_CLASS, OPACK_CTX_LM, OPACK_GRAMS, OPACK_META,
+    OPACK_SECTIONS, OPACK_SYLL, OPACK_VOCAB,
 };
 use crate::types::{
     Advisor, AdvisorContext, Feedback, KeyStroke, Mode, ScoreBreakdown, Suggestion,
@@ -134,10 +143,13 @@ impl CompactVocab {
         self.get(word).is_some()
     }
 
-    fn export_entries(&self) -> Vec<(u64, f32)> {
+    fn section_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
         match self {
-            Self::Owned(map) => map.iter().map(|(&k, &v)| (k, v)).collect(),
-            Self::Mapped(_) => Vec::new(),
+            Self::Owned(map) => {
+                let entries: Vec<(u64, f32)> = map.iter().map(|(&k, &v)| (k, v)).collect();
+                std::borrow::Cow::Owned(VocabTable::build_bytes(&entries))
+            }
+            Self::Mapped(vt) => std::borrow::Cow::Borrowed(vt.bytes()),
         }
     }
 }
@@ -305,6 +317,16 @@ pub struct V6Decoder {
     ko_suffixes: FastSet<String>,
     suf_logp: f32,
     slang_keys: FastMap<String, String>,
+    /// 선택적 256×256 단어 클래스 문맥 표 (model_v22.orot 등). 비어 있으면 짝/끝음절만 혼합한다.
+    ko_class: Vec<i8>,
+    ko_class_cols: usize,
+    ko_left_map: FastMap<String, usize>,
+    ko_right_map: FastMap<String, usize>,
+    ko_form_map: FastMap<String, usize>,
+    /// 실측 키보드 오타 채널 로그오즈 (`MISS LLL`, `EXTRA d`, `NEAR bn`).
+    slip_logp: FastMap<String, f32>,
+    /// 선택적 순수 통계 다중 차수 문맥 모델 (`OROTCTX1`, zero-copy mmap).
+    context_lm: Option<Arc<ContextLm>>,
     /// 아래 다섯은 여기서 쓰지 않는다. 0.6 이하 앱도 같은 모델 파일을 받아 쓰므로 그대로 옮겨 적는다.
     s2_weights: [f32; NUM_S2_FEATURES],
     tau_switch: f32,
@@ -312,8 +334,13 @@ pub struct V6Decoder {
     beta: f32,
     mode_bias: f32,
     pub word_weights: word::Feats,
+    pub bayes_weights: bayes::BFeats,
+    pub decode_mode: DecodeMode,
+    pub mbr: MbrConfig,
     /// 방금 읽은 어절들. 스페이스 한 번에 미룰지와 무엇인지를 이어서 묻는다
     recent: std::sync::Mutex<Vec<(String, Vec<word::Hyp>)>>,
+    recent_unpen: std::sync::Mutex<Vec<(String, Vec<word::Hyp>)>>,
+    recent_bayes: std::sync::Mutex<Vec<(String, Vec<bayes::BHyp>)>>,
     /// 반복 오탐 방지 1단 증분 가드: `keys_lower -> (ko_guard_cnt, en_guard_cnt)`.
     /// 가중치를 건드리지 않으므로 모델 드리프트가 전혀 발생하지 않는다.
     user_guard: FastMap<String, (u16, u16)>,
@@ -321,6 +348,18 @@ pub struct V6Decoder {
     user: user::UserCounts,
     /// 두벌식이 아닌 자판의 글쇠열을 한글로 읽는 함수. 한국어 모델은 두벌식 글쇠로 배웠으므로 읽은 글자를 거쳐 옮긴다
     reader: Option<Reader>,
+    /// 선택적 일본어 언어팩 (`ja.opack`, 제로카피 `mmap`). 존재할 때만 로드된다.
+    ja_pack: Option<JaPack>,
+    /// 일본어 팩별 런타임 옵션: (팩 활성화, 로마자·문장 자동 변환, 영문+일본어 조사 혼합)
+    ja_enabled: bool,
+    ja_auto_convert: bool,
+    ja_en_particle: bool,
+    /// 선택적 중국어 언어팩 (`zh.opack`, 제로카피 `mmap`). 존재할 때만 로드된다.
+    zh_pack: Option<ZhPack>,
+    zh_enabled: bool,
+    zh_auto_convert: bool,
+    /// 현재 활성화된 언어팩 목록 (`ko`, `en`, 선택적 `ja`, `zh` 등)
+    packs: Vec<PackDescriptor>,
 }
 
 pub type Reader = fn(&str) -> String;
@@ -329,16 +368,505 @@ const MAX_USER_GUARD_ENTRIES: usize = 2_048;
 
 impl V6Decoder {
     pub fn load_from_path<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+        let p = path.as_ref();
+        if p.is_dir() {
+            return Self::from_pack_dir(p);
+        }
         let mut probe = [0u8; 8];
         {
-            let mut f = File::open(&path)?;
+            let mut f = File::open(p)?;
             if f.read_exact(&mut probe).is_ok() && &probe == OROT3_MAGIC {
-                let mapped = Arc::new(MappedBuf::map_file(&path)?);
+                let mapped = Arc::new(MappedBuf::map_file(p)?);
                 return Self::from_mapped_orot3(mapped);
             }
         }
-        let file = File::open(path)?;
+        let file = File::open(p)?;
         Self::load_from_reader(BufReader::new(file))
+    }
+
+    pub fn active_packs(&self) -> &[PackDescriptor] {
+        &self.packs
+    }
+
+    /// 디렉토리에서 선택된 언어팩(`ko.opack`, `en.opack`, 선택적 `ja.opack`)을 독립 `mmap`으로 올려 디코더를 구성한다.
+    pub fn from_pack_dir<P: AsRef<Path>>(dir: P) -> io::Result<Self> {
+        let dir = dir.as_ref();
+        let ko = dir.join("ko.opack");
+        let en = dir.join("en.opack");
+        if !ko.is_file() || !en.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("missing ko.opack or en.opack in {}", dir.display()),
+            ));
+        }
+        let mut paths = vec![ko, en];
+        for extra in ["ja.opack", "zh.opack"] {
+            let p = dir.join(extra);
+            if p.is_file() {
+                paths.push(p);
+            }
+        }
+        Self::from_opacks(&paths)
+    }
+
+    pub fn ja_pack(&self) -> Option<&JaPack> {
+        self.ja_enabled.then_some(self.ja_pack.as_ref()).flatten()
+    }
+
+    pub fn zh_pack(&self) -> Option<&ZhPack> {
+        self.zh_enabled.then_some(self.zh_pack.as_ref()).flatten()
+    }
+
+    /// 일본어 언어팩별 런타임 옵션을 갱신한다 (재시작 없이 즉시 반영).
+    pub fn set_ja_options(&mut self, enabled: bool, auto_convert: bool, en_particle: bool) {
+        self.ja_enabled = enabled;
+        self.ja_auto_convert = auto_convert;
+        self.ja_en_particle = en_particle;
+        if let Ok(mut c) = self.recent_bayes.lock() {
+            c.clear();
+        }
+    }
+
+    /// 중국어 언어팩별 런타임 옵션을 갱신한다 (재시작 없이 즉시 반영).
+    pub fn set_zh_options(&mut self, enabled: bool, auto_convert: bool) {
+        self.zh_enabled = enabled;
+        self.zh_auto_convert = auto_convert;
+        if let Ok(mut c) = self.recent_bayes.lock() {
+            c.clear();
+        }
+    }
+
+    /// 일본어 언어팩이 활성화되어 있을 때 히라가나 또는 로마자 입력의 한자/가타카나/히라가나 후보를 반환한다.
+    pub fn ja_candidates(&self, input: &str) -> Vec<(String, &'static str)> {
+        self.ja_pack().map_or_else(Vec::new, |ja| ja.candidates_for(input))
+    }
+
+    /// 중국어 언어팩이 활성화되어 있을 때 병음 입력의 간체자 후보를 반환한다.
+    pub fn zh_candidates(&self, input: &str) -> Vec<(String, &'static str)> {
+        self.zh_pack().map_or_else(Vec::new, |zh| zh.candidates_for(input))
+    }
+
+    /// 지정된 `.opack` 파일 목록을 각각 독립 `mmap`으로 올려 디코더를 구성한다.
+    pub fn from_opacks<P: AsRef<Path>>(paths: &[P]) -> io::Result<Self> {
+        let mut files = Vec::with_capacity(paths.len());
+        for p in paths {
+            files.push(OpackFile::map_file(p)?);
+        }
+        Self::from_opack_files(&files)
+    }
+
+    /// 이미 매핑된 `OpackFile` 슬라이스로부터 디코더를 제로카피로 구성한다.
+    pub fn from_opack_files(files: &[OpackFile]) -> io::Result<Self> {
+        let ko_pack = files
+            .iter()
+            .find(|f| f.lang_id() == "ko")
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing 'ko' opack"))?;
+        let en_pack = files
+            .iter()
+            .find(|f| f.lang_id() == "en")
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing 'en' opack"))?;
+
+        let read_u32 = |buf: &[u8], c: &mut usize| -> io::Result<u32> {
+            if *c + 4 > buf.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "opack eof"));
+            }
+            let v = u32::from_le_bytes(buf[*c..*c + 4].try_into().unwrap());
+            *c += 4;
+            Ok(v)
+        };
+        let read_f32 = |buf: &[u8], c: &mut usize| -> io::Result<f32> { Ok(f32::from_bits(read_u32(buf, c)?)) };
+        let read_str = |buf: &[u8], c: &mut usize| -> io::Result<String> {
+            let n = read_u32(buf, c)? as usize;
+            if *c + n > buf.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "opack str eof"));
+            }
+            let s = std::str::from_utf8(&buf[*c..*c + n])
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "opack utf8"))?
+                .to_string();
+            *c += n;
+            Ok(s)
+        };
+        let read_key5 = |pack: &OpackFile, meta: &[u8], c: &mut usize| -> io::Result<Key5Lm> {
+            let ctx0 = (read_f32(meta, c)?, read_f32(meta, c)?);
+            let vocab_size = read_f32(meta, c)?;
+            let mut uni = [0.0f32; SYM_CARD];
+            for x in &mut uni {
+                *x = read_f32(meta, c)?;
+            }
+            let mut ctx1 = [(0.0f32, 0.0f32); SYM_CARD];
+            for x in &mut ctx1 {
+                *x = (read_f32(meta, c)?, read_f32(meta, c)?);
+            }
+            let mut bi = vec![0.0f32; SYM_CARD * SYM_CARD];
+            for x in &mut bi {
+                *x = read_f32(meta, c)?;
+            }
+            let (off, len) = pack.section_range(OPACK_GRAMS);
+            let grams = GramTable::from_mapped(Arc::clone(pack.buf()), off, len)?;
+            Ok(Key5Lm { ctx0, uni, ctx1, bi, grams, vocab_size, memo: new_memo() })
+        };
+
+        // 1) KO 팩 디코딩
+        let kmeta = ko_pack.section_bytes(OPACK_META);
+        let mut kc = 0usize;
+        let model_name = read_str(kmeta, &mut kc)?;
+        let model_version = read_str(kmeta, &mut kc)?;
+        let tau_switch = read_f32(kmeta, &mut kc)?;
+        let tau_typo = read_f32(kmeta, &mut kc)?;
+        let beta = read_f32(kmeta, &mut kc)?;
+        let mode_bias = read_f32(kmeta, &mut kc)?;
+        let mut s2_weights = DEFAULT_S2_WEIGHTS;
+        for w in &mut s2_weights {
+            *w = read_f32(kmeta, &mut kc)?;
+        }
+        let n_sufs = read_u32(kmeta, &mut kc)? as usize;
+        let mut ko_suffixes: FastSet<String> =
+            FastSet::with_capacity_and_hasher(n_sufs.max(16), Default::default());
+        for _ in 0..n_sufs {
+            ko_suffixes.insert(read_str(kmeta, &mut kc)?);
+        }
+        let n_slang = read_u32(kmeta, &mut kc)? as usize;
+        let mut slang_keys: FastMap<String, String> =
+            FastMap::with_capacity_and_hasher(n_slang.max(16), Default::default());
+        for _ in 0..n_slang {
+            let k = read_str(kmeta, &mut kc)?;
+            let v = read_str(kmeta, &mut kc)?;
+            slang_keys.insert(k, v);
+        }
+        let ko_lm = read_key5(ko_pack, kmeta, &mut kc)?;
+        let mut word_weights = word::DEFAULT_WEIGHTS;
+        if read_u32(kmeta, &mut kc).is_ok_and(|n| n as usize == word::NF) {
+            for v in &mut word_weights {
+                *v = read_f32(kmeta, &mut kc)?;
+            }
+        }
+
+        // 2) EN 팩 디코딩
+        let emeta = en_pack.section_bytes(OPACK_META);
+        let mut ec = 0usize;
+        let _en_name = read_str(emeta, &mut ec)?;
+        let en_version = read_str(emeta, &mut ec)?;
+        let en_lm = read_key5(en_pack, emeta, &mut ec)?;
+
+        // 3) 선택적 OPACK_BAYES (ko.opack)
+        let mut bayes_weights = bayes::DEFAULT_BWEIGHTS;
+        let mut decode_mode = DecodeMode::Baseline;
+        let mut mbr = MbrConfig::default();
+        let mut slip_logp: FastMap<String, f32> = FastMap::default();
+        if ko_pack.has_section(OPACK_BAYES) {
+            let bsec = ko_pack.section_bytes(OPACK_BAYES);
+            let mut bc = 0usize;
+            decode_mode = match read_u32(bsec, &mut bc)? {
+                1 => DecodeMode::V6Mbr,
+                2 => DecodeMode::BayesMbr,
+                _ => DecodeMode::Baseline,
+            };
+            mbr.temp = read_f32(bsec, &mut bc)?;
+            mbr.alpha = read_f32(bsec, &mut bc)?;
+            mbr.alpha_typo = read_f32(bsec, &mut bc)?;
+            mbr.alpha_typo_real = read_f32(bsec, &mut bc)?;
+            mbr.beta = read_f32(bsec, &mut bc)?;
+            mbr.beta_typo = read_f32(bsec, &mut bc)?;
+            mbr.hold_delta = read_f32(bsec, &mut bc)?;
+            mbr.hold_switch_delta = read_f32(bsec, &mut bc)?;
+            mbr.hold_typo_delta = read_f32(bsec, &mut bc)?;
+            mbr.ctx_lambda0 = read_f32(bsec, &mut bc)?;
+            mbr.oov_ko = read_f32(bsec, &mut bc)?;
+            mbr.oov_en = read_f32(bsec, &mut bc)?;
+            let n_bw = read_u32(bsec, &mut bc)? as usize;
+            for i in 0..n_bw {
+                let v = read_f32(bsec, &mut bc)?;
+                if i < bayes::BNF {
+                    bayes_weights[i] = v;
+                }
+            }
+            let n_slip = read_u32(bsec, &mut bc)? as usize;
+            slip_logp = FastMap::with_capacity_and_hasher(n_slip.max(16), Default::default());
+            for _ in 0..n_slip {
+                let k = read_str(bsec, &mut bc)?;
+                let v = read_f32(bsec, &mut bc)?;
+                slip_logp.insert(k, v);
+            }
+        }
+
+        // 4) 선택적 OPACK_CLASS (ko.opack)
+        let mut ko_class: Vec<i8> = Vec::new();
+        let mut ko_class_cols: usize = 0;
+        let mut ko_left_map: FastMap<String, usize> = FastMap::default();
+        let mut ko_right_map: FastMap<String, usize> = FastMap::default();
+        let mut ko_form_map: FastMap<String, usize> = FastMap::default();
+        if ko_pack.has_section(OPACK_CLASS) {
+            let csec = ko_pack.section_bytes(OPACK_CLASS);
+            let mut cc = 0usize;
+            let rmap = |c: &mut usize| -> io::Result<FastMap<String, usize>> {
+                let n = read_u32(csec, c)? as usize;
+                let mut m = FastMap::with_capacity_and_hasher(n.max(16), Default::default());
+                for _ in 0..n {
+                    let s = read_str(csec, c)?;
+                    let id = read_u32(csec, c)? as usize;
+                    m.insert(s, id);
+                }
+                Ok(m)
+            };
+            ko_class_cols = read_u32(csec, &mut cc)? as usize;
+            let n_cells = read_u32(csec, &mut cc)? as usize;
+            if cc + n_cells > csec.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "opack class cells eof"));
+            }
+            ko_class = csec[cc..cc + n_cells].iter().map(|&b| b as i8).collect();
+            cc += n_cells;
+            ko_left_map = rmap(&mut cc)?;
+            ko_right_map = rmap(&mut cc)?;
+            ko_form_map = rmap(&mut cc)?;
+        }
+
+        // 5) 선택적 OPACK_CTX_LM (ko.opack zero-copy mmap)
+        let context_lm = if ko_pack.has_section(OPACK_CTX_LM) {
+            let (off, len) = ko_pack.section_range(OPACK_CTX_LM);
+            Some(Arc::new(ContextLm::from_mapped_slice(Arc::clone(ko_pack.buf()), off, len)?))
+        } else {
+            None
+        };
+
+        // 6) Zero-copy 정적 어휘 + 음절 표 (각각 자기 .opack 버퍼를 직접 참조)
+        let (kv_off, kv_len) = ko_pack.section_range(OPACK_VOCAB);
+        let ko_vocab = CompactVocab::Mapped(VocabTable::from_mapped(
+            Arc::clone(ko_pack.buf()),
+            kv_off,
+            kv_len,
+        )?);
+        let (ev_off, ev_len) = en_pack.section_range(OPACK_VOCAB);
+        let en_vocab = CompactVocab::Mapped(VocabTable::from_mapped(
+            Arc::clone(en_pack.buf()),
+            ev_off,
+            ev_len,
+        )?);
+        let (sy_off, sy_len) = ko_pack.section_range(OPACK_SYLL);
+        let syll_lm = SyllableLm::from_mapped(Arc::clone(ko_pack.buf()), sy_off, sy_len)?;
+        let suf_logp = -((ko_suffixes.len().max(1)) as f32).ln();
+
+        let ja_pack = match files.iter().find(|f| f.lang_id() == "ja") {
+            Some(jf) => Some(JaPack::from_opack(jf)?),
+            None => None,
+        };
+        let zh_pack = match files.iter().find(|f| f.lang_id() == "zh") {
+            Some(zf) => Some(ZhPack::from_opack(zf)?),
+            None => None,
+        };
+
+        let mut packs = vec![
+            PackDescriptor {
+                lang_id: "ko".into(),
+                version: model_version.clone(),
+                has_syll: true,
+                has_ctx: context_lm.is_some(),
+            },
+            PackDescriptor {
+                lang_id: "en".into(),
+                version: en_version,
+                has_syll: false,
+                has_ctx: false,
+            },
+        ];
+        if let Some(ref ja) = ja_pack {
+            use crate::opack::MmapLangPack;
+            packs.push(PackDescriptor {
+                lang_id: "ja".into(),
+                version: ja.version().to_string(),
+                has_syll: false,
+                has_ctx: false,
+            });
+        }
+        if let Some(ref zh) = zh_pack {
+            use crate::opack::MmapLangPack;
+            packs.push(PackDescriptor {
+                lang_id: "zh".into(),
+                version: zh.version().to_string(),
+                has_syll: false,
+                has_ctx: false,
+            });
+        }
+
+        Ok(Self {
+            model_name,
+            model_version,
+            ko_lm,
+            en_lm,
+            syll_lm,
+            ko_vocab,
+            en_vocab,
+            ko_suffixes,
+            suf_logp,
+            slang_keys,
+            ko_class,
+            ko_class_cols,
+            ko_left_map,
+            ko_right_map,
+            ko_form_map,
+            slip_logp,
+            context_lm,
+            s2_weights,
+            tau_switch,
+            tau_typo,
+            beta,
+            mode_bias,
+            word_weights,
+            bayes_weights,
+            decode_mode,
+            mbr,
+            recent: Default::default(),
+            recent_unpen: Default::default(),
+            recent_bayes: Default::default(),
+            user_guard: FastMap::default(),
+            user: Default::default(),
+            reader: None,
+            ja_pack,
+            ja_enabled: true,
+            ja_auto_convert: true,
+            ja_en_particle: true,
+            zh_pack,
+            zh_enabled: true,
+            zh_auto_convert: true,
+            packs,
+        })
+    }
+
+    /// 현재 로드된 모델을 언어별 독립 `OPACK1` 파일(`ko.opack`, `en.opack`)로 분리 저장한다.
+    pub fn save_opacks<P: AsRef<Path>>(&self, dir: P) -> io::Result<(std::path::PathBuf, std::path::PathBuf)> {
+        let dir = dir.as_ref();
+        fs::create_dir_all(dir)?;
+        let push_str = |buf: &mut Vec<u8>, s: &str| {
+            buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            buf.extend_from_slice(s.as_bytes());
+        };
+        let write_l1 = |buf: &mut Vec<u8>, lm: &Key5Lm| {
+            buf.extend_from_slice(&lm.ctx0.0.to_le_bytes());
+            buf.extend_from_slice(&lm.ctx0.1.to_le_bytes());
+            buf.extend_from_slice(&lm.vocab_size.to_le_bytes());
+            for &x in &lm.uni {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            for &(a, b) in &lm.ctx1 {
+                buf.extend_from_slice(&a.to_le_bytes());
+                buf.extend_from_slice(&b.to_le_bytes());
+            }
+            for &x in &lm.bi {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+        };
+
+        // 1) ko.opack
+        let mut ko_meta: Vec<u8> = Vec::with_capacity(64 * 1024);
+        push_str(&mut ko_meta, &self.model_name);
+        push_str(&mut ko_meta, &self.model_version);
+        for &v in &[self.tau_switch, self.tau_typo, self.beta, self.mode_bias] {
+            ko_meta.extend_from_slice(&v.to_le_bytes());
+        }
+        for &w in &self.s2_weights {
+            ko_meta.extend_from_slice(&w.to_le_bytes());
+        }
+        ko_meta.extend_from_slice(&(self.ko_suffixes.len() as u32).to_le_bytes());
+        for s in &self.ko_suffixes {
+            push_str(&mut ko_meta, s);
+        }
+        ko_meta.extend_from_slice(&(self.slang_keys.len() as u32).to_le_bytes());
+        for (k, v) in &self.slang_keys {
+            push_str(&mut ko_meta, k);
+            push_str(&mut ko_meta, v);
+        }
+        write_l1(&mut ko_meta, &self.ko_lm);
+        ko_meta.extend_from_slice(&(word::NF as u32).to_le_bytes());
+        for v in &self.word_weights {
+            ko_meta.extend_from_slice(&v.to_le_bytes());
+        }
+        let ko_voc = self.ko_vocab.section_bytes();
+
+        let mut bayes_sec: Vec<u8> = Vec::new();
+        if self.decode_mode != DecodeMode::Baseline || !self.slip_logp.is_empty() {
+            let mode_id: u32 = match self.decode_mode {
+                DecodeMode::Baseline => 0,
+                DecodeMode::V6Mbr => 1,
+                DecodeMode::BayesMbr => 2,
+            };
+            bayes_sec.extend_from_slice(&mode_id.to_le_bytes());
+            for &v in &[
+                self.mbr.temp,
+                self.mbr.alpha,
+                self.mbr.alpha_typo,
+                self.mbr.alpha_typo_real,
+                self.mbr.beta,
+                self.mbr.beta_typo,
+                self.mbr.hold_delta,
+                self.mbr.hold_switch_delta,
+                self.mbr.hold_typo_delta,
+                self.mbr.ctx_lambda0,
+                self.mbr.oov_ko,
+                self.mbr.oov_en,
+            ] {
+                bayes_sec.extend_from_slice(&v.to_le_bytes());
+            }
+            bayes_sec.extend_from_slice(&(bayes::BNF as u32).to_le_bytes());
+            for &w in &self.bayes_weights {
+                bayes_sec.extend_from_slice(&w.to_le_bytes());
+            }
+            bayes_sec.extend_from_slice(&(self.slip_logp.len() as u32).to_le_bytes());
+            for (k, &v) in &self.slip_logp {
+                push_str(&mut bayes_sec, k);
+                bayes_sec.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+
+        let mut class_sec: Vec<u8> = Vec::new();
+        if !self.ko_class.is_empty() {
+            let write_map = |buf: &mut Vec<u8>, m: &FastMap<String, usize>| {
+                buf.extend_from_slice(&(m.len() as u32).to_le_bytes());
+                for (k, &id) in m {
+                    push_str(buf, k);
+                    buf.extend_from_slice(&(id as u32).to_le_bytes());
+                }
+            };
+            class_sec.extend_from_slice(&(self.ko_class_cols as u32).to_le_bytes());
+            class_sec.extend_from_slice(&(self.ko_class.len() as u32).to_le_bytes());
+            class_sec.extend(self.ko_class.iter().map(|&b| b as u8));
+            write_map(&mut class_sec, &self.ko_left_map);
+            write_map(&mut class_sec, &self.ko_right_map);
+            write_map(&mut class_sec, &self.ko_form_map);
+        }
+
+        let ctx_bytes: &[u8] = self.context_lm.as_deref().map_or(&[], ContextLm::raw_bytes);
+        let ko_payloads: [&[u8]; OPACK_SECTIONS] = [
+            &ko_meta,
+            self.ko_lm.grams.bytes(),
+            &ko_voc,
+            self.syll_lm.section_bytes(),
+            &bayes_sec,
+            &class_sec,
+            ctx_bytes,
+            &[],
+        ];
+        let ko_path = dir.join("ko.opack");
+        OpackFile::write_file(&ko_path, "ko", 0, &ko_payloads)?;
+
+        // 2) en.opack
+        let mut en_meta: Vec<u8> = Vec::with_capacity(32 * 1024);
+        push_str(&mut en_meta, &self.model_name);
+        push_str(&mut en_meta, &self.model_version);
+        write_l1(&mut en_meta, &self.en_lm);
+        let en_voc = self.en_vocab.section_bytes();
+        let en_payloads: [&[u8]; OPACK_SECTIONS] = [
+            &en_meta,
+            self.en_lm.grams.bytes(),
+            &en_voc,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+        ];
+        let en_path = dir.join("en.opack");
+        OpackFile::write_file(&en_path, "en", 0, &en_payloads)?;
+
+        Ok((ko_path, en_path))
     }
 
     pub fn from_orot3_bytes(bytes: Vec<u8>) -> io::Result<Self> {
@@ -448,6 +976,124 @@ impl V6Decoder {
                 *v = read_f32(&mut cur)?;
             }
         }
+        let mut bayes_weights = bayes::DEFAULT_BWEIGHTS;
+        let mut decode_mode = DecodeMode::Baseline;
+        let mut mbr = MbrConfig::default();
+        let mut slip_logp: FastMap<String, f32> = FastMap::default();
+        let mut ko_class: Vec<i8> = Vec::new();
+        let mut ko_class_cols: usize = 0;
+        let mut ko_left_map: FastMap<String, usize> = FastMap::default();
+        let mut ko_right_map: FastMap<String, usize> = FastMap::default();
+        let mut ko_form_map: FastMap<String, usize> = FastMap::default();
+
+        // 1-b) 선택적 SEC_BAYES (DecodeMode + MbrConfig + bayes_weights + [SLIP])
+        if secs[SEC_BAYES].1 > 0 {
+            let bsec = &data[secs[SEC_BAYES].0..secs[SEC_BAYES].0 + secs[SEC_BAYES].1];
+            let mut bc = 0usize;
+            let ru32 = |c: &mut usize| -> io::Result<u32> {
+                if *c + 4 > bsec.len() {
+                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "bayes eof"));
+                }
+                let v = u32::from_le_bytes(bsec[*c..*c + 4].try_into().unwrap());
+                *c += 4;
+                Ok(v)
+            };
+            let rf32 = |c: &mut usize| -> io::Result<f32> { Ok(f32::from_bits(ru32(c)?)) };
+            let rstr = |c: &mut usize| -> io::Result<String> {
+                let n = ru32(c)? as usize;
+                if *c + n > bsec.len() {
+                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "bayes str eof"));
+                }
+                let s = std::str::from_utf8(&bsec[*c..*c + n])
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bayes utf8"))?
+                    .to_string();
+                *c += n;
+                Ok(s)
+            };
+            decode_mode = match ru32(&mut bc)? {
+                1 => DecodeMode::V6Mbr,
+                2 => DecodeMode::BayesMbr,
+                _ => DecodeMode::Baseline,
+            };
+            mbr.temp = rf32(&mut bc)?;
+            mbr.alpha = rf32(&mut bc)?;
+            mbr.alpha_typo = rf32(&mut bc)?;
+            mbr.alpha_typo_real = rf32(&mut bc)?;
+            mbr.beta = rf32(&mut bc)?;
+            mbr.beta_typo = rf32(&mut bc)?;
+            mbr.hold_delta = rf32(&mut bc)?;
+            mbr.hold_switch_delta = rf32(&mut bc)?;
+            mbr.hold_typo_delta = rf32(&mut bc)?;
+            mbr.ctx_lambda0 = rf32(&mut bc)?;
+            mbr.oov_ko = rf32(&mut bc)?;
+            mbr.oov_en = rf32(&mut bc)?;
+            let n_bw = ru32(&mut bc)? as usize;
+            for i in 0..n_bw {
+                let v = rf32(&mut bc)?;
+                if i < bayes::BNF {
+                    bayes_weights[i] = v;
+                }
+            }
+            let n_slip = ru32(&mut bc)? as usize;
+            slip_logp = FastMap::with_capacity_and_hasher(n_slip.max(16), Default::default());
+            for _ in 0..n_slip {
+                let k = rstr(&mut bc)?;
+                let v = rf32(&mut bc)?;
+                slip_logp.insert(k, v);
+            }
+        }
+
+        // 1-c) 선택적 SEC_KO_CLASS ([KO_CLASS] + [KO_LEFT]/[KO_RIGHT]/[KO_FORM])
+        if secs[SEC_KO_CLASS].1 > 0 {
+            let csec = &data[secs[SEC_KO_CLASS].0..secs[SEC_KO_CLASS].0 + secs[SEC_KO_CLASS].1];
+            let mut cc = 0usize;
+            let ru32 = |c: &mut usize| -> io::Result<u32> {
+                if *c + 4 > csec.len() {
+                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "class eof"));
+                }
+                let v = u32::from_le_bytes(csec[*c..*c + 4].try_into().unwrap());
+                *c += 4;
+                Ok(v)
+            };
+            let rmap = |c: &mut usize| -> io::Result<FastMap<String, usize>> {
+                let n = ru32(c)? as usize;
+                let mut m = FastMap::with_capacity_and_hasher(n.max(16), Default::default());
+                for _ in 0..n {
+                    let sl = ru32(c)? as usize;
+                    if *c + sl + 4 > csec.len() {
+                        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "class map eof"));
+                    }
+                    let s = std::str::from_utf8(&csec[*c..*c + sl])
+                        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "class utf8"))?
+                        .to_string();
+                    *c += sl;
+                    let id = ru32(c)? as usize;
+                    m.insert(s, id);
+                }
+                Ok(m)
+            };
+            ko_class_cols = ru32(&mut cc)? as usize;
+            let n_cells = ru32(&mut cc)? as usize;
+            if cc + n_cells > csec.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "class cells eof"));
+            }
+            ko_class = csec[cc..cc + n_cells].iter().map(|&b| b as i8).collect();
+            cc += n_cells;
+            ko_left_map = rmap(&mut cc)?;
+            ko_right_map = rmap(&mut cc)?;
+            ko_form_map = rmap(&mut cc)?;
+        }
+
+        // 1-d) 선택적 SEC_CTX_LM (OROTCTX1 zero-copy mmap)
+        let context_lm = if secs[SEC_CTX_LM].1 > 0 {
+            Some(Arc::new(ContextLm::from_mapped_slice(
+                Arc::clone(&buf),
+                secs[SEC_CTX_LM].0,
+                secs[SEC_CTX_LM].1,
+            )?))
+        } else {
+            None
+        };
 
         // 2) Zero-copy 정적 어휘 테이블
         let ko_vocab = CompactVocab::Mapped(VocabTable::from_mapped(
@@ -464,6 +1110,20 @@ impl V6Decoder {
         // 3) 음절 표도 그 자리에서 찾는다
         let syll_lm = SyllableLm::from_mapped(Arc::clone(&buf), secs[SEC_SYLL].0, secs[SEC_SYLL].1)?;
         let suf_logp = -((ko_suffixes.len().max(1)) as f32).ln();
+        let packs = vec![
+            PackDescriptor {
+                lang_id: "ko".into(),
+                version: model_version.clone(),
+                has_syll: true,
+                has_ctx: context_lm.is_some(),
+            },
+            PackDescriptor {
+                lang_id: "en".into(),
+                version: model_version.clone(),
+                has_syll: false,
+                has_ctx: false,
+            },
+        ];
 
         Ok(Self {
             model_name,
@@ -476,16 +1136,36 @@ impl V6Decoder {
             ko_suffixes,
             suf_logp,
             slang_keys,
+            ko_class,
+            ko_class_cols,
+            ko_left_map,
+            ko_right_map,
+            ko_form_map,
+            slip_logp,
+            context_lm,
             s2_weights,
             tau_switch,
             tau_typo,
             beta,
             mode_bias,
             word_weights,
+            bayes_weights,
+            decode_mode,
+            mbr,
             recent: Default::default(),
+            recent_unpen: Default::default(),
+            recent_bayes: Default::default(),
             user_guard: FastMap::default(),
             user: Default::default(),
             reader: None,
+            ja_pack: None,
+            ja_enabled: true,
+            ja_auto_convert: true,
+            ja_en_particle: true,
+            zh_pack: None,
+            zh_enabled: true,
+            zh_auto_convert: true,
+            packs,
         })
     }
 
@@ -534,18 +1214,87 @@ impl V6Decoder {
         for v in &self.word_weights {
             meta.extend_from_slice(&v.to_le_bytes());
         }
-        let ko_voc = VocabTable::build_bytes(&self.ko_vocab.export_entries());
-        let en_voc = VocabTable::build_bytes(&self.en_vocab.export_entries());
+        let ko_voc = self.ko_vocab.section_bytes();
+        let en_voc = self.en_vocab.section_bytes();
 
-        let payloads: [&[u8]; 6] =
-            [&meta, self.ko_lm.grams.bytes(), self.en_lm.grams.bytes(), &ko_voc, &en_voc, self.syll_lm.section_bytes()];
+        // 선택적 SEC_BAYES (DecodeMode != Baseline 이거나 slip_logp가 있을 때)
+        let mut bayes_sec: Vec<u8> = Vec::new();
+        if self.decode_mode != DecodeMode::Baseline || !self.slip_logp.is_empty() {
+            let mode_id: u32 = match self.decode_mode {
+                DecodeMode::Baseline => 0,
+                DecodeMode::V6Mbr => 1,
+                DecodeMode::BayesMbr => 2,
+            };
+            bayes_sec.extend_from_slice(&mode_id.to_le_bytes());
+            for &v in &[
+                self.mbr.temp,
+                self.mbr.alpha,
+                self.mbr.alpha_typo,
+                self.mbr.alpha_typo_real,
+                self.mbr.beta,
+                self.mbr.beta_typo,
+                self.mbr.hold_delta,
+                self.mbr.hold_switch_delta,
+                self.mbr.hold_typo_delta,
+                self.mbr.ctx_lambda0,
+                self.mbr.oov_ko,
+                self.mbr.oov_en,
+            ] {
+                bayes_sec.extend_from_slice(&v.to_le_bytes());
+            }
+            bayes_sec.extend_from_slice(&(bayes::BNF as u32).to_le_bytes());
+            for &w in &self.bayes_weights {
+                bayes_sec.extend_from_slice(&w.to_le_bytes());
+            }
+            bayes_sec.extend_from_slice(&(self.slip_logp.len() as u32).to_le_bytes());
+            for (k, &v) in &self.slip_logp {
+                push_str(&mut bayes_sec, k);
+                bayes_sec.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+
+        // 선택적 SEC_KO_CLASS
+        let mut class_sec: Vec<u8> = Vec::new();
+        if !self.ko_class.is_empty() {
+            let write_map = |buf: &mut Vec<u8>, m: &FastMap<String, usize>| {
+                buf.extend_from_slice(&(m.len() as u32).to_le_bytes());
+                for (k, &id) in m {
+                    push_str(buf, k);
+                    buf.extend_from_slice(&(id as u32).to_le_bytes());
+                }
+            };
+            class_sec.extend_from_slice(&(self.ko_class_cols as u32).to_le_bytes());
+            class_sec.extend_from_slice(&(self.ko_class.len() as u32).to_le_bytes());
+            class_sec.extend(self.ko_class.iter().map(|&b| b as u8));
+            write_map(&mut class_sec, &self.ko_left_map);
+            write_map(&mut class_sec, &self.ko_right_map);
+            write_map(&mut class_sec, &self.ko_form_map);
+        }
+
+        // 선택적 SEC_CTX_LM (OROTCTX1 바이트 그대로)
+        let ctx_bytes: &[u8] = self.context_lm.as_deref().map_or(&[], ContextLm::raw_bytes);
+
+        let payloads: [&[u8]; 9] = [
+            &meta,
+            self.ko_lm.grams.bytes(),
+            self.en_lm.grams.bytes(),
+            &ko_voc,
+            &en_voc,
+            self.syll_lm.section_bytes(),
+            &bayes_sec,
+            &class_sec,
+            ctx_bytes,
+        ];
         let mut header = vec![0u8; OROT3_HEADER_SIZE];
         header[0..8].copy_from_slice(OROT3_MAGIC);
         header[8..12].copy_from_slice(&OROT3_VERSION.to_le_bytes());
 
         let mut offset = OROT3_HEADER_SIZE;
-        let mut paddings = [0usize; 6];
+        let mut paddings = [0usize; 9];
         for (i, p) in payloads.iter().enumerate() {
+            if p.is_empty() {
+                continue;
+            }
             let align_pad = (8 - (offset % 8)) % 8;
             offset += align_pad;
             paddings[i] = align_pad;
@@ -557,6 +1306,9 @@ impl V6Decoder {
 
         let mut file = header;
         for (pad, p) in paddings.into_iter().zip(payloads) {
+            if p.is_empty() {
+                continue;
+            }
             file.resize(file.len() + pad, 0);
             file.extend_from_slice(p);
         }
@@ -574,6 +1326,7 @@ impl V6Decoder {
         let mut beta = -2.50f32;
         let mut mode_bias = 0.25f32;
         let mut word_weights = word::DEFAULT_WEIGHTS;
+        let mut bayes_weights = bayes::DEFAULT_BWEIGHTS;
 
         let mut ko_grams: Vec<(u32, f32)> = Vec::with_capacity(670_000);
         let mut en_grams: Vec<(u32, f32)> = Vec::with_capacity(205_000);
@@ -586,6 +1339,12 @@ impl V6Decoder {
             FastSet::with_capacity_and_hasher(128, Default::default());
         let mut slang_keys: FastMap<String, String> =
             FastMap::with_capacity_and_hasher(64, Default::default());
+        let mut ko_class: Vec<i8> = Vec::new();
+        let mut ko_class_cols: usize = 0;
+        let mut ko_left_map: FastMap<String, usize> = FastMap::default();
+        let mut ko_right_map: FastMap<String, usize> = FastMap::default();
+        let mut ko_form_map: FastMap<String, usize> = FastMap::default();
+        let mut slip_logp: FastMap<String, f32> = FastMap::default();
 
         let mut section = String::new();
         let mut loaded_w: Vec<f32> = Vec::with_capacity(NUM_S2_FEATURES);
@@ -630,9 +1389,14 @@ impl V6Decoder {
                                 }
                             }
                             _ => {
-                                let w = k.strip_prefix("w.").and_then(|n| word::FEATURE_NAMES.iter().position(|p| *p == n));
-                                if let (Some(i), Ok(x)) = (w, v.parse::<f32>()) {
-                                    word_weights[i] = x;
+                                if let Some(i) = k.strip_prefix("w.").and_then(|n| word::FEATURE_NAMES.iter().position(|p| *p == n)) {
+                                    if let Ok(x) = v.parse::<f32>() {
+                                        word_weights[i] = x;
+                                    }
+                                } else if let Some(i) = k.strip_prefix("b.").and_then(|n| bayes::BFEATURE_NAMES.iter().position(|p| *p == n)) {
+                                    if let Ok(x) = v.parse::<f32>() {
+                                        bayes_weights[i] = x;
+                                    }
                                 }
                             }
                         }
@@ -698,6 +1462,41 @@ impl V6Decoder {
                         slang_keys.insert(k, line.to_string());
                     }
                 }
+                "[KO_CLASS]" => {
+                    let cols: Vec<i8> = line
+                        .split('\t')
+                        .filter_map(|x| x.parse::<f32>().ok())
+                        .map(|v| (v * 16.0).round().clamp(-127.0, 127.0) as i8)
+                        .collect();
+                    if !cols.is_empty() {
+                        if ko_class_cols == 0 {
+                            ko_class_cols = cols.len();
+                        }
+                        ko_class.extend_from_slice(&cols);
+                    }
+                }
+                "[KO_LEFT]" => {
+                    if let Some((w, Ok(id))) = line.split_once('\t').map(|(w, v)| (w, v.parse::<usize>())) {
+                        ko_left_map.insert(w.to_string(), id);
+                    }
+                }
+                "[KO_RIGHT]" => {
+                    if let Some((w, Ok(id))) = line.split_once('\t').map(|(w, v)| (w, v.parse::<usize>())) {
+                        ko_right_map.insert(w.to_string(), id);
+                    }
+                }
+                "[KO_FORM]" => {
+                    if let Some((w, Ok(id))) = line.split_once('\t').map(|(w, v)| (w, v.parse::<usize>())) {
+                        ko_form_map.insert(w.to_string(), id);
+                    }
+                }
+                "[SLIP]" => {
+                    if let Some((k, Ok(val))) = line.split_once('\t').map(|(k, v)| (k.trim(), v.trim().parse::<f32>())) {
+                        if !k.is_empty() {
+                            slip_logp.insert(k.to_string(), val);
+                        }
+                    }
+                }
                 _ => {}
             }
             line_buf.clear();
@@ -716,6 +1515,20 @@ impl V6Decoder {
 
         let syll_lm = syll.build();
         let suf_logp = -((ko_suffixes.len().max(1)) as f32).ln();
+        let packs = vec![
+            PackDescriptor {
+                lang_id: "ko".into(),
+                version: model_version.clone(),
+                has_syll: true,
+                has_ctx: false,
+            },
+            PackDescriptor {
+                lang_id: "en".into(),
+                version: model_version.clone(),
+                has_syll: false,
+                has_ctx: false,
+            },
+        ];
 
         Ok(Self {
             model_name,
@@ -728,16 +1541,146 @@ impl V6Decoder {
             ko_suffixes,
             suf_logp,
             slang_keys,
+            ko_class,
+            ko_class_cols,
+            ko_left_map,
+            ko_right_map,
+            ko_form_map,
+            slip_logp,
+            context_lm: None,
             s2_weights,
             tau_switch,
             tau_typo,
             beta,
             mode_bias,
             word_weights,
+            bayes_weights,
+            decode_mode: DecodeMode::Baseline,
+            mbr: MbrConfig::default(),
             recent: Default::default(),
+            recent_unpen: Default::default(),
+            recent_bayes: Default::default(),
             user_guard: FastMap::default(),
             user: Default::default(),
             reader: None,
+            ja_pack: None,
+            ja_enabled: true,
+            ja_auto_convert: true,
+            ja_en_particle: true,
+            zh_pack: None,
+            zh_enabled: true,
+            zh_auto_convert: true,
+            packs,
+        })
+    }
+
+    /// 디코더 모드 전환 (Baseline / V6Mbr / BayesMbr).
+    pub fn set_decode_mode(&mut self, mode: DecodeMode) {
+        self.decode_mode = mode;
+        self.forget_recent();
+    }
+
+    pub fn set_model_version(&mut self, version: impl Into<String>) {
+        self.model_version = version.into();
+    }
+
+    /// MBR 결정·온도·혼합 하이퍼파라미터 설정.
+    pub fn set_mbr_config(&mut self, cfg: MbrConfig) {
+        self.mbr = cfg;
+        self.forget_recent();
+    }
+
+    /// Bayes-MBR 특징 가중치 설정.
+    pub fn set_bayes_weights(&mut self, w: bayes::BFeats) {
+        self.bayes_weights = w;
+        self.forget_recent();
+    }
+
+    /// `b.<NAME>\t<value>` TSV 파일에서 Bayes-MBR 가중치를 읽는다.
+    pub fn load_bayes_weights_file<P: AsRef<Path>>(&mut self, path: P) -> io::Result<usize> {
+        let txt = fs::read_to_string(path)?;
+        let mut loaded = 0usize;
+        for line in txt.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('\t') {
+                let name = k.strip_prefix("b.").unwrap_or(k);
+                if let (Some(i), Ok(x)) = (bayes::BFEATURE_NAMES.iter().position(|p| *p == name), v.trim().parse::<f32>()) {
+                    self.bayes_weights[i] = x;
+                    loaded += 1;
+                }
+            }
+        }
+        self.forget_recent();
+        Ok(loaded)
+    }
+
+    #[inline]
+    pub fn has_ko_class(&self) -> bool {
+        !self.ko_class.is_empty()
+    }
+
+    #[inline]
+    pub fn has_slip_logp(&self) -> bool {
+        !self.slip_logp.is_empty()
+    }
+
+    pub fn set_context_lm(&mut self, lm: Option<Arc<ContextLm>>) {
+        self.context_lm = lm;
+        self.forget_recent();
+    }
+
+    pub fn load_context_lm<P: AsRef<Path>>(&mut self, path: P) -> io::Result<()> {
+        let lm = ContextLm::load_from_path(path)?;
+        self.set_context_lm(Some(Arc::new(lm)));
+        Ok(())
+    }
+
+    #[inline]
+    pub fn has_context_lm(&self) -> bool {
+        self.context_lm.is_some()
+    }
+
+    #[inline]
+    pub(super) fn slip_miss_logp(&self, prev: u8, cur: u8, next: u8) -> f32 {
+        if self.slip_logp.is_empty() {
+            return 0.0;
+        }
+        let key = [b'M', b'I', b'S', b'S', b' ', hand_code(prev), hand_code(cur), hand_code(next)];
+        std::str::from_utf8(&key).ok().and_then(|s| self.slip_logp.get(s).copied()).unwrap_or(0.0)
+    }
+
+    #[inline]
+    pub(super) fn slip_extra_logp(&self, ch: u8) -> f32 {
+        if self.slip_logp.is_empty() {
+            return 0.0;
+        }
+        let key = [b'E', b'X', b'T', b'R', b'A', b' ', ch.to_ascii_lowercase()];
+        std::str::from_utf8(&key).ok().and_then(|s| self.slip_logp.get(s).copied()).unwrap_or(0.0)
+    }
+
+    #[inline]
+    pub(super) fn ko_left_class(&self, prev: &str) -> Option<usize> {
+        let prev = prev.trim_matches(|c: char| !c.is_alphanumeric());
+        self.ko_left_map.get(prev).copied().or_else(|| {
+            let last = prev.chars().last()?;
+            self.ko_left_map.get(&format!("~{last}")).copied()
+        })
+    }
+
+    #[inline]
+    pub(super) fn ko_right_class(&self, word: &str) -> Option<usize> {
+        let stem = self.pair_stem(word);
+        self.ko_right_map.get(&stem).copied().or_else(|| self.ko_right_map.get("?").copied())
+    }
+
+    #[inline]
+    pub(super) fn ko_form_class(&self, word: &str) -> Option<usize> {
+        self.ko_form_map.get(word).copied().or_else(|| {
+            let last = word.chars().last()?;
+            self.ko_form_map.get(&format!("~{last}")).copied()
         })
     }
 
@@ -1043,6 +1986,46 @@ mod tests {
     }
 
     #[test]
+    fn opacks_roundtrip_preserves_predictions_and_rejects_corruption() {
+        let dir = std::env::temp_dir().join(format!("orot_opacks_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let orig = mini_v6();
+        let (ko_p, en_p) = orig.save_opacks(&dir).unwrap();
+        assert!(ko_p.is_file() && en_p.is_file());
+
+        let loaded = V6Decoder::load_from_path(&dir).unwrap();
+        assert_eq!(
+            loaded.active_packs().iter().map(|p| p.lang_id.as_str()).collect::<Vec<_>>(),
+            vec!["ko", "en"]
+        );
+        assert_eq!(loaded.model_label(), orig.model_label());
+
+        let ks = |s: &str| s.chars().map(|c| KeyStroke::new(c, c.is_ascii_uppercase())).collect::<Vec<_>>();
+        for (keys, mode) in [("dkssud", Mode::English), ("hello", Mode::Korean)] {
+            let k = ks(keys);
+            let ctx = AdvisorContext {
+                keys: &k,
+                mode,
+                manual_switch: false,
+                prev_words: &[],
+                app_profile: AppProfile::Normal,
+            };
+            assert_eq!(
+                orig.decide(&[keys], &ctx).pop().flatten().map(|s| s.text),
+                loaded.decide(&[keys], &ctx).pop().flatten().map(|s| s.text),
+            );
+        }
+
+        // 손상된 en.opack은 체크섬 검증에서 거부되어야 한다
+        let mut bad = fs::read(&en_p).unwrap();
+        let last = bad.len() - 1;
+        bad[last] ^= 0x20;
+        fs::write(&en_p, bad).unwrap();
+        assert!(V6Decoder::from_pack_dir(&dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn lone_shift_i_is_english() {
         let mut d = mini_v6();
         let mut run = |key, shift, mode, manual_switch| {
@@ -1164,7 +2147,7 @@ hello\t-5.0
         let mut v = CompactVocab::with_capacity(2);
         v.insert_pair("이렇게 됨", 3.7);
         v.insert_pair("~고 것", -5.8);
-        let bytes = VocabTable::build_bytes(&v.export_entries());
+        let bytes = v.section_bytes().into_owned();
         let n = bytes.len();
         let packed = CompactVocab::Mapped(VocabTable::from_mapped(Arc::new(MappedBuf::from_vec(bytes)), 0, n).unwrap());
         assert!((packed.pair("이렇게 됨").unwrap() - 3.7).abs() < 0.01);

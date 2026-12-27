@@ -18,6 +18,9 @@ final class AppDetector {
         "company.thebrowser.Browser", // Arc
         "com.brave.Browser",
         "com.microsoft.edgemac",
+        "com.citrolabs.ego.lite",
+        "com.google.antigravity",
+        "com.anthropic.claudefordesktop",
         "com.figma.Desktop",
         "com.linear",
     ]

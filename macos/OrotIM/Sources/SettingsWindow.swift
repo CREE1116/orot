@@ -337,7 +337,7 @@ func openKeyboardSettings() {
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
 }
 
-/// 왼쪽에서 언어를 고르면 오른쪽에 그 언어의 자판이 나온다. 맥의 입력 소스 창과 같은 짜임이다.
+/// 왼쪽에서 언어팩을 고르면 오른쪽에 그 언어팩의 상태·자판·전용 옵션이 나온다.
 struct LanguagePane: View {
     @ObservedObject var store: SettingsStore
     @StateObject private var picked = Picked()
@@ -366,41 +366,142 @@ struct LanguagePane: View {
                     } label: { Image(systemName: "plus") }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30, height: 24)
                         .disabled(store.languages.count == Language.allCases.count)
-                        .accessibilityLabel("언어 추가")
+                        .accessibilityLabel("언어팩 추가")
                     Button { store.languages.removeAll { $0 == language } } label: {
                         Image(systemName: "minus").frame(width: 30, height: 24).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).disabled(store.languages.count < 2).accessibilityLabel("언어 제거")
+                    .buttonStyle(.plain).disabled(store.languages.count < 2).accessibilityLabel("언어팩 제거")
                     Spacer()
                 }
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.ink)
                 .padding(.horizontal, 4).padding(.vertical, 2)
             }
-            .frame(width: 168)
+            .frame(width: 176)
             Rectangle().fill(Theme.rule).frame(width: 1)
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(language.layouts.enumerated()), id: \.offset) { i, name in
-                    let on = store.layout(language) == i
-                    Button { store.setLayout(language, i) } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).opacity(on ? 1 : 0)
-                            Text(name).font(.system(size: 13, weight: on ? .semibold : .regular))
-                            Spacer()
+            VStack(alignment: .leading, spacing: 6) {
+                // 선택된 언어팩 상태 헤더 + .opack 파일 교체 버튼
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 6) {
+                            Text(language.packFileName).font(.system(size: 12, weight: .semibold).monospaced()).foregroundStyle(Theme.ink)
+                            if let info = store.packInfo(for: language) {
+                                Tag(text: info.sizeText.isEmpty ? "로드됨" : info.sizeText, color: Theme.good)
+                            } else {
+                                Tag(text: "미설치", color: Theme.faint)
+                            }
                         }
-                        .foregroundStyle(Theme.ink).padding(.horizontal, 8).frame(height: 30).contentShape(Rectangle())
+                        if let info = store.packInfo(for: language) {
+                            Text("\(info.version) · \(info.detail)").font(.system(size: 11)).foregroundStyle(Theme.soft)
+                        }
                     }
-                    .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                    Spacer(minLength: 0)
+                    Button("팩 교체…") { pickPackFile() }.buttonStyle(InkButton())
                 }
+                .padding(.horizontal, 6)
+                .padding(.top, 2)
+
+                Rule()
+
+                // 자판 선택
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(Array(language.layouts.enumerated()), id: \.offset) { i, name in
+                        let on = store.layout(language) == i
+                        Button { store.setLayout(language, i) } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).opacity(on ? 1 : 0)
+                                Text(name).font(.system(size: 13, weight: on ? .semibold : .regular))
+                                Spacer()
+                            }
+                            .foregroundStyle(Theme.ink).padding(.horizontal, 8).frame(height: 28).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+
+                Rule()
+
+                // 언어팩별 전용 옵션
+                packOptions(for: language)
+
                 Spacer(minLength: 0)
-                KeyFaces(layout: language == .korean ? UInt8(store.layout(language)) : nil)
+                if language != .japanese && language != .chinese {
+                    KeyFaces(
+                        koLayout: language == .korean ? store.koEngineLayout : nil,
+                        enLayout: UInt8(store.enLayout)
+                    )
+                }
             }
             .padding(10)
         }
-        .frame(height: 232)
+        .frame(minHeight: 300)
+    }
+
+    @ViewBuilder
+    private func packOptions(for lang: Language) -> some View {
+        switch lang {
+        case .korean:
+            VStack(spacing: 4) {
+                compactSwitch("두벌식 오타 교정", enabled: !store.manualMode && !store.sebeolsik,
+                              isOn: Binding(get: { store.typoCorrection }, set: { store.typoCorrection = $0 }))
+                compactSwitch("₩ 대신 ` 입력", enabled: true,
+                              isOn: Binding(get: { store.backtickInKorean }, set: { store.backtickInKorean = $0 }))
+            }
+        case .english:
+            VStack(spacing: 4) {
+                compactSwitch("자동 한/영 전환", enabled: !store.manualMode && store.languages.count > 1,
+                              isOn: Binding(get: { store.autoLangSwitch }, set: { store.autoLangSwitch = $0 }))
+                compactSwitch("ESC로 영문 전환", enabled: store.languages.count > 1,
+                              isOn: Binding(get: { store.escToEnglish }, set: { store.escToEnglish = $0 }))
+            }
+        case .japanese:
+            VStack(alignment: .leading, spacing: 6) {
+                compactSwitch("로마자·연속 문장 자동 변환 (Viterbi)", enabled: !store.manualMode,
+                              isOn: Binding(get: { store.jaAutoConvert }, set: { store.jaAutoConvert = $0 }))
+                compactSwitch("영문+일본어 조사 (APIで / PRを)", enabled: !store.manualMode,
+                              isOn: Binding(get: { store.jaEnParticle }, set: { store.jaEnParticle = $0 }))
+                Text("조합 중 또는 선택 후 ⌥+Return을 누르면 Mozc 사전에서 한자·가타카나·히라가나 후보를 고를 수 있습니다.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.soft)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 6)
+                    .padding(.top, 2)
+            }
+        case .chinese:
+            VStack(alignment: .leading, spacing: 6) {
+                compactSwitch("병음·연속 문장 자동 변환 (Viterbi)", enabled: !store.manualMode,
+                              isOn: Binding(get: { store.zhAutoConvert }, set: { store.zhAutoConvert = $0 }))
+                Text("조합 중 또는 선택 후 ⌥+Return을 누르면 Rime-Ice 사전에서 간체자 후보를 고를 수 있습니다.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.soft)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 6)
+                    .padding(.top, 2)
+            }
+        }
+    }
+
+    private func compactSwitch(_ title: String, enabled: Bool, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title).font(.system(size: 12.5)).foregroundStyle(enabled ? Theme.ink : Theme.faint)
+            Spacer()
+            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch).controlSize(.mini).disabled(!enabled)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 24)
+    }
+
+    private func pickPackFile() {
+        let panel = NSOpenPanel()
+        panel.title = "언어팩(.opack) 선택"
+        panel.prompt = "적용"
+        if panel.runModal() == .OK, let url = panel.url {
+            _ = EngineBridge.shared.installPack(from: url)
+        }
     }
 
     private func row(_ item: Language) -> some View {
         let on = item == language
+        let info = store.packInfo(for: item)
         return Button { picked.language = item } label: {
             HStack(spacing: 10) {
                 Text(item.badge).font(.system(size: 12, weight: .semibold))
@@ -408,7 +509,8 @@ struct LanguagePane: View {
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.wash))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.title).font(.system(size: 13, weight: .medium))
-                    Text(item.layouts[store.layout(item)]).font(.system(size: 11)).foregroundStyle(Theme.soft)
+                    Text(info?.sizeText.isEmpty == false ? "\(item.layouts[store.layout(item)]) · \(info!.sizeText)" : item.layouts[store.layout(item)])
+                        .font(.system(size: 10.5)).foregroundStyle(Theme.soft)
                 }
                 Spacer(minLength: 0)
             }
@@ -421,9 +523,10 @@ struct LanguagePane: View {
     }
 }
 
-/// 자판 그림. `nil`은 QWERTY다.
+/// 자판 그림. `koLayout == nil`이면 영문 자판(`enLayout`)을 그린다.
 struct KeyFaces: View {
-    let layout: UInt8?
+    let koLayout: UInt8?
+    let enLayout: UInt8
     private let rows = ["1234567890-=", "qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,./"]
 
     var body: some View {
@@ -444,8 +547,10 @@ struct KeyFaces: View {
     }
 
     private func face(_ key: UInt8) -> String {
-        guard let layout else { return String(UnicodeScalar(key)).uppercased() }
-        return UnicodeScalar(orot_layout_face(layout, key)).map(String.init) ?? ""
+        if let koLayout {
+            return UnicodeScalar(orot_layout_face(koLayout, key)).map(String.init) ?? ""
+        }
+        return UnicodeScalar(orot_en_layout_face(enLayout, key)).map(String.init) ?? ""
     }
 }
 

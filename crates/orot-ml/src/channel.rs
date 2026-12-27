@@ -44,6 +44,16 @@ fn key_meta(b: u8) -> Option<KeyMeta> {
     })
 }
 
+/// 물리 키의 손 구분: `b'L'`(왼손), `b'R'`(오른손), `b'^'`(경계/기타).
+#[inline]
+pub fn hand_code(b: u8) -> u8 {
+    match key_meta(b) {
+        Some(m) if m.right_hand => b'R',
+        Some(_) => b'L',
+        None => b'^',
+    }
+}
+
 /// 두 물리 키의 순수 기하학 관계: (유클리드 거리, 같은 행, 양손 교대).
 #[inline]
 pub fn key_geom(a: u8, b: u8) -> (f32, bool, bool) {
