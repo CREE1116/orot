@@ -880,7 +880,11 @@ unsafe fn on_command(hwnd: HWND, id: i32, code: u32) {
         }
         (LAYOUTS, LBN_SELCHANGE) => {
             let i = send(hwnd, id, LB_GETCURSEL, 0, 0).max(0) as u8;
-            match language(hwnd, &d.config().opts) {
+            let lang = {
+                let opts = d.config().opts;
+                language(hwnd, &opts)
+            };
+            match lang {
                 Lang::Ko => d.update(|c| c.opts.ko_layout = i.min((KOREAN.len() - 1) as u8)),
                 Lang::En => d.update(|c| c.opts.en_layout = i.min((ENGLISH.len() - 1) as u8)),
                 Lang::Ja | Lang::Zh => {}
