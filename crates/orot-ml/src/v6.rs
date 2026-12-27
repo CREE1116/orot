@@ -2016,7 +2016,8 @@ mod tests {
             );
         }
 
-        // 손상된 en.opack은 체크섬 검증에서 거부되어야 한다
+        // 손상된 en.opack은 체크섬 검증에서 거부되어야 한다 (Windows mmap 잠금 해제 후 수정)
+        drop(loaded);
         let mut bad = fs::read(&en_p).unwrap();
         let last = bad.len() - 1;
         bad[last] ^= 0x20;

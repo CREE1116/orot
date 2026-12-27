@@ -76,8 +76,8 @@ static void run(Instance *instance, bool model) {
     // 포커스 이동: 남은 조합이 다음 단어에 섞이지 않는다
     type("rk");
     ic->reset();
-    expect("나 ");
-    type("sk");
+    expect("나무 ");
+    type("skan");
     FCITX_ASSERT(send(space));
 
     // 한자 키: 조합 중이거나 글자를 선택했을 때만 목록을 연다
