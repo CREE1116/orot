@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>오롯 알고리즘 한눈에 보기 · 오롯 문서</title>
+  <meta name="description" content="신경망 없이 순수 통계 Bayes-MBR, 제로카피 .opack 언어팩, 연속 가우시안 물리 오타 채널로 동작하는 오롯 0.7의 전체 알고리즘 설명." />
+  <link rel="canonical" href="https://cree1116.github.io/orot/docs/algorithm.html" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="오롯 (Orot)" />
+  <meta property="og:locale" content="ko_KR" />
+  <meta property="og:url" content="https://cree1116.github.io/orot/docs/algorithm.html" />
+  <meta property="og:title" content="오롯 알고리즘 한눈에 보기 · 오롯 문서" />
+  <meta property="og:description" content="신경망 없이 순수 통계 Bayes-MBR, 제로카피 .opack 언어팩, 연속 가우시안 물리 오타 채널로 동작하는 오롯 0.7의 전체 알고리즘 설명." />
+  <link rel="icon" type="image/svg+xml" href="../assets/AppIcon.svg?v=2" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('orot-theme'); } catch (e) {}
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <link rel="stylesheet" href="docs.css" />
+  <script src="docs.js" defer></script>
+</head>
+<body>
+  <header><a href="../">오롯</a> <a href="./">문서</a></header>
+  <nav id="side" aria-label="문서 차례"></nav>
+  <main>
+    <h1>오롯 알고리즘 한눈에 보기</h1>
+    <p>오롯은 신경망을 쓰지 않고 <strong>순수 통계(Bayes-MBR)</strong>만으로 한/영 자동 전환, 한영 혼합어 분리, 오타 교정, 다국어 변환을 한 번에 처리합니다. 어절 하나를 판단하는 데 걸리는 시간은 평균 <strong>56.5µs (0.056ms)</strong>입니다.</p>
+
+    <h2>전체 흐름</h2>
+    <p>사용자가 키를 누르고 스페이스·문장부호·Enter를 치는 순간, 엔진 안에서는 아래 네 단계가 순서대로 실행됩니다.</p>
+    <pre>누른 키열 (예: prdmf, ajacnjtek, keybaord, 안ㄴ ㅕㅇ)
+  │
+  ▼
+[1] 후보 생성 ── 한/영 원문, 혼합어 분할(DP), 오타 교정 후보, 일/중(.opack) 후보를 한 풀에 모음
+  │
+  ▼
+[2] 층 A: 생성 로그확률 ── "이 문장이 실제 글일 확률 P(y)" × "그걸 치다 이 키열이 나올 확률 P(x|y)"
+  │
+  ▼
+[3] 층 B: Bayes-MBR ── 비대칭 손실로 최종 선택 (애매하면 다음 어절까지 1어절 보류)
+  │
+  ▼
+[4] 확정 &amp; 로컬 개인화 ── 글자 확정, 지우지 않으면 personal.tsv에 Dirichlet/Beta 방식으로 반영</pre>
+
+    <h2>1. 후보 생성: 언어와 오타를 같은 링에 올린다</h2>
+    <p>"언어를 먼저 고르고 오타를 나중에 고치는" 2단계 방식은 오타가 섞인 한글을 영어로 잘못 넘겨 버리기 쉽습니다. 오롯은 모든 해석을 한 번에 후보 풀(<code>bayes_word_hyps</code>)에 넣습니다.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>후보 종류</th><th>예시</th><th>만드는 방법</th></tr></thead>
+      <tbody>
+        <tr><td>단일 언어</td><td><code>dkssud</code> → 안녕<br><code>ㅗ디ㅣㅐ</code> → hello</td><td>누른 키를 한글과 영어로 각각 해석</td></tr>
+        <tr><td>한영 혼합</td><td><code>prdmf</code> → pr을<br><code>오늘git하고push했다</code></td><td>2~3조각 분할 + 14타 이상 긴 붙여쓰기는 O(N) Viterbi DP로 다중 구간 분할</td></tr>
+        <tr><td>두벌식 타이밍 오타</td><td><code>ajacnjtek</code> → 멈췄다<br><code>dkssudgktdpy</code> → 안녕하세요</td><td>Shift 누락/과다, 인접 키 순서 바뀜(도치), 같은 키 중복 연타(바운스) 최대 3회 탐색</td></tr>
+        <tr><td>물리 키보드 오타</td><td><code>컴ㅍ터</code> → 컴퓨터<br><code>안ㄴ ㅕㅇ</code> → 안녕<br><code>keybaord</code> → keyboard</td><td>깨진 자모 1키 누락 복원, 조기 스페이스바 2어절 병합, 영문 도치·중복 연타</td></tr>
+        <tr><td>일본어 · 중국어</td><td><code>arigatou</code> → ありがとう<br><code>woshizhongguoren</code> → 我是中国人</td><td>활성화된 <code>ja.opack</code>(Mozc) · <code>zh.opack</code>(Rime-Ice) Viterbi 후보를 같은 풀에 합류</td></tr>
+      </tbody>
+    </table></div>
+    <p>고유명사나 코드 식별자가 엉뚱한 단어로 바뀌는 일을 막기 위해, 이미 완성형으로 조합된 한글의 인접키 치환(<code>컴퓨처</code>)과 영문 일반 치환(<code>bexause</code>)·누락(<code>becuse</code>)은 후보 생성에서 기본 제외합니다.</p>
+
+    <h2>2. 층 A: 순수 생성 확률 — 언어 모델과 물리 키보드 채널</h2>
+    <p>후보가 모이면 각 후보 <code>y</code>가 얼마나 자연스러운지 <strong>로그확률</strong>로 계산합니다. 베이즈 정리에 따라 두 항으로 나뉩니다.</p>
+    <pre>점수(y) ∝ log P(y | 앞뒤 문맥)  +  log P(누른 키 x | 원래 의도 y)</pre>
+
+    <h3>언어 모델 P(y): 실제 글에서 얼마나 자주 쓰이나</h3>
+    <ul>
+      <li><b>어휘 사전 + 음절 4-gram</b>: 사전에 있는 단어는 단어 확률을 쓰고, 사전에 없는 신조어·붙여쓰기는 앞선 3음절로 다음 음절을 예측하는 음절 4-gram으로 평가합니다.</li>
+      <li><b>키 5-gram (<code>Key5-WB</code>)</b>: 완성 글자가 아니라 누른 키 시퀀스 자체의 5-gram 확률을 봅니다. 미등록 단어에서도 한국어 키 패턴과 영어 키 패턴을 0.5µs 안에 갈라냅니다.</li>
+      <li><b>어절 경계 문맥 (<code>OROTCTX1</code>)</b>: 위키피디아 152만 문장에서 뽑은 어절 횡단 음절 4-gram, 표면형 짝, 조사·어미 격틀 호응을 더해 앞뒤 어절과 어울리는 후보에 가산합니다.</li>
+      <li><b>초성 채팅체 일반화</b>: 단어 암기 없이, 단독 어절에서 호환 자음(<code>ㄱ..=ㅎ</code>)만으로 이뤄진 2~4자(또는 <code>ㅋㅋ/ㅎㅎ/ㅠㅠ</code> 반복)는 깨진 오타(<code>KO_BROKEN</code>)가 아니라 초성 표현(<code>KO_SLANG</code>)으로 구분합니다.</li>
+    </ul>
+
+    <h3>물리 키보드 채널 P(x | y): 자판이 바뀌어도 공식은 하나</h3>
+    <p>두벌식, 세벌식 390, 세벌식 최종, QWERTY, Colemak, Dvorak은 자판 배열이 다릅니다. 하지만 언어 모델 <code>P(y)</code>는 그대로 두고, 물리 ANSI 키보드 47키의 2D 엇갈림 좌표 위에서 거리 <code>d</code>에 따른 연속 가우시안 확률만 계산합니다.</p>
+    <pre>log P_prox(누른 키 | 원래 키) = - d² / (2σ²)</pre>
+    <p>가까운 키를 잘못 누를수록 페널티가 작고, 먼 키일수록 페널티가 커집니다. 자판별 오타 규칙을 따로 짤 필요가 없습니다.</p>
+
+    <h2>3. 층 B: Bayes-MBR — "잘못 고치는 고통"을 수치로 제어한다</h2>
+    <p>입력기에서 가장 짜증나는 순간은 <strong>맞게 친 말을 입력기가 멋대로 바꿔 버릴 때</strong>입니다. 단순히 확률이 51% vs 49%라고 바꿔 버리면 오탐이 쏟아집니다.</p>
+    <p>그래서 오롯은 후보들의 점수를 사후확률 <code>P(y | x)</code>로 바꾼 뒤, <strong>최소 베이즈 위험(Minimum Bayes Risk, MBR)</strong>으로 결정합니다.</p>
+    <ul>
+      <li><b>비대칭 손실</b>: 사전에 이미 있는 정상 단어를 오타 교정으로 건드릴 때는 손실 배수 <code>alpha_typo_real = 6.5</code>를 적용합니다. 즉, "고친 쪽이 원래 단어보다 압도적으로 확실할 때"만 바꿉니다.</li>
+      <li><b>1어절 보류 (Value of Information)</b>: 지금 어절만 봐서는 원문과 변환 후보의 차이가 좁을 때, 성급히 확정하지 않고 밑줄을 유지한 채 다음 어절을 기다립니다. 다음 어절이 들어오면 앞뒤 양방향 문맥을 합쳐 한꺼번에 확정합니다.</li>
+    </ul>
+
+    <h2>4. 제로카피 .opack 언어팩과 로컬 개인화</h2>
+    <ul>
+      <li><b>제로카피 <code>mmap</code> (<code>OPACK1</code>)</b>: 한국어(19 MB), 영어(889 KB), 일본어(9.0 MB), 중국어(12 MB)를 독립 파일로 분리했습니다. 설정에서 켠 언어만 운영체제 메모리에 직접 매핑하므로 로딩이 1~2ms에 끝나고, 끈 언어는 메모리를 쓰지 않습니다.</li>
+      <li><b>Dirichlet 단어 학습</b>: 확정 후 지우지 않은 단어는 <code>personal.tsv</code>에 로컬 저장됩니다. 사전강도 <code>PRIOR = 50,000</code>을 적용해 코퍼스에 이미 흔한 단어는 점수가 거의 흔들리지 않고, 모델이 모르는 고유명사·프로젝트명·혼합어(<code>갤럭시S</code>)만 자연스럽게 올라옵니다.</li>
+      <li><b>감쇠형 되돌림 가드</b>: 자동 변환 직후 백스페이스나 한/영 키로 되돌리면 예외로 기억하고, 나중에 정상 변환을 수락하면 과거 가드가 서서히 감쇠합니다.</li>
+    </ul>
+
+    <h2>더 자세히 보기</h2>
+    <ul>
+      <li><a href="how.html">입력을 변환하는 과정</a> — 실제 문장 예시 중심의 입문 설명</li>
+      <li><a href="typo.html">오타를 고치는 방법</a> — 고치는 오타와 고치지 않는 오타 정책</li>
+      <li><a href="benchmark.html">벤치마크</a> — 30,644건 봉인 셋과 오픈소스(Araso) 비교 결과</li>
+    </ul>
+    <nav id="pager" aria-label="앞뒤 문서"></nav>
+  </main>
+</body>
+</html>

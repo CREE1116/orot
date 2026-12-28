@@ -1,7 +1,7 @@
 // 문서 차례
 const TOC = [
   ['시작하기', [['설치', 'install.html'], ['기본 사용법', 'usage.html']]],
-  ['작동 원리', [['입력 변환 과정', 'how.html'], ['후보와 점수 계산', 'score.html'], ['문맥 반영', 'context.html'], ['오타 교정', 'typo.html']]],
+  ['작동 원리', [['알고리즘 한눈에 보기', 'algorithm.html'], ['입력 변환 과정', 'how.html'], ['후보와 점수 계산', 'score.html'], ['문맥 반영', 'context.html'], ['오타 교정', 'typo.html']]],
   ['정확도', [['벤치마크', 'benchmark.html'], ['다른 입력기와 비교', 'compare.html']]],
 ];
 const here = location.pathname.split('/').pop().replace(/\.html$/, '') + '.html';
