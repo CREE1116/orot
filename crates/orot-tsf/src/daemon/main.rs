@@ -1104,9 +1104,11 @@ mod tests {
         }
         let mut words = d.learned_words();
         words.sort();
-        assert_eq!(words, ["git\t영문 유지", "rmfo\t한글 유지"]);
+        assert_eq!(words, ["git\t8회", "git\t영문 유지", "rmfo\t한글 유지", "그래\t8회"]);
         d.forget(Some("git"));
-        assert_eq!(d.learned_words(), ["rmfo\t한글 유지"]);
+        let mut after = d.learned_words();
+        after.sort();
+        assert_eq!(after, ["rmfo\t한글 유지", "그래\t8회"]);
         d.forget(None);
         assert!(d.learned_words().is_empty());
     }

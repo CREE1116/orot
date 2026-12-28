@@ -99,7 +99,9 @@ final class EngineBridge {
         }
         // 손쉬운 사용 권한이 없어 CGEventTap을 못 쓰는 환경용 fallback 모니터
         mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            guard let self, !HIDMapper.shared.isF19TapActive else { return }
+            guard let self else { return }
+            self.needsContextSync = true
+            guard !HIDMapper.shared.isF19TapActive else { return }
             guard !self.lastMarkedText.isEmpty, !CandidatePanel.shared.isOpen else { return }
             self.commit(client: self.lastClient)
         }
@@ -216,6 +218,7 @@ final class EngineBridge {
     /// Cmd+Tab / Cmd+` / 클릭 / 제스처 전환 직전에 호출된다.
     /// Electron/Chromium은 commitFromSystem을 통해 50ms 유예 후 창 전환 시 복귀 시점으로 확정을 미룬다.
     func commitBeforeWindowSwitch() {
+        needsContextSync = true
         guard !lastMarkedText.isEmpty, !CandidatePanel.shared.isOpen else { return }
         commitFromSystem(client: lastClient)
     }
@@ -336,6 +339,25 @@ final class EngineBridge {
         }
         deferredFlushWork?.cancel()
         deferredFlushWork = nil
+        let marked = client.markedRange()
+        guard marked.location != NSNotFound, marked.length > 0 else {
+            // 앱(Chromium/Electron)이 blur·클릭 과정에서 이미 자체적으로 조합을 확정(unmark)한 상태.
+            // 여기서 insertText(..., replacementRange: NSNotFound)를 호출하면 확정된 글자 뒤에
+            // 동일한 문자열이 한 번 더 삽입되어 2배로 중복되므로 건너뛴다.
+            DebugLogger.shared.record(
+                src: "deferred_skip",
+                app: client.bundleIdentifier() ?? settings.activeAppName,
+                profile: settings.activeAppProfile,
+                mode: orot_engine_get_mode(handle),
+                commit: text,
+                preedit: "",
+                lastMarked: lastMarkedText,
+                consumed: false,
+                clientOK: true,
+                extraFlags: ["NO_MARKED_RANGE"]
+            )
+            return nil
+        }
         let notFound = NSRange(location: NSNotFound, length: NSNotFound)
         client.insertText(text, replacementRange: notFound)
         DebugLogger.shared.record(
@@ -362,11 +384,14 @@ final class EngineBridge {
                 if !deferElectronCommitIfNeeded(client: prev) {
                     commit(client: prev)
                 }
-            } else if !lastMarkedText.isEmpty, c.markedRange().location == NSNotFound {
-                // 같은 창/탭으로 돌아왔을 때 앱이 이미 조합을 비웠다면 엔진 상태만 동기화해 잔여 조합 꼬임을 막는다
-                orot_engine_abandon(handle)
-                lastMarkedText = ""
-                needsContextSync = true
+            } else if !lastMarkedText.isEmpty {
+                let marked = c.markedRange()
+                if marked.location == NSNotFound || marked.length == 0 {
+                    // 같은 창/탭으로 돌아왔을 때 앱이 이미 조합을 비웠다면 엔진 상태만 동기화해 잔여 조합 꼬임을 막는다
+                    orot_engine_abandon(handle)
+                    lastMarkedText = ""
+                    needsContextSync = true
+                }
             }
             lastClient = c
             // 스페이스 스와이프 도중 발생하는 10ms짜리 가짜 activate 바운스를 피하기 위해
@@ -564,6 +589,32 @@ final class EngineBridge {
         lastLangSwitchTime = nil
         CandidatePanel.shared.close()
         let target = client ?? lastClient
+        if let target,
+           !lastMarkedText.isEmpty,
+           settings.activeAppProfile == UInt8(OROT_APP_ELECTRON) {
+            let marked = target.markedRange()
+            if marked.location == NSNotFound || marked.length == 0 {
+                // Electron/Chromium이 이미 자체적으로 조합을 확정(unmark)한 상태라면
+                // insertText가 중복 삽입되므로 엔진 상태만 정리한다.
+                let stale = lastMarkedText
+                orot_engine_abandon(handle)
+                lastMarkedText = ""
+                needsContextSync = true
+                DebugLogger.shared.record(
+                    src: "commit_skip",
+                    app: target.bundleIdentifier() ?? settings.activeAppName,
+                    profile: settings.activeAppProfile,
+                    mode: orot_engine_get_mode(handle),
+                    commit: stale,
+                    preedit: "",
+                    lastMarked: stale,
+                    consumed: false,
+                    clientOK: true,
+                    extraFlags: ["NO_MARKED_RANGE"]
+                )
+                return
+            }
+        }
         let res = orot_engine_force_commit(handle)
         _ = apply(res, to: target)
         needsContextSync = true
@@ -580,6 +631,7 @@ final class EngineBridge {
               !attr.string.isEmpty
         else { return }
         attr.string.withCString { orot_engine_sync_context(handle, $0) }
+        syncModeUI(mode: orot_engine_get_mode(handle))
     }
 
     func handle(_ event: NSEvent, client: IMKTextInput) -> Bool {
@@ -615,9 +667,23 @@ final class EngineBridge {
         if event.keyCode == KeyCode.f19 {
             return handleCapsLockF19(event, client: client)
         }
+        // 외장 키보드 전용 한/영 키(Lang1 / JIS Kana)
+        if event.keyCode == KeyCode.jisKana {
+            if !event.isARepeat {
+                _ = handleCapsLockTrigger(isRepeat: false, client: client, modifiers: event.modifierFlags)
+                capsHoldWork?.cancel()
+                capsHoldWork = nil
+            }
+            return true
+        }
 
         // 한/영 키 외 다른 키가 들어오면 더블탭 판정 초기화
         lastLangSwitchTime = nil
+
+        // 복귀 직후 150ms 타이머가 뒤늦게 터져 새 입력/단축키와 꼬이지 않도록 먼저 정리한다
+        if lastMarkedText.isEmpty {
+            _ = flushDeferredElectronCommit(for: client)
+        }
 
         if CandidatePanel.shared.isOpen {
             let shortcut = !event.modifierFlags.intersection([.command, .control, .option]).isEmpty
@@ -649,12 +715,9 @@ final class EngineBridge {
 
         // 1. QWERTY 알파벳 키
         if let ascii = qwertyLetterKeys[kc] {
-            if lastMarkedText.isEmpty {
-                _ = flushDeferredElectronCommit(for: client)
-                if needsContextSync {
-                    needsContextSync = false
-                    syncContextFromClient(client)
-                }
+            if lastMarkedText.isEmpty && needsContextSync {
+                needsContextSync = false
+                syncContextFromClient(client)
             }
             if settings.isActiveAppPassthrough && !isKorean && lastMarkedText.isEmpty {
                 return false
@@ -690,6 +753,9 @@ final class EngineBridge {
             let consumed = apply(res, to: client, src: "tab", key: "Tab")
             return consumed && resendAfterCommit(kc, shift: shift)
         case KeyCode.backspace:
+            if lastMarkedText.isEmpty {
+                needsContextSync = true
+            }
             let res = orot_engine_handle_key(handle, UInt8(OROT_KEY_BACKSPACE), 0, shift)
             return apply(res, to: client, src: "bs", key: "BS")
         case KeyCode.escape:

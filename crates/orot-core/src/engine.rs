@@ -323,8 +323,13 @@ impl<A: Advisor> OrotEngine<A> {
             .last()
             .is_some_and(|c| c.is_whitespace() || c.is_ascii_punctuation());
         let mut tokens: Vec<&str> = line.split_whitespace().collect();
-        // 커서가 단어 끝에 바로 붙어 있으면 마지막 토큰은 편집 중인 앞 조각이므로 문맥에서 제외
-        if !ends_with_sep && !tokens.is_empty() {
+        // 커서가 영문 단어 끝에 바로 붙어 있으면("hello wor") 편집 중인 조각이므로 제외한다.
+        // 완성형 한글이 포함된 토큰("오늘 점심" 뒤 이어쓰기)은 한글 문맥으로 유지한다.
+        if !ends_with_sep
+            && tokens
+                .last()
+                .is_some_and(|t| !t.chars().any(|c| ('가'..='힣').contains(&c)))
+        {
             tokens.pop();
         }
         // 숫자·기호만 있는 토큰은 건너뛰므로, 거른 뒤 마지막 MAX_PREV_WORDS개를 남긴다
@@ -351,6 +356,15 @@ impl<A: Advisor> OrotEngine<A> {
             if self.prev_words.len() > MAX_PREV_WORDS {
                 self.prev_words.pop_front();
             }
+        }
+        // 한글 문장에 이어서 적을 때 이전 창/입력에서 남은 영문 모드로 시작해 짧은 한글이 영어로 튀는 것을 막는다.
+        // (한글 모드에서 영어를 치면 자동 전환이 정상 동작하므로 손실이 없다.)
+        if self.mode == Mode::English
+            && !self.manual_switch
+            && self.only != Some(Mode::English)
+            && self.prev_words.back().is_some_and(|w| w.mode == Mode::Korean)
+        {
+            self.mode = Mode::Korean;
         }
     }
 

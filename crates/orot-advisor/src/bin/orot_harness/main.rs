@@ -555,6 +555,23 @@ fn main() {
             let out = PathBuf::from(find_flag(&args, "--out").unwrap_or("ml/ctx_v4.octx"));
             build_ctx::run_build_ctx(&root, &out).expect("build-ctx failed");
         }
+        "build-key-matrix" => {
+            let out = PathBuf::from(find_flag(&args, "--out").unwrap_or("ml/key_matrix.kcm"));
+            train::run_build_key_matrix(&root.join("ml/data/splits/train.jsonl"), &out)
+                .expect("build-key-matrix failed");
+        }
+        "pure-bench" => {
+            let model = PathBuf::from(find_flag(&args, "--model").unwrap_or("models/model.orot"));
+            train::run_pure_bench(&root, &model).expect("pure-bench failed");
+        }
+        "rebuild-curated" => {
+            let base = PathBuf::from(find_flag(&args, "--base").unwrap_or("models/model.orot"));
+            let curated = PathBuf::from(find_flag(&args, "--curated").unwrap_or("ml/data/curated"));
+            let out = PathBuf::from(find_flag(&args, "--out").unwrap_or("models/model_curated.orot"));
+            let pack_dir = find_flag(&args, "--pack-dir").map(PathBuf::from);
+            train::run_rebuild_curated(&base, &curated, &out, pack_dir.as_deref())
+                .expect("rebuild-curated failed");
+        }
         "train" => {
             let model = PathBuf::from(find_flag(&args, "--model").unwrap_or("models/model_v18.orot"));
             let ctx_lm = find_flag(&args, "--ctx-lm").map(PathBuf::from);
@@ -618,6 +635,29 @@ fn main() {
             println!("=== Engine Gate: {split_tag} (N={}) ===", rows.len());
             let (b_preds, b_us, b_held) = run_engine(&base_spec, &rows);
             let b_sum = report_gate(&base_spec.label, &rows, &b_preds, b_us, b_held);
+            if args.iter().any(|x| x == "--dump-misses") {
+                let mut by_cat: BTreeMap<(String, String), (usize, usize, Vec<(String, String, String, String)>)> = BTreeMap::new();
+                for (r, p) in rows.iter().zip(&b_preds) {
+                    let e = by_cat.entry((r.track.clone(), r.cat.clone())).or_insert((0, 0, Vec::new()));
+                    e.0 += 1;
+                    if !is_ok(&r.gold, p) {
+                        e.1 += 1;
+                        if e.2.len() < 4 {
+                            e.2.push((r.mode.clone(), r.keys.clone(), p.clone(), r.gold.clone()));
+                        }
+                    }
+                }
+                let mut ranked: Vec<_> = by_cat.into_iter().filter(|(_, (_, m, _))| *m > 0).collect();
+                ranked.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
+                let tot_miss: usize = ranked.iter().map(|(_, (_, m, _))| *m).sum();
+                println!("\n=== Error Breakdown: {} total misses / {} ({:.2}%) ===", tot_miss, rows.len(), 100.0 * tot_miss as f64 / rows.len() as f64);
+                for ((tr, cat), (tot, miss, exs)) in ranked {
+                    println!("  [{tr:<7}/{cat:<18}] miss={miss:4}/{tot:4} ({:5.1}%) | share={:4.1}%", 100.0 * miss as f64 / tot as f64, 100.0 * miss as f64 / tot_miss.max(1) as f64);
+                    for (m, k, p, g) in exs {
+                        println!("      ({m}) keys={k:?} -> pred={p:?} | gold={g:?}");
+                    }
+                }
+            }
             if log {
                 append_log(&root, &split_tag, &base_spec, &b_sum, b_us, b_held, 0, 0, 0);
             }
@@ -654,8 +694,42 @@ fn main() {
         "split-packs" => {
             let src = find_flag(&args, "--in").expect("--in <model.orot> required");
             let out_dir = find_flag(&args, "--out-dir").expect("--out-dir <dir> required");
+            let merge_tsv = find_flag(&args, "--merge-ko-vocab");
+            let out_orot = find_flag(&args, "--out-orot");
+            let weights_tsv = find_flag(&args, "--weights");
+            let kcm_path = find_flag(&args, "--key-matrix");
+            let en_kcm_path = find_flag(&args, "--en-key-matrix");
+            let strip_ko = args.iter().any(|x| x == "--strip-ko-special");
             let t0 = Instant::now();
-            let dec = V6Decoder::load_from_path(src).expect("load source model");
+            let mut dec = V6Decoder::load_from_path(src).expect("load source model");
+            if strip_ko {
+                dec.strip_ko_special();
+                println!("Stripped KO-only tables (SYLL, KO_CLASS, CTX_LM)");
+            }
+            if let Some(tsv) = merge_tsv {
+                let n = dec.merge_ko_vocab_tsv(tsv).expect("merge ko vocab tsv");
+                println!("Merged {} entries from {} into ko_vocab", n, tsv);
+            }
+            if let Some(kp) = kcm_path {
+                let raw = fs::read(kp).expect("read key-matrix");
+                let mat = orot_ml::key_channel::KeyChannelMatrix::from_bytes(&raw).expect("parse key-matrix");
+                dec.set_ko_key_matrix(mat);
+                println!("Loaded KO 47x47 KeyChannelMatrix ({} bytes) from {}", raw.len(), kp);
+            }
+            if let Some(ekp) = en_kcm_path {
+                let raw = fs::read(ekp).expect("read en-key-matrix");
+                let mat = orot_ml::key_channel::KeyChannelMatrix::from_bytes(&raw).expect("parse en-key-matrix");
+                dec.set_en_key_matrix(mat);
+                println!("Loaded EN 47x47 KeyChannelMatrix ({} bytes) from {}", raw.len(), ekp);
+            }
+            if let Some(wp) = weights_tsv {
+                dec.load_bayes_weights_file(wp).expect("load bayes-weights");
+                println!("Loaded weights from {}", wp);
+            }
+            if let Some(op) = out_orot {
+                dec.save_orot3(op).expect("save orot3");
+                println!("Saved updated orot3 to {}", op);
+            }
             let (ko_p, en_p) = dec.save_opacks(out_dir).expect("save opacks");
             let ko_mb = fs::metadata(&ko_p).map(|m| m.len() as f64 / 1048576.0).unwrap_or(0.0);
             let en_mb = fs::metadata(&en_p).map(|m| m.len() as f64 / 1048576.0).unwrap_or(0.0);

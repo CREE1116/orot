@@ -442,3 +442,614 @@ pub fn run_train(
     eprintln!("saved weights -> {} ({:.1}s total)", out_path.display(), t0.elapsed().as_secs_f64());
     Ok(())
 }
+
+/// `splits/train.jsonl`의 실측 오타로부터 47×47 물리 키 치환·도치 전이행렬(`KCM1`, 17.6 KB)을 자동 학습한다.
+pub fn run_build_key_matrix(train_jsonl: &Path, out_path: &Path) -> Result<(), String> {
+    use orot_ml::key_channel::{key_idx, KeyChannelMatrix, NUM_KEYS};
+
+    let t0 = Instant::now();
+    let splits = load_splits_jsonl(train_jsonl)?;
+    let mut key_cnt = [0.0f64; NUM_KEYS];
+    let mut sub_cnt = vec![0.0f64; NUM_KEYS * NUM_KEYS];
+    let mut bigram_cnt = vec![0.0f64; NUM_KEYS * NUM_KEYS];
+    let mut trans_cnt = vec![0.0f64; NUM_KEYS * NUM_KEYS];
+    let (mut n_sub, mut n_trans) = (0usize, 0usize);
+
+    for s in &splits {
+        // 정답 문장에서 키·바이그램 출현 빈도 집계 (조건부 오타율 분모)
+        for tok in s.cor_sentence.split_whitespace() {
+            let ck = text_to_keys(tok);
+            let bytes = ck.as_bytes();
+            for i in 0..bytes.len() {
+                if let Some(a) = key_idx(bytes[i] as char) {
+                    key_cnt[a] += 1.0;
+                    if i + 1 < bytes.len() {
+                        if let Some(b) = key_idx(bytes[i + 1] as char) {
+                            bigram_cnt[a * NUM_KEYS + b] += 1.0;
+                        }
+                    }
+                }
+            }
+        }
+        // 실측 오타 쌍에서 치환·도치 빈도 집계 (분자)
+        for (e, c) in &s.token_errors {
+            let ek = text_to_keys(e);
+            let ck = text_to_keys(c);
+            if ek.len() != ck.len() || ek == ck || ek.len() < 2 {
+                continue;
+            }
+            let eb = ek.as_bytes();
+            let cb = ck.as_bytes();
+            let diffs: Vec<usize> = (0..eb.len()).filter(|&i| eb[i] != cb[i]).collect();
+            if diffs.len() == 1 {
+                let i = diffs[0];
+                let (ca, ea) = (cb[i] as char, eb[i] as char);
+                if ca.eq_ignore_ascii_case(&ea) {
+                    continue; // pure Shift slip
+                }
+                if let (Some(a), Some(b)) = (key_idx(ca), key_idx(ea)) {
+                    if a != b {
+                        sub_cnt[a * NUM_KEYS + b] += 1.0;
+                        n_sub += 1;
+                    }
+                }
+            } else if diffs.len() == 2 && diffs[1] == diffs[0] + 1 {
+                let i = diffs[0];
+                if eb[i] == cb[i + 1] && eb[i + 1] == cb[i] {
+                    if let (Some(a), Some(b)) = (key_idx(cb[i] as char), key_idx(cb[i + 1] as char)) {
+                        if a != b {
+                            trans_cnt[a * NUM_KEYS + b] += 1.0;
+                            n_trans += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mat = KeyChannelMatrix::from_counts(&key_cnt, &sub_cnt, &bigram_cnt, &trans_cnt);
+    let bytes = mat.to_bytes();
+    std::fs::write(out_path, &bytes).map_err(|e| format!("write {}: {e}", out_path.display()))?;
+
+    // 상위 치환·도치 쌍 리포트
+    let mut top_tr: Vec<(f32, usize, usize, f64, f64)> = Vec::new();
+    let mut top_su: Vec<(f32, usize, usize, f64)> = Vec::new();
+    for a in 0..NUM_KEYS {
+        for b in 0..NUM_KEYS {
+            if a == b {
+                continue;
+            }
+            let idx = a * NUM_KEYS + b;
+            if trans_cnt[idx] >= 5.0 {
+                top_tr.push((mat.trans_logp[idx], a, b, trans_cnt[idx], bigram_cnt[idx]));
+            }
+            if sub_cnt[idx] >= 5.0 {
+                top_su.push((mat.sub_logp[idx], a, b, sub_cnt[idx]));
+            }
+        }
+    }
+    top_tr.sort_by(|x, y| y.0.total_cmp(&x.0));
+    top_su.sort_by(|x, y| y.0.total_cmp(&x.0));
+
+    let keys_lo = "`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./";
+    let kch = |i: usize| keys_lo.as_bytes().get(i).copied().unwrap_or(b'?') as char;
+    println!(
+        "Built KeyChannelMatrix -> {} ({} bytes) from {} sentences (sub={}, trans={}) in {:.2}s",
+        out_path.display(),
+        bytes.len(),
+        splits.len(),
+        n_sub,
+        n_trans,
+        t0.elapsed().as_secs_f64()
+    );
+    println!("Top 10 empirical transposition pairs (intended ab -> ba):");
+    for (lp, a, b, tc, bc) in top_tr.iter().take(10) {
+        println!("  {}{:<2} -> {:+.2} (trans={:.0} / bigram={:.0}, rate={:.4}%)", kch(*a), kch(*b), lp, tc, bc, 100.0 * tc / bc.max(1.0));
+    }
+    println!("Top 10 empirical substitution pairs (intended a -> b):");
+    for (lp, a, b, sc) in top_su.iter().take(10) {
+        println!("  {} -> {} : {:+.2} (sub={:.0})", kch(*a), kch(*b), lp, sc);
+    }
+    Ok(())
+}
+
+/// 원형 코어 v3 (가시 키 Shift HMM + 전역 온도 T + 커넥터 + 무차별 경계 Hold + CleanFP=0.17% 등가선) 벤치마크.
+pub fn run_pure_bench(root: &Path, model_path: &Path) -> Result<(), String> {
+    use orot_ml::key_channel::{key_idx, Hand, NUM_KEYS};
+    use orot_ml::v6::pure_stream::{shift_changes_char_ko, PureAction, PureChannel};
+    use std::collections::BTreeMap;
+
+    let t0 = Instant::now();
+    let splits = load_splits_jsonl(&root.join("ml/data/splits/train.jsonl"))?;
+    let mut key_cnt = [0.0f64; NUM_KEYS];
+    let mut sub_cnt = vec![0.0f64; NUM_KEYS * NUM_KEYS];
+    let mut bigram_cnt = vec![0.0f64; NUM_KEYS * NUM_KEYS];
+    let mut trans_cnt = vec![0.0f64; NUM_KEYS * NUM_KEYS];
+    let mut dup_cnt = [0.0f64; NUM_KEYS];
+    let mut shift_cnt = [0.0f64; 32];
+
+    for s in &splits {
+        for tok in s.cor_sentence.split_whitespace() {
+            let ck = text_to_keys(tok);
+            let bytes = ck.as_bytes();
+            let (mut po, mut pt) = (false, false);
+            for i in 0..bytes.len() {
+                let sh = bytes[i].is_ascii_uppercase();
+                let nt = i + 1 < bytes.len() && bytes[i + 1].is_ascii_uppercase();
+                // ④ 가시 키 분모 제한: 두벌식에서 Shift가 실제 글자를 바꾸는 qwertop만 집계!
+                if shift_changes_char_ko(bytes[i]) {
+                    shift_cnt[PureChannel::shift_idx(po, pt, sh, nt, sh)] += 1.0;
+                }
+                po = sh;
+                pt = sh;
+                if let Some(a) = key_idx(bytes[i] as char) {
+                    key_cnt[a] += 1.0;
+                    if i + 1 < bytes.len() {
+                        if let Some(b) = key_idx(bytes[i + 1] as char) {
+                            bigram_cnt[a * NUM_KEYS + b] += 1.0;
+                        }
+                    }
+                }
+            }
+        }
+        for (e, c) in &s.token_errors {
+            let ek = text_to_keys(e);
+            let ck = text_to_keys(c);
+            let eb = ek.as_bytes();
+            let cb = ck.as_bytes();
+            if eb.len() == cb.len() && eb != cb && eb.len() >= 2 {
+                let (mut po, mut pt) = (false, false);
+                for i in 0..eb.len() {
+                    let osh = eb[i].is_ascii_uppercase();
+                    let tsh = cb[i].is_ascii_uppercase();
+                    let nt = i + 1 < cb.len() && cb[i + 1].is_ascii_uppercase();
+                    if shift_changes_char_ko(cb[i]) && eb[i].eq_ignore_ascii_case(&cb[i]) && osh != tsh {
+                        shift_cnt[PureChannel::shift_idx(po, pt, tsh, nt, osh)] += 1.0;
+                    }
+                    po = osh;
+                    pt = tsh;
+                }
+                let diffs: Vec<usize> = (0..eb.len()).filter(|&i| eb[i] != cb[i]).collect();
+                if diffs.len() == 1 {
+                    let i = diffs[0];
+                    if !eb[i].eq_ignore_ascii_case(&cb[i]) {
+                        if let (Some(a), Some(b)) = (key_idx(cb[i] as char), key_idx(eb[i] as char)) {
+                            if a != b {
+                                sub_cnt[a * NUM_KEYS + b] += 1.0;
+                            }
+                        }
+                    }
+                } else if diffs.len() == 2 && diffs[1] == diffs[0] + 1 {
+                    let i = diffs[0];
+                    if eb[i] == cb[i + 1] && eb[i + 1] == cb[i] {
+                        if let (Some(a), Some(b)) = (key_idx(cb[i] as char), key_idx(cb[i + 1] as char)) {
+                            if a != b {
+                                trans_cnt[a * NUM_KEYS + b] += 1.0;
+                            }
+                        }
+                    }
+                }
+            } else if eb.len() == cb.len() + 1 && cb.len() >= 2 {
+                for i in 0..eb.len() - 1 {
+                    if eb[i].eq_ignore_ascii_case(&eb[i + 1]) {
+                        let mut cand = Vec::with_capacity(cb.len());
+                        cand.extend_from_slice(&eb[..i]);
+                        cand.extend_from_slice(&eb[i + 1..]);
+                        if cand == cb {
+                            if let Some(a) = key_idx(eb[i] as char) {
+                                dup_cnt[a] += 1.0;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let ko_ch = PureChannel::from_counts(&key_cnt, &sub_cnt, &bigram_cnt, &trans_cnt, &dup_cnt, &shift_cnt, Hand::Ambi, 0.05);
+    let en_ch = PureChannel::english_prior();
+
+    println!("=== Observable-Key (qwertop) 32-entry Shift HMM (err_scale=0.05, {:.2}s) ===", t0.elapsed().as_secs_f64());
+    for (label, po, pt, ct, nt, co) in [
+        ("Normal stay  (0,0,0,0 -> 0)", false, false, false, false, false),
+        ("Stray press  (0,0,0,0 -> 1)", false, false, false, false, true),
+        ("Early press  (0,0,0,1 -> 1)", false, false, false, true, true),
+        ("Release lag  (1,1,0,0 -> 1)", true, true, false, false, true),
+        ("Shift drop   (0,0,1,0 -> 0)", false, false, true, false, false),
+        ("Early->drop  (1,0,1,0 -> 0)", true, false, true, false, false),
+    ] {
+        let lp = ko_ch.log_shift(po, pt, ct, nt, co);
+        let cnt = shift_cnt[PureChannel::shift_idx(po, pt, ct, nt, co)];
+        println!("  {label:<28}: P={:7.4}% (ln={:+.3}, raw_cnt={:.0})", lp.exp() * 100.0, lp, cnt);
+    }
+
+    let dec = V6Decoder::load_from_path(model_path).map_err(|e| format!("load model: {e}"))?;
+    let mut sw_alpha: orot_ml::lang_pack::FastMap<String, f32> = Default::default();
+    if let Ok(raw_sw) = std::fs::read_to_string(root.join("ml/ko_sw_alpha.tsv")) {
+        for line in raw_sw.lines() {
+            let mut it = line.split('\t');
+            if let (Some(w), Some(lp)) = (it.next(), it.next().and_then(|s| s.parse::<f32>().ok())) {
+                sw_alpha.insert(w.to_string(), lp);
+            }
+        }
+    }
+    println!("Loaded {} entries from ml/ko_sw_alpha.tsv", sw_alpha.len());
+    let rows = crate::data::load_bench_v2(&root.join("ml/data/bench_v2"), &["x4".to_string()])?;
+    println!("\n=== Keystroke 4-Lane Streaming State Machine on x4 (N={}) ===", rows.len());
+
+    let n_threads = std::thread::available_parallelism().map_or(4, usize::from);
+    // (label, T, lam_lm, alpha_sw, alpha_ty, alpha_real, [Stay, Shift, Trans, Dup, Sub])
+    for &(label, temp, lam_lm, a_sw, a_ty, a_rl, lane_bias) in &[
+        ("base-0",       2.2f32, 0.90f32, 4.5f32, 2.0f32, 7.5f32, [0.0f32, 0.0, 0.0, 0.0, 0.0]),
+        ("boost-sh+tr",  2.2,    0.90,    4.5,    2.0,    7.5,    [0.0,    1.5, 1.5, 0.5, 0.0]),
+        ("boost-sh2+tr2",2.2,    0.90,    4.5,    2.0,    7.5,    [0.0,    2.5, 2.5, 1.0, 0.5]),
+        ("tight-cfp",    2.2,    0.90,    5.0,    2.2,    9.5,    [0.0,    2.5, 2.5, 1.0, 0.5]),
+        ("strong-tr3",   2.2,    0.90,    5.0,    2.2,    9.5,    [0.0,    2.5, 3.5, 1.0, 0.5]),
+    ] {
+        let t1 = Instant::now();
+        let chunk = (rows.len() + n_threads - 1) / n_threads;
+        let preds: Vec<(String, PureAction)> = std::thread::scope(|s| {
+            let hs: Vec<_> = rows
+                .chunks(chunk)
+                .map(|part| {
+                    let dec_r = &dec;
+                    let kc = &ko_ch;
+                    let ec = &en_ch;
+                    let swa = &sw_alpha;
+                    s.spawn(move || {
+                        part.iter()
+                            .map(|r| {
+                                let m = if r.mode == "EN" { Mode::English } else { Mode::Korean };
+                                let cfg = orot_ml::v6::pure_stream::KeyStreamConfig {
+                                    temp,
+                                    lam_lm,
+                                    alpha_sw: a_sw,
+                                    alpha_ty: a_ty,
+                                    alpha_real: a_rl,
+                                    lane_bias,
+                                };
+                                orot_ml::v6::pure_stream::pure_decode_key_stream(dec_r, kc, ec, swa, &r.keys, m, cfg)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        let total_words: usize = rows.iter().map(|r| r.keys.split(' ').filter(|w| !w.is_empty()).count()).sum();
+        let us_per_w = t1.elapsed().as_secs_f64() * 1e6 / total_words.max(1) as f64;
+
+        let mut tr_ok: BTreeMap<String, usize> = BTreeMap::new();
+        let mut tr_tot: BTreeMap<String, usize> = BTreeMap::new();
+        let (mut c_fp, mut c_tot, mut k_fp, mut k_tot) = (0, 0, 0, 0);
+        let (mut fp_sw, mut fp_code, mut fp_real) = (0usize, 0usize, 0usize);
+        for (r, (p, act)) in rows.iter().zip(&preds) {
+            let ok = crate::data::is_ok(&r.gold, p);
+            *tr_tot.entry(r.track.clone()).or_default() += 1;
+            *tr_ok.entry(r.track.clone()).or_default() += ok as usize;
+            if crate::is_clean_track(&r.track) {
+                c_tot += 1;
+                if !ok {
+                    c_fp += 1;
+                    if *act == PureAction::Switch {
+                        fp_sw += 1;
+                    } else if r.track == "code" {
+                        fp_code += 1;
+                    } else {
+                        fp_real += 1;
+                    }
+                }
+                if r.track == "guard" && r.cat == "ko_sent" {
+                    k_tot += 1;
+                    k_fp += (!ok) as usize;
+                }
+            }
+        }
+        let tmean = 100.0
+            * tr_tot
+                .iter()
+                .map(|(t, &tot)| *tr_ok.get(t).unwrap_or(&0) as f64 / tot as f64)
+                .sum::<f64>()
+            / tr_tot.len().max(1) as f64;
+        let tag = format!("{label:<13}");
+        let pct = |k: &str| {
+            let tot = *tr_tot.get(k).unwrap_or(&1) as f64;
+            100.0 * *tr_ok.get(k).unwrap_or(&0) as f64 / tot
+        };
+        println!(
+            "[{tag:<19}] TM={tmean:5.2}% | CFP={:4.2}% ({c_fp:3}: sw={fp_sw:2} cd={fp_code:2} rl={fp_real:2}) | koFP={:4.2}% | sw={:5.1}% mx={:5.1}% ty={:5.1}% cd={:5.1}% | {us_per_w:4.1}us",
+            100.0 * c_fp as f64 / c_tot.max(1) as f64,
+            100.0 * k_fp as f64 / k_tot.max(1) as f64,
+            pct("switch"),
+            pct("mixed"),
+            pct("typo"),
+            pct("code"),
+        );
+        if label == "base-0" {
+            let _ = ();
+        }
+        if (temp - 2.5).abs() < 0.01 && (lam_lm - 0.85).abs() < 0.01 {
+            let mut shown: BTreeMap<&str, usize> = BTreeMap::new();
+            for (r, (p, act)) in rows.iter().zip(&preds) {
+                if !crate::data::is_ok(&r.gold, p) {
+                    let k = match r.track.as_str() {
+                        "code" => "code",
+                        "mixed" => "mixed",
+                        "guard" if r.cat == "ko_sent" => "ko_sent",
+                        "switch" => "switch",
+                        _ => continue,
+                    };
+                    let c = shown.entry(k).or_default();
+                    if *c < 5 {
+                        *c += 1;
+                        println!("    MISS [{k:<7}] ({:?}) keys={:?} -> pred={:?} (gold={:?})", act, r.keys, p, r.gold);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 정제된 `ml/data/curated/` 코퍼스로부터 공백 연속 `Key5Lm` + 정제 `VocabTable`(유니그램 + 바이그램 PMI)을
+/// 순수 Rust로 빌드하여 `OROT3` 및 선택적 `OPACK1` 팩을 생성한다.
+pub fn run_rebuild_curated(
+    base_model: &Path,
+    curated_dir: &Path,
+    out_path: &Path,
+    pack_dir: Option<&Path>,
+) -> std::io::Result<()> {
+    use orot_ml::hangul::text_to_keys;
+    use orot_ml::v6::pack_key5_gram;
+    use std::fs;
+    use std::io::{self, BufRead, BufReader};
+
+    let t0 = Instant::now();
+    println!("=== rebuild-curated: base={} curated={} ===", base_model.display(), curated_dir.display());
+
+    // 1. Vocab TSV 로드 (word \t count \t logp)
+    let load_vocab = |p: &Path| -> io::Result<(Vec<(String, f32)>, HashMap<String, u64>, u64)> {
+        let f = fs::File::open(p)?;
+        let mut out = Vec::new();
+        let mut cnts: HashMap<String, u64> = HashMap::new();
+        let mut tot = 0u64;
+        for line in BufReader::new(f).lines() {
+            let line = line?;
+            let mut it = line.split('\t');
+            let Some(w) = it.next().filter(|s| !s.is_empty()) else { continue };
+            let Some(c) = it.next().and_then(|s| s.parse::<u64>().ok()) else { continue };
+            let Some(lp) = it.next().and_then(|s| s.parse::<f32>().ok()) else { continue };
+            out.push((w.to_string(), lp));
+            cnts.insert(w.to_string(), c);
+            tot += c;
+        }
+        Ok((out, cnts, tot))
+    };
+
+    let (ko_vocab, ko_uni_cnt, ko_uni_tot) = load_vocab(&curated_dir.join("ko_vocab.tsv"))?;
+    let (en_vocab, en_uni_cnt, en_uni_tot) = load_vocab(&curated_dir.join("en_vocab.tsv"))?;
+    println!("  Loaded vocab: ko={} en={}", ko_vocab.len(), en_vocab.len());
+
+    // n-gram 카운트 헬퍼 (1..=5-gram, 키열 바이트열에서 가중치 누적)
+    let count_seq = |seq: &[u8], w: u32, grams: &mut HashMap<u32, u32>| {
+        let n = seq.len();
+        for i in 4..n {
+            for k in 1..=5 {
+                let g = pack_key5_gram(&seq[i + 1 - k..=i]);
+                *grams.entry(g).or_insert(0) += w;
+            }
+        }
+    };
+
+    let prune_grams = |grams: HashMap<u32, u32>, max_hi: usize| -> Vec<(u32, f32)> {
+        let mut lo: Vec<(u32, f32)> = Vec::new();
+        let mut hi: Vec<(u32, u32)> = Vec::new();
+        for (g, c) in grams {
+            if g >> 12 == 0 {
+                lo.push((g, c as f32));
+            } else if c >= 3 {
+                hi.push((g, c));
+            }
+        }
+        if hi.len() > max_hi {
+            hi.select_nth_unstable_by(max_hi, |a, b| b.1.cmp(&a.1));
+            hi.truncate(max_hi);
+        }
+        let min_kept = hi.iter().map(|x| x.1).min().unwrap_or(0);
+        println!("    grams kept: 1..2g={}, 3..5g={} (min_cnt={})", lo.len(), hi.len(), min_kept);
+        lo.extend(hi.into_iter().map(|(g, c)| (g, c as f32)));
+        lo
+    };
+
+    let build_pairs = |pair_cnt: HashMap<(String, String), u32>,
+                       uni_cnt: &HashMap<String, u64>,
+                       uni_tot: u64,
+                       max_pairs: usize,
+                       min_cnt: u32| -> Vec<(String, f32)> {
+        let mut items: Vec<((String, String), u32)> = pair_cnt
+            .into_iter()
+            .filter(|(_, c)| *c >= min_cnt)
+            .collect();
+        if items.len() > max_pairs {
+            items.select_nth_unstable_by(max_pairs, |a, b| b.1.cmp(&a.1));
+            items.truncate(max_pairs);
+        }
+        let n_tot = uni_tot.max(1) as f64;
+        let mut out = Vec::with_capacity(items.len());
+        for ((w1, w2), c) in items {
+            let c1 = if w1 == "#" {
+                (n_tot * 0.03).max(1.0)
+            } else {
+                *uni_cnt.get(&w1).unwrap_or(&1) as f64
+            };
+            let c2 = *uni_cnt.get(&w2).unwrap_or(&1) as f64;
+            let pmi = ((c as f64 * n_tot) / (c1 * c2)).ln().clamp(-12.0, 12.0) as f32;
+            out.push((format!("{w1} {w2}"), pmi));
+        }
+        out
+    };
+
+    // 2. 한국어 Key5Lm + 단어 바이그램 PMI 빌드
+    println!("  [KO] Scanning ko_clean.txt ...");
+    let mut ko_grams_map: HashMap<u32, u32> = HashMap::with_capacity(2_500_000);
+    let mut ko_pairs_map: HashMap<(String, String), u32> = HashMap::with_capacity(1_000_000);
+    let mut seq: Vec<u8> = Vec::with_capacity(256);
+    let mut ko_lines = 0usize;
+    {
+        let f = fs::File::open(curated_dir.join("ko_clean.txt"))?;
+        for line in BufReader::new(f).lines() {
+            let line = line?;
+            let (wt, sent) = match line.split_once('\t') {
+                Some((ws, rest)) => (ws.parse::<u32>().unwrap_or(1), rest),
+                None => (1u32, line.as_str()),
+            };
+            ko_lines += 1;
+            seq.clear();
+            seq.extend_from_slice(b"^^^^");
+            let mut prev_word: Option<String> = None;
+            let mut prev_was_foreign = false;
+            for raw_tok in sent.split_whitespace() {
+                let tok = raw_tok.trim_matches(|c: char| !c.is_alphanumeric() && !(c >= '가' && c <= '힣'));
+                if tok.is_empty() {
+                    continue;
+                }
+                let has_ko = tok.chars().any(|c| ('가'..='힣').contains(&c));
+                let has_non_ko = tok.chars().any(|c| c.is_ascii_alphanumeric());
+                if has_ko {
+                    let ko_only: String = tok.chars().filter(|c| ('가'..='힣').contains(&c)).collect();
+                    if ko_only.is_empty() || ko_only.chars().count() > 12 {
+                        prev_word = None;
+                        continue;
+                    }
+                    let keys = text_to_keys(&ko_only);
+                    if keys.is_empty() || !keys.is_ascii() {
+                        prev_word = None;
+                        continue;
+                    }
+                    if seq.len() > 4 {
+                        seq.push(b' ');
+                    }
+                    if has_non_ko && tok.chars().next().map_or(false, |c| c.is_ascii_alphanumeric()) {
+                        // 예: Rust에서, API를 -> #dptj, #dmf
+                        seq.push(b'#');
+                        if ko_uni_cnt.contains_key(&ko_only) {
+                            *ko_pairs_map.entry(("#".to_string(), ko_only.clone())).or_insert(0) += wt;
+                        }
+                    } else if let Some(ref pw) = prev_word {
+                        if ko_uni_cnt.contains_key(&ko_only) && (pw == "#" || ko_uni_cnt.contains_key(pw)) {
+                            *ko_pairs_map.entry((pw.clone(), ko_only.clone())).or_insert(0) += wt;
+                        }
+                    }
+                    seq.extend_from_slice(keys.as_bytes());
+                    prev_word = Some(ko_only);
+                    prev_was_foreign = false;
+                } else if has_non_ko {
+                    if !prev_was_foreign {
+                        if seq.len() > 4 {
+                            seq.push(b' ');
+                        }
+                        seq.push(b'#');
+                        prev_word = Some("#".to_string());
+                        prev_was_foreign = true;
+                    }
+                }
+            }
+            if seq.len() > 4 {
+                seq.push(b'$');
+                count_seq(&seq, wt, &mut ko_grams_map);
+            }
+        }
+    }
+    println!("  [KO] lines={ko_lines}, raw_grams={}, raw_pairs={}", ko_grams_map.len(), ko_pairs_map.len());
+    let ko_grams = prune_grams(ko_grams_map, 750_000);
+    let ko_pairs = build_pairs(ko_pairs_map, &ko_uni_cnt, ko_uni_tot, 180_000, 6);
+    println!("  [KO] pairs kept={}", ko_pairs.len());
+
+    // 3. 영어 Key5Lm + 단어 바이그램 PMI 빌드
+    println!("  [EN] Scanning en_clean.txt ...");
+    let mut en_grams_map: HashMap<u32, u32> = HashMap::with_capacity(1_000_000);
+    let mut en_pairs_map: HashMap<(String, String), u32> = HashMap::with_capacity(500_000);
+    let mut en_lines = 0usize;
+    {
+        let f = fs::File::open(curated_dir.join("en_clean.txt"))?;
+        for line in BufReader::new(f).lines() {
+            let line = line?;
+            let (wt, sent) = match line.split_once('\t') {
+                Some((ws, rest)) => (ws.parse::<u32>().unwrap_or(1), rest),
+                None => (1u32, line.as_str()),
+            };
+            en_lines += 1;
+            seq.clear();
+            seq.extend_from_slice(b"^^^^");
+            let mut prev_word: Option<String> = None;
+            let mut prev_was_foreign = false;
+            for raw_tok in sent.split_whitespace() {
+                let tok = raw_tok.trim_matches(|c: char| !c.is_alphanumeric() && !(c >= '가' && c <= '힣'));
+                if tok.is_empty() {
+                    continue;
+                }
+                let en_only: String = tok.chars().filter(|c| c.is_ascii_alphabetic()).collect();
+                let has_ko = tok.chars().any(|c| ('가'..='힣').contains(&c));
+                if !en_only.is_empty() && en_only.len() <= 24 {
+                    let low = en_only.to_ascii_lowercase();
+                    if seq.len() > 4 {
+                        seq.push(b' ');
+                    }
+                    seq.extend_from_slice(low.as_bytes());
+                    if has_ko {
+                        // 예: API를 -> api#
+                        seq.push(b'#');
+                    }
+                    if let Some(ref pw) = prev_word {
+                        if en_uni_cnt.contains_key(&low) && (pw == "#" || en_uni_cnt.contains_key(pw)) {
+                            *en_pairs_map.entry((pw.clone(), low.clone())).or_insert(0) += wt;
+                        }
+                    }
+                    prev_word = Some(if has_ko { "#".to_string() } else { low });
+                    prev_was_foreign = has_ko;
+                } else if has_ko {
+                    if !prev_was_foreign {
+                        if seq.len() > 4 {
+                            seq.push(b' ');
+                        }
+                        seq.push(b'#');
+                        prev_word = Some("#".to_string());
+                        prev_was_foreign = true;
+                    }
+                } else {
+                    prev_word = None;
+                    prev_was_foreign = false;
+                }
+            }
+            if seq.len() > 4 {
+                seq.push(b'$');
+                count_seq(&seq, wt, &mut en_grams_map);
+            }
+        }
+    }
+    println!("  [EN] lines={en_lines}, raw_grams={}, raw_pairs={}", en_grams_map.len(), en_pairs_map.len());
+    let en_grams = prune_grams(en_grams_map, 260_000);
+    let en_pairs = build_pairs(en_pairs_map, &en_uni_cnt, en_uni_tot, 60_000, 6);
+    println!("  [EN] pairs kept={}", en_pairs.len());
+
+    // 4. 모델 교체 및 저장
+    let mut dec = V6Decoder::load_from_path(base_model)?;
+    dec.replace_curated_ko_en(ko_grams, en_grams, ko_vocab, ko_pairs, en_vocab, en_pairs);
+    dec.save_orot3(out_path)?;
+    let sz_mb = fs::metadata(out_path)?.len() as f64 / (1024.0 * 1024.0);
+    println!("  Saved curated OROT3 -> {} ({sz_mb:.2} MB) in {:.1}s", out_path.display(), t0.elapsed().as_secs_f64());
+
+    if let Some(pdir) = pack_dir {
+        fs::create_dir_all(pdir)?;
+        let (ko_p, en_p) = dec.save_opacks(pdir)?;
+        println!(
+            "  Saved OPACK1 -> {} ({:.2} MB), {} ({:.2} MB)",
+            ko_p.display(),
+            fs::metadata(&ko_p)?.len() as f64 / (1024.0 * 1024.0),
+            en_p.display(),
+            fs::metadata(&en_p)?.len() as f64 / (1024.0 * 1024.0),
+        );
+    }
+    Ok(())
+}

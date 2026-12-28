@@ -468,11 +468,12 @@ impl CoreAdvisor for ModelAdvisor {
             CoreFeedback::Accepted { .. } if syllables => return,
             // 상용구를 풀어 쓴 글은 친 말이 아니다
             CoreFeedback::Accepted { was_auto_changed: true, ref text, .. } if model.has_snippet_text(text) => return,
-            CoreFeedback::Accepted { keys, mode, text, prev, .. } => MlFeedback::Accepted {
+            CoreFeedback::Accepted { keys, mode, text, prev, was_auto_changed } => MlFeedback::Accepted {
                 keys: keys_to_string(&keys),
                 mode: to_ml_mode(mode),
                 text,
                 prev,
+                was_auto_changed,
             },
             CoreFeedback::RevertedByLangKey {
                 keys,
@@ -643,9 +644,10 @@ mod tests {
             intended_mode: MlMode::English,
         };
         each!(&mut m, d => d.feedback(sig));
-        assert_eq!(m.personal_count(), 1);
+        let before = m.personal_count();
+        assert!(before >= 1);
         m.reload(shipped()).unwrap();
-        assert_eq!(m.personal_count(), 1, "핫스왑이 배운 단어를 지웠다");
+        assert_eq!(m.personal_count(), before, "핫스왑이 배운 단어를 지웠다");
 
         let bad = std::env::temp_dir().join(format!("orot_bad_{}.orot", std::process::id()));
         for body in [&b""[..], b"OROT3BIN", b"OROT3BIN\x02\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff"] {
@@ -653,7 +655,7 @@ mod tests {
             assert!(m.reload(&bad).is_err());
         }
         let _ = std::fs::remove_file(&bad);
-        assert_eq!(m.personal_count(), 1);
+        assert_eq!(m.personal_count(), before);
     }
 
     /// 무작위 입력 20만 개: 패닉이 없고 한영 키는 언제나 모드를 뒤집어야 한다.

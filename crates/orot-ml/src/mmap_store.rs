@@ -399,6 +399,36 @@ impl VocabTable {
         let row = rows.chunks_exact(4).map(|r| u32::from_le_bytes(r.try_into().unwrap())).find(|r| r >> 10 == h as u32 & 0x3F_FFFF)?;
         Some(VOCAB_MIN_LP + (row & 0x3FF) as f32 / VOCAB_SCALE)
     }
+
+    /// 기존 압축 테이블에 새 `(fnv1a_64, logp)` 항목들을 무손실 병합한 새 `VocabTable` 바이트를 만든다.
+    pub fn merge_bytes(&self, extra: &[(u64, f32)]) -> Vec<u8> {
+        let data = &self.buf.as_slice()[..self.end];
+        let n_buckets = 1usize << self.bits;
+        let mut rows: Vec<(u64, u32)> = Vec::with_capacity((self.end - self.rows) / 4 + extra.len());
+        for b in 0..n_buckets {
+            let s = u32_at(data, self.starts + b * 4);
+            let e = u32_at(data, self.starts + (b + 1) * 4);
+            for chunk in data[self.rows + s * 4..self.rows + e * 4].chunks_exact(4) {
+                let r = u32::from_le_bytes(chunk.try_into().unwrap());
+                let key = ((b as u64) << 22) | ((r >> 10) as u64);
+                rows.push((key, r & 0x3FF));
+            }
+        }
+        for &(h, lp) in extra {
+            let key = spread(h) >> (42 - self.bits);
+            let q = ((lp.clamp(VOCAB_MIN_LP, 0.0) - VOCAB_MIN_LP) * VOCAB_SCALE).round() as u32;
+            rows.push((key, q));
+        }
+        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        rows.dedup_by_key(|r| r.0);
+        let mut out = Vec::new();
+        push_u32(&mut out, self.bits as usize);
+        push_starts(&mut out, n_buckets, rows.iter().map(|r| (r.0 >> 22) as usize));
+        for (k, q) in rows {
+            out.extend_from_slice(&(((k as u32) << 10) | q).to_le_bytes());
+        }
+        out
+    }
 }
 
 #[cfg(test)]

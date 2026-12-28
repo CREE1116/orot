@@ -84,6 +84,7 @@ pub enum Feedback {
         mode: Mode,
         text: String,
         prev: Option<String>,
+        was_auto_changed: bool,
     },
     /// 자동 변환 직후 사용자가 ⌫로 삭제함 (원래 모드 쪽 강한 학습).
     Reverted { keys: String, intended_mode: Mode },

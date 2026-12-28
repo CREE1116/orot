@@ -5,6 +5,10 @@ import IOKit.hidsystem
 
 enum KeyCode {
     static let f19: UInt16 = 80
+    /// 외장 키보드 전용 한/영(Lang1 / JIS Kana) 키
+    static let jisKana: UInt16 = 104
+    /// 외장 키보드 영수(Lang2 / JIS Eisu) 키
+    static let jisEisu: UInt16 = 102
     static let space: UInt16 = 49
     static let grave: UInt16 = 50
     static let returnKey: UInt16 = 36
@@ -63,11 +67,49 @@ final class HIDMapper {
     private let dstKey = "HIDKeyboardModifierMappingDst"
 
     private var clearWorkItem: DispatchWorkItem?
+    private var hotplugWorkItem: DispatchWorkItem?
+    private var hidManager: IOHIDManager?
     private var f19Tap: CFMachPort?
     private var f19RunLoopSource: CFRunLoopSource?
     private var f19TapHandler: ((Bool, Bool, CGEventFlags) -> Void)? // (isKeyDown, isRepeat, flags)
 
     var isF19TapActive: Bool { f19Tap != nil }
+
+    private init() {
+        startKeyboardHotplugMonitor()
+    }
+
+    /// USB 외장 키보드 새로 연결 또는 블루투스 키보드 절전 복귀 시
+    /// 오롯이 활성 입력 소스이면 Caps Lock → F19 매핑을 자동으로 다시 건다.
+    private func startKeyboardHotplugMonitor() {
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        let match: [String: Any] = [
+            kIOHIDDeviceUsagePageKey as String: kHIDPage_GenericDesktop,
+            kIOHIDDeviceUsageKey as String: kHIDUsage_GD_Keyboard,
+        ]
+        IOHIDManagerSetDeviceMatching(manager, match as CFDictionary)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        IOHIDManagerRegisterDeviceMatchingCallback(manager, { ctx, _, _, _ in
+            guard let ctx else { return }
+            let mapper = Unmanaged<HIDMapper>.fromOpaque(ctx).takeUnretainedValue()
+            DispatchQueue.main.async {
+                mapper.scheduleHotplugReapply()
+            }
+        }, refcon)
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+        hidManager = manager
+    }
+
+    private func scheduleHotplugReapply() {
+        hotplugWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.isOrotCurrentInputSource() else { return }
+            self.applySwitchKeys([self.capsLockUsage])
+        }
+        hotplugWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: item)
+    }
 
     /// 터미널(iTerm2 등)처럼 F19를 IMK로 넘기지 않고 가로채는 앱에서도 Caps Lock이 동작하도록
     /// CGEventTap으로 F19만 앱보다 먼저 가로챈다. (손쉬운 사용 권한 미허용 시 기존 IMK 경로 fallback)
@@ -120,6 +162,16 @@ final class HIDMapper {
                 {
                     EngineBridge.shared.commitBeforeWindowSwitch()
                     return Unmanaged.passUnretained(event)
+                }
+                if kc == KeyCode.jisKana && mapper.isOrotCurrentInputSource() {
+                    if type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                        let flags = event.flags
+                        DispatchQueue.main.async {
+                            mapper.f19TapHandler?(true, false, flags)
+                            mapper.f19TapHandler?(false, false, flags)
+                        }
+                    }
+                    return nil
                 }
                 guard kc == KeyCode.f19, mapper.isOrotCurrentInputSource() else {
                     return Unmanaged.passUnretained(event)

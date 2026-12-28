@@ -110,6 +110,23 @@ pub struct SyllableLm {
     p_jong: [f32; 28],
 }
 
+impl Default for SyllableLm {
+    fn default() -> Self {
+        Self {
+            buf: Arc::new(MappedBuf::from_vec(Vec::new())),
+            section: (0, 0),
+            bi: Table::default(),
+            tri: Table::default(),
+            rows: FastMap::default(),
+            uni_total: 0.0,
+            uni_types: 0.0,
+            p_cho: [1.0 / 19.0; 19],
+            p_jung: [[1.0 / 21.0; 21]; 19],
+            p_jong: [1.0 / 28.0; 28],
+        }
+    }
+}
+
 fn jamo(s: char) -> Option<(usize, usize, usize)> {
     let code = ('가'..='힣').contains(&s).then(|| s as usize - 0xAC00)?;
     Some((code / 588, code % 588 / 28, code % 28))
@@ -117,6 +134,9 @@ fn jamo(s: char) -> Option<(usize, usize, usize)> {
 
 impl SyllableLm {
     pub fn from_mapped(buf: Arc<MappedBuf>, offset: usize, len: usize) -> io::Result<Self> {
+        if len == 0 {
+            return Ok(Self::default());
+        }
         let bad = || io::Error::new(io::ErrorKind::InvalidData, "invalid syllable table");
         let data = buf.as_slice().get(..offset + len).filter(|_| len >= 12).ok_or_else(bad)?;
         let mut at = offset + 12;

@@ -597,8 +597,8 @@ fn first_camel_piece(s: &str) -> &str {
 impl V6Decoder {
     /// 한글·영어 이중 유계 볼록 문맥 혼합 + (선택) `OROTCTX1` 다중 차수 순수 통계 문맥.
     /// 짝을 세어 둔 어간인데 본 적 없는 짝은 `r = 0`, 세지 않은 어간은 합에서 제외해 절벽을 없앤다.
-    fn bayes_context(&self, h: &BHyp, mode: Mode, prev: Option<(&str, Mode)>, prev2: Option<(&str, Mode)>) -> Vec<(BF, f32)> {
-        let mut out = Vec::with_capacity(6);
+    fn bayes_context(&self, h: &BHyp, mode: Mode, prev: Option<(&str, Mode)>, _prev2: Option<(&str, Mode)>) -> Vec<(BF, f32)> {
+        let mut out = Vec::with_capacity(3);
         let start = h.start();
         if mode != start && h.segs.len() == 1 {
             out.push((if mode == Mode::Korean { BF::MODE_KO } else { BF::MODE_EN }, 1.0));
@@ -617,17 +617,11 @@ impl V6Decoder {
                 let mix = ((lam0 + (1.0 - lam0) * ratio) / (lam0 + (1.0 - lam0))).max(1e-5).ln();
                 out.push((BF::EN_CTX_MIX, mix));
             }
-            if let Some(ref clm) = self.context_lm {
-                let v = clm.surf_en_pmi(text, &h.text);
-                if v != 0.0 {
-                    out.push((BF::EN_CTX_SURF, v));
-                }
-            }
         } else {
             let keys = self.ko_pair_keys(text, &h.text);
             let counted = self.ko_vocab.contains_key(&format!("{} ", keys[0].1));
             if counted {
-                // 어휘 층 (KO_CTX_LEX): 정확한 어간 짝/끝 음절 짝을 희석 없이 유지 (floor=ctx_lambda0)
+                // 공용 어휘 짝 PMI (KO_CTX_LEX): 모든 언어팩이 공유하는 Vocab pair 표
                 let mut num = lam0;
                 let mut den = lam0;
                 for ((l, stem), wt) in keys.iter().zip([0.35f32, 0.65f32]) {
@@ -638,42 +632,6 @@ impl V6Decoder {
                     den += wt;
                 }
                 out.push((BF::KO_CTX_LEX, (num / den).max(1e-5).ln()));
-            }
-            if !self.ko_class.is_empty() {
-                if let Some(l) = self.ko_left_class(text) {
-                    // 클래스/형태 층 (KO_CTX_CLS): counted 여부와 독립적으로 부드러운 백오프 바닥(0.05) 적용
-                    let lam_cls = 0.05f32;
-                    let mut num = lam_cls;
-                    let mut den = lam_cls;
-                    let mut any = false;
-                    for (r, wt) in [(self.ko_right_class(&h.text), 0.366f32), (self.ko_form_class(&h.text), 0.634f32)] {
-                        if let Some(&v) = r.and_then(|r| self.ko_class.get(l * self.ko_class_cols + r)) {
-                            num += wt * (v as f32 / 16.0).clamp(-12.0, 12.0).exp();
-                            den += wt;
-                            any = true;
-                        }
-                    }
-                    if any {
-                        out.push((BF::KO_CTX_CLS, (num / den).max(1e-5).ln()));
-                    }
-                }
-            }
-            if let Some(ref clm) = self.context_lm {
-                let xp = clm.xsyll_pmi(text, &h.text);
-                if xp != 0.0 {
-                    out.push((BF::KO_CTX_XSYLL, xp));
-                }
-                let p2_stem = prev2
-                    .filter(|(_, m2)| *m2 == Mode::Korean)
-                    .map(|(t2, _)| self.pair_stem(t2.trim_matches(|c: char| !('가'..='힣').contains(&c))));
-                let sp = clm.surf_ko_pmi(p2_stem.as_deref(), text, &h.text, &keys[0].1);
-                if sp != 0.0 {
-                    out.push((BF::KO_CTX_SURF, sp));
-                }
-                let mp = clm.morph_ko_pmi(text, &h.text);
-                if mp != 0.0 {
-                    out.push((BF::KO_CTX_MORPH, mp));
-                }
             }
         }
         out
@@ -747,7 +705,21 @@ impl V6Decoder {
         let mut f = [0.0; BNF];
         let key_lp = from_ctx(&self.ko_lm, norm.as_bytes(), left, right);
         f[BF::KO_KEY as usize] = key_lp;
-        if let Some(sl) = self.slang_keys.get(&norm.to_ascii_lowercase()) {
+        let is_pure_jamo = loose > 0
+            && !left
+            && !right
+            && text.chars().count() >= 2
+            && text.chars().all(|c| ('ㄱ'..='ㅣ').contains(&c));
+        let jamo_known = if is_pure_jamo {
+            let base = self.ko_vocab.get(&text).unwrap_or(f32::NEG_INFINITY);
+            logaddexp(base, self.user_logp(&text))
+        } else {
+            f32::NEG_INFINITY
+        };
+        if jamo_known > f32::NEG_INFINITY {
+            // 웹·구어체 코퍼스(또는 사용자 단어장)에 실존하는 순수 자모 어절은
+            // 일반 사전 어휘와 동일하게 KO_LM = jamo_known으로 평가하며 KO_SLANG 이중 벌점을 매기지 않는다.
+        } else if let Some(sl) = self.slang_keys.get(&norm.to_ascii_lowercase()) {
             text = sl.clone();
             f[BF::KO_SLANG as usize] = 1.0;
         } else if loose > 0 {
@@ -763,13 +735,16 @@ impl V6Decoder {
             let known = logaddexp(self.morph_vocab_logp(&text), user);
             let is_suf = self.ko_suffixes.contains(&text);
             is_oov = known == f32::NEG_INFINITY && !(left && is_suf);
-            let syll_lp = self.syll_lm.seq_logp(&text);
-            // suf_logp 클램프를 제거해 조사·어미의 실제 음절 확률을 보존한다.
+            // 모든 언어가 동일한 공용 공식(VOCAB + Key5 혼합)을 사용한다.
             f[BF::KO_LM as usize] = if left && is_suf && known == f32::NEG_INFINITY {
-                syll_lp
+                key_lp
             } else {
-                mixture_logp(known, syll_lp, self.mbr.oov_ko)
+                mixture_logp(known, key_lp, self.mbr.oov_ko)
             };
+        } else if jamo_known > f32::NEG_INFINITY {
+            // 웹·구어체 코퍼스(또는 사용자 단어장)에 실존하는 순수 자모 어절은 실제 로그확률 그대로 평가한다.
+            f[BF::KO_LM as usize] = jamo_known;
+            is_oov = false;
         } else {
             f[BF::KO_LM as usize] = key_lp;
             is_oov = f[BF::KO_SLANG as usize] == 0.0;
@@ -937,34 +912,94 @@ impl V6Decoder {
                 }
             }
         }
-        const TWICE: usize = 24;
-        let rounds = if self.reader.is_some() { 0 } else { 3 };
+        // 긴 붙여쓰기(>=14타)에서 한/영이 3회 이상 오가는 경우(예: 오늘git하고push했다)
+        // O(n) Viterbi DP로 찾은 최적 다중 분할 후보를 추가한다.
+        if n >= 14 && self.reader.is_none() {
+            if let Some((first_ko, cuts)) = self.bayes_viterbi_cuts(keys) {
+                if cuts.len() >= 3 {
+                    push(keys, &cuts, first_ko, &zero, false, None);
+                }
+            }
+        }
+        static USE_STREAM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let use_stream_beam = *USE_STREAM.get_or_init(|| std::env::var("OROT_STREAM_BEAM").map_or(true, |v| v != "0"));
         let mut seen: FastSet<Vec<u8>> = FastSet::default();
         seen.insert(keys.as_bytes().to_vec());
-        let mut from: Vec<(Vec<u8>, BFeats)> = vec![(keys.as_bytes().to_vec(), zero)];
-        for round in 0..rounds {
-            let mut fixed: Vec<(f32, Vec<u8>, BFeats)> = Vec::new();
-            for (k, ed) in &from {
-                for (nk, f) in self.bayes_one_edit(k) {
-                    if !seen.insert(nk.clone()) {
+
+        if use_stream_beam && self.reader.is_none() && (2..=24).contains(&n) {
+            // 키 단위 스트리밍 전이행렬 빔 (O(N·B), 1~3편집 동시 탐색)
+            let (lit_ko, lit_viols) = keys_to_hangul(keys);
+            let lit_broken = lit_viols.len();
+            let sb_cfg = super::stream_beam::StreamBeamConfig::korean(lit_broken > 0);
+            let hyps = super::stream_beam::StreamingBeam::run_word(
+                keys,
+                sb_cfg,
+                &self.ko_lm,
+                &self.ko_key_matrix,
+                Some(self),
+            );
+            for h in hyps {
+                let tot = h.total_edits();
+                if tot == 0 || !seen.insert(h.keys.clone()) {
+                    continue;
+                }
+                let Ok(k) = std::str::from_utf8(&h.keys) else { continue };
+                // 치환(ed_sub > 0)이 포함된 후보는 깨진 자모가 있던 입력에서 완성형 사전어로 복원될 때만 채택
+                if h.ed_sub > 0 {
+                    let (cand_ko, viols) = keys_to_hangul(k);
+                    if !viols.is_empty()
+                        || cand_ko == lit_ko
+                        || !cand_ko.chars().all(|c| ('가'..='힣').contains(&c))
+                        || self.ko_known_logp(&cand_ko).is_none()
+                    {
                         continue;
                     }
-                    let mut ed = *ed;
-                    badd(&mut ed, &f);
-                    ed[BF::ED_AGAIN as usize] = round as f32;
-                    let Ok(k) = std::str::from_utf8(&nk) else { continue };
-                    let span = changed_span(keys.as_bytes(), &nk);
-                    let score = push(k, &[], true, &ed, false, Some(span));
-                    for i in 1..if round > 0 { 1 } else { k.len() } {
+                }
+                let mut ed = zero;
+                ed[BF::ED_LOST as usize] = h.ed_lost as f32;
+                ed[BF::ED_GAIN as usize] = h.ed_gain as f32;
+                ed[BF::ED_CROSS as usize] = h.ed_cross as f32;
+                ed[BF::ED_SAME as usize] = h.ed_same as f32 + (h.ed_sub as f32) * 0.85;
+                ed[BF::ED_DUP as usize] = h.ed_dup as f32;
+                ed[BF::ED_AGAIN as usize] = tot.saturating_sub(1) as f32;
+                ed[BF::ED_CHAN as usize] = h.chan_score;
+                let span = changed_span(keys.as_bytes(), &h.keys);
+                push(k, &[], true, &ed, false, Some(span));
+                if tot == 1 {
+                    for i in 1..k.len() {
                         push(k, &[i], true, &ed, false, Some(span));
                         push(k, &[i], false, &ed, false, Some(span));
                     }
-                    fixed.push((score, nk, ed));
                 }
             }
-            fixed.sort_by(|a, b| b.0.total_cmp(&a.0));
-            fixed.truncate(TWICE);
-            from = fixed.into_iter().map(|(_, k, ed)| (k, ed)).collect();
+        } else {
+            const TWICE: usize = 24;
+            let rounds = if self.reader.is_some() { 0 } else { 3 };
+            let mut from: Vec<(Vec<u8>, BFeats)> = vec![(keys.as_bytes().to_vec(), zero)];
+            for round in 0..rounds {
+                let mut fixed: Vec<(f32, Vec<u8>, BFeats)> = Vec::new();
+                for (k, ed) in &from {
+                    for (nk, f) in self.bayes_one_edit(k) {
+                        if !seen.insert(nk.clone()) {
+                            continue;
+                        }
+                        let mut ed = *ed;
+                        badd(&mut ed, &f);
+                        ed[BF::ED_AGAIN as usize] = round as f32;
+                        let Ok(k) = std::str::from_utf8(&nk) else { continue };
+                        let span = changed_span(keys.as_bytes(), &nk);
+                        let score = push(k, &[], true, &ed, false, Some(span));
+                        for i in 1..if round > 0 { 1 } else { k.len() } {
+                            push(k, &[i], true, &ed, false, Some(span));
+                            push(k, &[i], false, &ed, false, Some(span));
+                        }
+                        fixed.push((score, nk, ed));
+                    }
+                }
+                fixed.sort_by(|a, b| b.0.total_cmp(&a.0));
+                fixed.truncate(TWICE);
+                from = fixed.into_iter().map(|(_, k, ed)| (k, ed)).collect();
+            }
         }
 
         // 자판 독립 물리 키보드 인접성 채널 (일관성 우선 정책):
@@ -983,8 +1018,9 @@ impl V6Decoder {
                 (t, v.len())
             };
             if lit_broken > 0 {
-                for (nk_str, phys_lp) in crate::key_channel::generate_physical_edits(
+                for (nk_str, phys_lp) in crate::key_channel::generate_physical_edits_with_matrix(
                     keys,
+                    &self.ko_key_matrix,
                     &pcfg,
                     is_sebeol,
                     is_sebeol,
@@ -1061,15 +1097,16 @@ impl V6Decoder {
                     let span = changed_span(bytes, cand.as_bytes());
                     push(&cand, &[], false, &ed, false, Some(span));
                 };
-                // 1) 인접 2키 도치 (ab -> ba)
+                // 1) 인접 2키 도치 (ab -> ba): 영문 전용 47×47 전이행렬 O(1) 조회
                 for i in 0..n - 1 {
                     if bytes[i] == bytes[i + 1] {
                         continue;
                     }
+                    let lp = self.en_key_matrix.trans(bytes[i + 1] as char, bytes[i] as char) - pcfg.transpose_diff_hand;
                     let mut b = bytes.to_vec();
                     b.swap(i, i + 1);
                     if let Ok(s) = String::from_utf8(b) {
-                        try_en(s, -pcfg.transpose_penalty);
+                        try_en(s, lp);
                     }
                 }
                 // 2) 같은 키 중복 바운스 (aa -> a)
@@ -1160,6 +1197,12 @@ impl V6Decoder {
             }
             f[BF::ED_CROSS as usize] = ed[1];
             f[BF::ED_SAME as usize] = ed[2];
+            if (ed[1] > 0.0 || ed[2] > 0.0) && k.len() == nk.len() {
+                if let Some(i) = (0..k.len().saturating_sub(1)).find(|&i| k[i] != nk[i]) {
+                    // 정답 바이그램 `nk[i], nk[i+1]`이 관측 `k[i], k[i+1]`로 뒤바뀐 한국어 실측 도치 로그오즈
+                    f[BF::ED_CHAN as usize] += self.ko_key_matrix.trans(nk[i] as char, nk[i + 1] as char);
+                }
+            }
             if ed[3] > 0.0 {
                 f[BF::ED_DUP as usize] = ed[3];
                 if k.len() == nk.len() + 1 {
@@ -1246,9 +1289,141 @@ impl V6Decoder {
         (hyps, paths)
     }
 
+    /// 임의 길이 키열에 대해 O(N) Viterbi DP로 최적 한/영 구간 분할을 찾는다.
+    /// (4조각 이상 다중 혼합어 `오늘git하고push했다` 및 64타 초과 초장문 붙여쓰기용)
+    fn bayes_viterbi_cuts(&self, keys: &str) -> Option<(bool, Vec<usize>)> {
+        let n = keys.len();
+        if n < 2 || !keys.is_ascii() {
+            return None;
+        }
+        let w = &self.bayes_weights;
+        const MAX_SEG: usize = 24;
+        let mut dp = vec![[f32::NEG_INFINITY; 2]; n + 1];
+        let mut back = vec![[(0usize, 0usize); 2]; n + 1];
+        dp[0] = [0.0, 0.0];
+
+        for end in 1..=n {
+            let start_min = end.saturating_sub(MAX_SEG);
+            for start in start_min..end {
+                let piece = &keys[start..end];
+                // 0 = EN, 1 = KO
+                for lang in 0..2usize {
+                    let is_ko = lang == 1;
+                    let left = start > 0;
+                    let right = end < n;
+                    let seg = if is_ko {
+                        self.bko_seg(piece, left, right)
+                    } else {
+                        self.ben_seg(piece)
+                    };
+                    let mut seg_score: f32 = seg.feats.iter().zip(w).map(|(a, b)| a * b).sum();
+                    if start == 0 {
+                        if seg_score > dp[end][lang] {
+                            dp[end][lang] = seg_score;
+                            back[end][lang] = (0, lang);
+                        }
+                    } else {
+                        // 같은 언어 연속 청크(전환 없음) vs 반대 언어 전환
+                        let same_prev = dp[start][lang];
+                        if same_prev.is_finite() {
+                            let s = same_prev + seg_score;
+                            if s > dp[end][lang] {
+                                dp[end][lang] = s;
+                                back[end][lang] = (start, lang);
+                            }
+                        }
+                        let opp = 1 - lang;
+                        let opp_prev = dp[start][opp];
+                        if opp_prev.is_finite() {
+                            let is_josa = is_ko && self.ko_suffixes.contains(&seg.text);
+                            let trans = if is_ko {
+                                if is_josa {
+                                    w[BF::EN_KO_JOSA as usize]
+                                } else {
+                                    w[BF::EN_KO_WORD as usize]
+                                }
+                            } else {
+                                w[BF::KO_EN as usize]
+                            };
+                            seg_score += trans;
+                            let s = opp_prev + seg_score;
+                            if s > dp[end][lang] {
+                                dp[end][lang] = s;
+                                back[end][lang] = (start, opp);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut cur_lang = if dp[n][1] >= dp[n][0] { 1 } else { 0 };
+        if !dp[n][cur_lang].is_finite() {
+            return None;
+        }
+        let mut spans: Vec<(usize, usize, bool)> = Vec::new();
+        let mut pos = n;
+        while pos > 0 {
+            let (prev_pos, prev_lang) = back[pos][cur_lang];
+            if let Some(last) = spans.last_mut().filter(|s| s.2 == (cur_lang == 1)) {
+                last.0 = prev_pos;
+            } else {
+                spans.push((prev_pos, pos, cur_lang == 1));
+            }
+            pos = prev_pos;
+            cur_lang = prev_lang;
+        }
+        spans.reverse();
+        let first_ko = spans.first()?.2;
+        let cuts: Vec<usize> = spans.iter().skip(1).map(|s| s.0).collect();
+        Some((first_ko, cuts))
+    }
+
+    /// 64타 초과 초장문 붙여쓰기를 O(N) Viterbi 분할로 변환한다.
+    fn bayes_decide_long(&self, keys: &str, mode: Mode) -> Option<Suggestion> {
+        if self.is_guarded(keys, mode) || self.reader.is_some() {
+            return None;
+        }
+        let (first_ko, cuts) = self.bayes_viterbi_cuts(keys)?;
+        let mut out = String::new();
+        let mut start = 0usize;
+        let mut is_ko = first_ko;
+        let mut end_mode = if first_ko { Mode::Korean } else { Mode::English };
+        for &c in cuts.iter().chain(std::iter::once(&keys.len())) {
+            let piece = &keys[start..c];
+            if is_ko {
+                let norm: String = piece
+                    .chars()
+                    .map(|ch| if ch.is_ascii_uppercase() && !"QWERTOP".contains(ch) { ch.to_ascii_lowercase() } else { ch })
+                    .collect();
+                out.push_str(&keys_to_hangul(&norm).0);
+                end_mode = Mode::Korean;
+            } else {
+                out.push_str(piece);
+                end_mode = Mode::English;
+            }
+            start = c;
+            is_ko = !is_ko;
+        }
+        let lit = if mode == Mode::Korean { keys_to_hangul(keys).0 } else { keys.to_string() };
+        if out == lit {
+            return None;
+        }
+        let is_mixed = !cuts.is_empty();
+        Some(Suggestion {
+            text: out,
+            mode: end_mode,
+            reason: pick_reason_flags(is_mixed, false, end_mode, mode),
+            score: 0.9,
+            breakdown: ScoreBreakdown { detail: "OrotV6(bayes-long-viterbi)".to_string(), ..Default::default() },
+        })
+    }
+
     pub(super) fn bayes_decide(&self, words: &[&str], ctx: &AdvisorContext) -> Vec<Option<Suggestion>> {
         if words.len() == 1 && words[0].len() == 1 && (words[0] != "I" || self.reader.is_some()) {
             return vec![None];
+        }
+        if words.len() == 1 && words[0].len() > MAX_KEYS {
+            return vec![self.bayes_decide_long(words[0], ctx.mode)];
         }
         let (hyps, paths) = self.bayes_solve(words, ctx);
         if paths.is_empty() {

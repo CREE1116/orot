@@ -4,8 +4,9 @@
 use super::*;
 use std::collections::hash_map::Entry;
 
-/// 사용자의 한 번을 코퍼스 비율로 바꾸는 크기. 이만큼 쓰기 전에는 코퍼스를 더 믿는다
-const PRIOR: f32 = 1000.0;
+/// 사용자의 한 번을 코퍼스 비율로 바꾸는 Dirichlet 사전강도.
+/// 코퍼스 흔한 단어(ln P ≈ -6~-9)는 거의 흔들리지 않고, 미등록어(OOV)·혼합어만 자연스럽게 올라온다.
+const PRIOR: f32 = 50_000.0;
 /// 앞말 하나를 이만큼 봐야 그 뒤의 비율을 반쯤 믿는다
 const PAIR_PRIOR: f32 = 20.0;
 /// 한 번 쓴 말은 오타일 수 있다. 판단에도 쓰지 않고 파일에도 적지 않는다
@@ -171,9 +172,9 @@ impl V6Decoder {
         self.recent_bayes.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
-    /// 조사를 떼고 남을 수 있는 앞부분들 (제도는 → 제|도는, 제도|는)
+    /// 조사를 떼고 남을 수 있는 앞부분들 (제도는 → 제|도는, 제도|는 / 듄이 → 듄|이)
     fn stems<'a>(&'a self, w: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-        w.char_indices().skip(2).filter(|&(i, _)| self.ko_suffixes.contains(&w[i..])).map(|(i, _)| &w[..i])
+        w.char_indices().skip(1).filter(|&(i, _)| self.ko_suffixes.contains(&w[i..])).map(|(i, _)| &w[..i])
     }
 
     /// `word`이거나 거기에 조사가 (겹쳐서라도) 붙은 꼴 (서연 → 서연이가)
@@ -233,6 +234,47 @@ impl V6Decoder {
             self.user.rebuild(|_, n| half(n), |_, _, n| half(n));
         }
         self.forget_recent();
+    }
+
+    /// 사용자가 자동 변환을 되돌렸을 때의 양방향 개인화 업데이트:
+    /// 1) 잘못 변환된 반대 모드 단어의 누적 학습 카운트를 제거(자기 중독 방지)
+    /// 2) 사용자가 의도한 어간(예: `ebs` → `듄`, `ebsdl` → `듄`)을 강화해 조사 결합형까지 보호
+    pub(super) fn learn_from_revert(&mut self, keys: &str, intended_mode: Mode) {
+        if !self.user.on || keys.len() < 2 || keys.len() > MAX_CHARS {
+            return;
+        }
+        const REVERT_BOOST: f32 = 8.0;
+        let en_low = keys.to_ascii_lowercase();
+        let (ko_text, viols) = keys_to_hangul(keys);
+        match intended_mode {
+            Mode::Korean => {
+                // 잘못 학습됐을 수 있는 반대 모드 영문 단어 제거
+                self.forget_word(&en_low);
+                if viols.is_empty() && is_word(&ko_text) {
+                    let mut targets: Vec<String> = self.stems(&ko_text).map(str::to_string).collect();
+                    targets.push(ko_text);
+                    for w in targets {
+                        let e = self.user.words.entry(w).or_default();
+                        let delta = (REVERT_BOOST - *e).max(2.0);
+                        *e += delta;
+                        self.user.total += delta;
+                    }
+                    self.forget_recent();
+                }
+            }
+            Mode::English => {
+                if viols.is_empty() && is_word(&ko_text) {
+                    self.forget_word(&ko_text);
+                }
+                if is_word(&en_low) {
+                    let e = self.user.words.entry(en_low).or_default();
+                    let delta = (REVERT_BOOST - *e).max(2.0);
+                    *e += delta;
+                    self.user.total += delta;
+                    self.forget_recent();
+                }
+            }
+        }
     }
 
     /// 사용자가 직접 넣은 말. 많이 쓴 말과 똑같이 다룬다.
@@ -405,5 +447,31 @@ mod tests {
         }
         assert!(m.user.total <= HALVE_AT && m.user.words.len() <= HALVE_AT as usize);
         assert_eq!(m.user_logp("서연"), f32::NEG_INFINITY, "오래 안 쓴 말은 잊는다");
+    }
+
+    #[test]
+    fn no_self_poisoning_and_revert_protects_josa_variants() {
+        let mut m = model();
+        // 1) 모델이 자동으로 바꾼 결과(was_auto_changed=true)는 WORD에 자기 중독되지 않는다
+        for _ in 0..10 {
+            m.feedback(Feedback::Accepted {
+                keys: "ebs".into(),
+                mode: Mode::English,
+                text: "ebs".into(),
+                prev: None,
+                was_auto_changed: true,
+            });
+        }
+        assert!(m.user.known("ebs").is_none(), "자동 변환 오탐이 WORD에 학습되면 안 된다");
+
+        // 2) 사용자가 ebs -> 듄으로 1회 되돌리면, ebs뿐 아니라 조사가 붙은 듄이/듄은/듄을까지 보호된다
+        m.feedback(Feedback::Reverted {
+            keys: "ebs".into(),
+            intended_mode: Mode::Korean,
+        });
+        assert!(m.user.known("듄").is_some(), "되돌린 의도 단어(듄)가 학습되어야 한다");
+        for (keys, want) in [("ebs", "듄"), ("ebsdl", "듄이"), ("ebsdms", "듄은"), ("ebsdmf", "듄을")] {
+            assert_eq!(read(&m, keys, Mode::Korean), want, "keys={keys}");
+        }
     }
 }

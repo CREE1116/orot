@@ -1,6 +1,8 @@
 //! 오롯(Orot) v6 — 모델 파일과 언어 모델 (키 5-gram, 음절, 어휘). 해석 탐색은 [`word`]에 있다.
 
 pub mod bayes;
+pub mod pure_stream;
+pub mod stream_beam;
 mod user;
 pub mod word;
 pub use bayes::{DecodeMode, MbrConfig};
@@ -65,6 +67,11 @@ fn sym_code(b: u8) -> u32 {
 }
 
 #[inline]
+pub fn pack_key5_gram(bytes: &[u8]) -> u32 {
+    pack_key5(bytes)
+}
+
+#[inline]
 fn pack_key5(bytes: &[u8]) -> u32 {
     let mut acc = 0u32;
     for &b in bytes {
@@ -118,6 +125,26 @@ impl CompactVocab {
         if let Self::Owned(map) = self {
             map.insert(fnv1a_64(word.as_bytes()), val);
         }
+    }
+
+    fn merge_entries(&mut self, extra: &[(u64, f32)]) -> io::Result<()> {
+        match self {
+            Self::Owned(map) => {
+                for &(h, lp) in extra {
+                    let e = map.entry(h).or_insert(f32::NEG_INFINITY);
+                    if lp > *e {
+                        *e = lp;
+                    }
+                }
+            }
+            Self::Mapped(tbl) => {
+                let bytes = tbl.merge_bytes(extra);
+                let len = bytes.len();
+                let buf = Arc::new(MappedBuf::from_vec(bytes));
+                *tbl = VocabTable::from_mapped(buf, 0, len)?;
+            }
+        }
+        Ok(())
     }
 
     #[inline]
@@ -325,6 +352,9 @@ pub struct V6Decoder {
     ko_form_map: FastMap<String, usize>,
     /// 실측 키보드 오타 채널 로그오즈 (`MISS LLL`, `EXTRA d`, `NEAR bn`).
     slip_logp: FastMap<String, f32>,
+    /// 47×47 물리 키 치환·도치 실측 전이행렬 (언어팩별 독립 저장, 각 17.6 KB, O(1) 조회).
+    pub ko_key_matrix: crate::key_channel::KeyChannelMatrix,
+    pub en_key_matrix: crate::key_channel::KeyChannelMatrix,
     /// 선택적 순수 통계 다중 차수 문맥 모델 (`OROTCTX1`, zero-copy mmap).
     context_lm: Option<Arc<ContextLm>>,
     /// 아래 다섯은 여기서 쓰지 않는다. 0.6 이하 앱도 같은 모델 파일을 받아 쓰므로 그대로 옮겨 적는다.
@@ -553,6 +583,8 @@ impl V6Decoder {
         let mut decode_mode = DecodeMode::Baseline;
         let mut mbr = MbrConfig::default();
         let mut slip_logp: FastMap<String, f32> = FastMap::default();
+        let mut ko_key_matrix = crate::key_channel::KeyChannelMatrix::default();
+        let mut en_key_matrix = crate::key_channel::KeyChannelMatrix::from_prior_en(&crate::key_channel::KeyProximityConfig::default());
         if ko_pack.has_section(OPACK_BAYES) {
             let bsec = ko_pack.section_bytes(OPACK_BAYES);
             let mut bc = 0usize;
@@ -586,6 +618,18 @@ impl V6Decoder {
                 let k = read_str(bsec, &mut bc)?;
                 let v = read_f32(bsec, &mut bc)?;
                 slip_logp.insert(k, v);
+            }
+            if bc + 4 <= bsec.len() && &bsec[bc..bc + 4] == crate::key_channel::KCM_MAGIC {
+                if let Some(m) = crate::key_channel::KeyChannelMatrix::from_bytes(&bsec[bc..]) {
+                    ko_key_matrix = m;
+                }
+            }
+        }
+        // en.opack 전용 키 전이행렬 (OPACK_BAYES 섹션에 KCM1으로 독립 저장)
+        if en_pack.has_section(OPACK_BAYES) {
+            let esec = en_pack.section_bytes(OPACK_BAYES);
+            if let Some(m) = crate::key_channel::KeyChannelMatrix::from_bytes(esec) {
+                en_key_matrix = m;
             }
         }
 
@@ -658,7 +702,7 @@ impl V6Decoder {
             PackDescriptor {
                 lang_id: "ko".into(),
                 version: model_version.clone(),
-                has_syll: true,
+                has_syll: !syll_lm.section_bytes().is_empty(),
                 has_ctx: context_lm.is_some(),
             },
             PackDescriptor {
@@ -704,6 +748,8 @@ impl V6Decoder {
             ko_right_map,
             ko_form_map,
             slip_logp,
+            ko_key_matrix,
+            en_key_matrix,
             context_lm,
             s2_weights,
             tau_switch,
@@ -814,6 +860,9 @@ impl V6Decoder {
                 push_str(&mut bayes_sec, k);
                 bayes_sec.extend_from_slice(&v.to_le_bytes());
             }
+            if self.ko_key_matrix.empirical {
+                bayes_sec.extend_from_slice(&self.ko_key_matrix.to_bytes());
+            }
         }
 
         let mut class_sec: Vec<u8> = Vec::new();
@@ -853,12 +902,13 @@ impl V6Decoder {
         push_str(&mut en_meta, &self.model_version);
         write_l1(&mut en_meta, &self.en_lm);
         let en_voc = self.en_vocab.section_bytes();
+        let en_kcm = self.en_key_matrix.to_bytes();
         let en_payloads: [&[u8]; OPACK_SECTIONS] = [
             &en_meta,
             self.en_lm.grams.bytes(),
             &en_voc,
             &[],
-            &[],
+            &en_kcm,
             &[],
             &[],
             &[],
@@ -980,6 +1030,8 @@ impl V6Decoder {
         let mut decode_mode = DecodeMode::Baseline;
         let mut mbr = MbrConfig::default();
         let mut slip_logp: FastMap<String, f32> = FastMap::default();
+        let mut ko_key_matrix = crate::key_channel::KeyChannelMatrix::default();
+        let en_key_matrix = crate::key_channel::KeyChannelMatrix::from_prior_en(&crate::key_channel::KeyProximityConfig::default());
         let mut ko_class: Vec<i8> = Vec::new();
         let mut ko_class_cols: usize = 0;
         let mut ko_left_map: FastMap<String, usize> = FastMap::default();
@@ -1040,6 +1092,11 @@ impl V6Decoder {
                 let k = rstr(&mut bc)?;
                 let v = rf32(&mut bc)?;
                 slip_logp.insert(k, v);
+            }
+            if bc + 4 <= bsec.len() && &bsec[bc..bc + 4] == crate::key_channel::KCM_MAGIC {
+                if let Some(m) = crate::key_channel::KeyChannelMatrix::from_bytes(&bsec[bc..]) {
+                    ko_key_matrix = m;
+                }
             }
         }
 
@@ -1114,7 +1171,7 @@ impl V6Decoder {
             PackDescriptor {
                 lang_id: "ko".into(),
                 version: model_version.clone(),
-                has_syll: true,
+                has_syll: !syll_lm.section_bytes().is_empty(),
                 has_ctx: context_lm.is_some(),
             },
             PackDescriptor {
@@ -1142,6 +1199,8 @@ impl V6Decoder {
             ko_right_map,
             ko_form_map,
             slip_logp,
+            ko_key_matrix,
+            en_key_matrix,
             context_lm,
             s2_weights,
             tau_switch,
@@ -1250,6 +1309,9 @@ impl V6Decoder {
             for (k, &v) in &self.slip_logp {
                 push_str(&mut bayes_sec, k);
                 bayes_sec.extend_from_slice(&v.to_le_bytes());
+            }
+            if self.ko_key_matrix.empirical {
+                bayes_sec.extend_from_slice(&self.ko_key_matrix.to_bytes());
             }
         }
 
@@ -1547,6 +1609,8 @@ impl V6Decoder {
             ko_right_map,
             ko_form_map,
             slip_logp,
+            ko_key_matrix: crate::key_channel::KeyChannelMatrix::default(),
+            en_key_matrix: crate::key_channel::KeyChannelMatrix::from_prior_en(&crate::key_channel::KeyProximityConfig::default()),
             context_lm: None,
             s2_weights,
             tau_switch,
@@ -1623,6 +1687,16 @@ impl V6Decoder {
     }
 
     #[inline]
+    pub fn set_ko_key_matrix(&mut self, mat: crate::key_channel::KeyChannelMatrix) {
+        self.ko_key_matrix = mat;
+        self.forget_recent();
+    }
+
+    pub fn set_en_key_matrix(&mut self, mat: crate::key_channel::KeyChannelMatrix) {
+        self.en_key_matrix = mat;
+        self.forget_recent();
+    }
+
     pub fn has_slip_logp(&self) -> bool {
         !self.slip_logp.is_empty()
     }
@@ -1661,29 +1735,6 @@ impl V6Decoder {
         std::str::from_utf8(&key).ok().and_then(|s| self.slip_logp.get(s).copied()).unwrap_or(0.0)
     }
 
-    #[inline]
-    pub(super) fn ko_left_class(&self, prev: &str) -> Option<usize> {
-        let prev = prev.trim_matches(|c: char| !c.is_alphanumeric());
-        self.ko_left_map.get(prev).copied().or_else(|| {
-            let last = prev.chars().last()?;
-            self.ko_left_map.get(&format!("~{last}")).copied()
-        })
-    }
-
-    #[inline]
-    pub(super) fn ko_right_class(&self, word: &str) -> Option<usize> {
-        let stem = self.pair_stem(word);
-        self.ko_right_map.get(&stem).copied().or_else(|| self.ko_right_map.get("?").copied())
-    }
-
-    #[inline]
-    pub(super) fn ko_form_class(&self, word: &str) -> Option<usize> {
-        self.ko_form_map.get(word).copied().or_else(|| {
-            let last = word.chars().last()?;
-            self.ko_form_map.get(&format!("~{last}")).copied()
-        })
-    }
-
     /// 자판을 바꾼다. `None`이면 두벌식이다.
     pub fn set_reader(&mut self, reader: Option<Reader>) {
         // 데몬은 요청마다 지금 설정을 알린다. 그대로면 읽어 둔 어절을 버리지 않는다
@@ -1698,14 +1749,112 @@ impl V6Decoder {
         self.reader.is_some() && !keys.bytes().any(|b| b.is_ascii_alphabetic())
     }
 
+    /// 한국어 전용 특수 부품(음절 4-gram, 품사 클래스, OROTCTX1 문맥 표)을 제거해
+    /// 모든 언어팩이 동일한 공용 코어(VOCAB + Key5 + 물리 채널 + Bayes-MBR)만 쓰도록 경량화한다.
+    pub fn strip_ko_special(&mut self) {
+        self.syll_lm = SyllableLm::default();
+        self.ko_class.clear();
+        self.ko_class_cols = 0;
+        self.ko_left_map.clear();
+        self.ko_right_map.clear();
+        self.ko_form_map.clear();
+        self.context_lm = None;
+        self.forget_recent();
+    }
+
+    /// 외부 TSV(`단어\t로그확률...`)를 `ko_vocab`에 병합한다. (웹·구어체 코퍼스 자모 어절 반영용)
+    pub fn merge_ko_vocab_tsv(&mut self, path: impl AsRef<Path>) -> io::Result<usize> {
+        let raw = fs::read_to_string(path)?;
+        let mut extra = Vec::new();
+        for line in raw.lines() {
+            let mut it = line.split('\t');
+            let Some(word) = it.next().filter(|w| !w.is_empty()) else { continue };
+            let Some(lp) = it.next().and_then(|s| s.parse::<f32>().ok()).filter(|v| v.is_finite()) else { continue };
+            let cur = self.ko_vocab.get(word).unwrap_or(f32::NEG_INFINITY);
+            if lp > cur {
+                extra.push((fnv1a_64(word.as_bytes()), lp));
+            }
+        }
+        let added = extra.len();
+        if !extra.is_empty() {
+            self.ko_vocab.merge_entries(&extra)?;
+            self.forget_recent();
+        }
+        Ok(added)
+    }
+
+    /// 정제 코퍼스에서 새로 빌드한 KO/EN Key5Lm 및 VocabTable(유니그램 + 단어 짝 PMI)로 교체한다.
+    pub fn replace_curated_ko_en(
+        &mut self,
+        ko_grams: Vec<(u32, f32)>,
+        en_grams: Vec<(u32, f32)>,
+        ko_vocab_entries: Vec<(String, f32)>,
+        ko_pairs: Vec<(String, f32)>,
+        en_vocab_entries: Vec<(String, f32)>,
+        en_pairs: Vec<(String, f32)>,
+    ) {
+        self.ko_lm = Key5Lm::build(ko_grams, 38.0);
+        self.en_lm = Key5Lm::build(en_grams, 31.0);
+
+        let mut kv = CompactVocab::with_capacity(ko_vocab_entries.len() + ko_pairs.len());
+        for (w, lp) in ko_vocab_entries {
+            kv.insert(&w, lp);
+        }
+        for (p, pmi) in ko_pairs {
+            kv.insert_pair(&p, pmi);
+        }
+        let kv_bytes = kv.section_bytes().into_owned();
+        let kv_len = kv_bytes.len();
+        self.ko_vocab = CompactVocab::Mapped(
+            VocabTable::from_mapped(Arc::new(MappedBuf::from_vec(kv_bytes)), 0, kv_len).expect("ko vocab"),
+        );
+
+        let mut ev = CompactVocab::with_capacity(en_vocab_entries.len() + en_pairs.len());
+        for (w, lp) in en_vocab_entries {
+            ev.insert(&w, lp);
+        }
+        for (p, pmi) in en_pairs {
+            ev.insert_pair(&p, pmi);
+        }
+        let ev_bytes = ev.section_bytes().into_owned();
+        let ev_len = ev_bytes.len();
+        self.en_vocab = CompactVocab::Mapped(
+            VocabTable::from_mapped(Arc::new(MappedBuf::from_vec(ev_bytes)), 0, ev_len).expect("en vocab"),
+        );
+        self.forget_recent();
+    }
+
     pub fn is_guarded(&self, keys: &str, mode: Mode) -> bool {
+        self.user_guard_count(keys, mode) > 0
+    }
+
+    /// 해당 키열·모드에 누적된 사용자 되돌림 횟수.
+    #[inline]
+    pub(super) fn user_guard_count(&self, keys: &str, mode: Mode) -> u16 {
         let low = keys.to_ascii_lowercase();
         let Some(&(ko, en)) = self.user_guard.get(&low) else {
-            return false;
+            return 0;
         };
         match mode {
-            Mode::Korean => ko > 0,
-            Mode::English => en > 0,
+            Mode::Korean => ko,
+            Mode::English => en,
+        }
+    }
+
+    /// 자동 변환 결과를 사용자가 지우지 않고 수락했을 때, 반대 방향의 과거 되돌림 가드를 1 감쇠한다.
+    pub(super) fn decay_guard(&mut self, keys: &str, accepted_mode: Mode) {
+        let low = keys.to_ascii_lowercase();
+        let remove = if let Some((ko, en)) = self.user_guard.get_mut(&low) {
+            match accepted_mode {
+                Mode::Korean => *en = en.saturating_sub(1),
+                Mode::English => *ko = ko.saturating_sub(1),
+            }
+            *ko == 0 && *en == 0
+        } else {
+            false
+        };
+        if remove {
+            self.user_guard.remove(&low);
         }
     }
 
@@ -1936,7 +2085,7 @@ impl Advisor for V6Decoder {
     }
 
     fn on_word_end(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
-        if ctx.keys.is_empty() || ctx.keys.len() > 40 {
+        if ctx.keys.is_empty() || ctx.keys.len() > 256 {
             return None;
         }
         let cur_keys = Self::keys_string(ctx.keys);
@@ -1956,11 +2105,27 @@ impl Advisor for V6Decoder {
             Feedback::Reverted {
                 keys,
                 intended_mode,
-            } => self.record_guard(&keys, intended_mode),
+            } => {
+                self.record_guard(&keys, intended_mode);
+                self.learn_from_revert(&keys, intended_mode);
+            }
             Feedback::ManualSwitch { keys, target_mode } => {
                 self.record_guard(&keys, target_mode);
+                self.learn_from_revert(&keys, target_mode);
             }
-            Feedback::Accepted { text, prev, .. } => self.learn(prev.as_deref(), &text),
+            Feedback::Accepted {
+                keys,
+                mode,
+                text,
+                prev,
+                was_auto_changed,
+            } => {
+                self.decay_guard(&keys, mode);
+                // 자기 중독 방지: 모델이 자동으로 바꾼 결과는 WORD 자동 학습에서 제외한다.
+                if !was_auto_changed {
+                    self.learn(prev.as_deref(), &text);
+                }
+            }
         }
     }
 }
@@ -2128,7 +2293,7 @@ hello\t-5.0
             keys: "dkssud".to_string(),
             intended_mode: Mode::English,
         });
-        assert_eq!(dec.personal_entry_count(), 1);
+        assert!(dec.personal_entry_count() >= 1);
         assert!(dec.on_word_end(&ctx).is_none(), "guarded word must stay untouched");
 
         // 파일 저장/복원 후에도 동일하게 보호
