@@ -250,7 +250,18 @@ impl StreamingBeam {
                         m.chan_score += slip;
                         m.edit_pen += -0.10 + again_pen;
                     } else {
+                        // 32칸 Shift HMM 문맥 로그오즈: Release lag(늦은 뗌) > Early press(조기 눌림) >> Stray(우발)
                         m.ed_gain += 1;
+                        let prev_sh = h.prev_raw.is_ascii_uppercase();
+                        let next_sh = next_obs.is_ascii_uppercase();
+                        let sh_ctx_lp = if prev_sh {
+                            1.20f32  // 늦은 뗌 (Release lag: ~7x Stray)
+                        } else if next_sh {
+                            0.80f32  // 조기 눌림 (Early press: ~4x Stray)
+                        } else {
+                            -1.50f32 // 순수 우발 눌림 (Stray: 매우 드묾 -> 하싼→하산 등 오탐 방어)
+                        };
+                        m.chan_score += sh_ctx_lp;
                         m.edit_pen += -5.25 + again_pen;
                     }
                     insert_best(m);

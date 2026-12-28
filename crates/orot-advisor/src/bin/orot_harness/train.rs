@@ -758,14 +758,45 @@ pub fn run_pure_bench(root: &Path, model_path: &Path) -> Result<(), String> {
             100.0 * *tr_ok.get(k).unwrap_or(&0) as f64 / tot
         };
         println!(
-            "[{tag:<19}] TM={tmean:5.2}% | CFP={:4.2}% ({c_fp:3}: sw={fp_sw:2} cd={fp_code:2} rl={fp_real:2}) | koFP={:4.2}% | sw={:5.1}% mx={:5.1}% ty={:5.1}% cd={:5.1}% | {us_per_w:4.1}us",
+            "[{tag:<19}] TM={tmean:5.2}% | CFP={:4.2}% ({c_fp:3}: sw={fp_sw:2} cd={fp_code:2} rl={fp_real:2}) | koFP={:4.2}% | {us_per_w:4.1}us\n  tracks: code={:5.2}% guard={:5.2}% hard={:5.2}% keep={:5.2}% mixed={:5.2}% phrase={:5.2}% switch={:5.2}% typo={:5.2}%",
             100.0 * c_fp as f64 / c_tot.max(1) as f64,
             100.0 * k_fp as f64 / k_tot.max(1) as f64,
-            pct("switch"),
-            pct("mixed"),
-            pct("typo"),
             pct("code"),
+            pct("guard"),
+            pct("hard"),
+            pct("keep"),
+            pct("mixed"),
+            pct("phrase"),
+            pct("switch"),
+            pct("typo"),
         );
+        if label == "boost-sh2+tr2" {
+            let mut by_cat: BTreeMap<(String, String), (usize, usize, Vec<(String, String, String, String)>)> = BTreeMap::new();
+            for (r, (p, _act)) in rows.iter().zip(&preds) {
+                let e = by_cat.entry((r.track.clone(), r.cat.clone())).or_insert((0, 0, Vec::new()));
+                e.0 += 1;
+                if !crate::data::is_ok(&r.gold, p) {
+                    e.1 += 1;
+                    if e.2.len() < 3 {
+                        e.2.push((r.mode.clone(), r.keys.clone(), p.clone(), r.gold.clone()));
+                    }
+                }
+            }
+            let mut ranked: Vec<_> = by_cat.into_iter().filter(|(_, (_, m, _))| *m > 0).collect();
+            ranked.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
+            let tot_m: usize = ranked.iter().map(|(_, (_, m, _))| *m).sum();
+            println!("  === Pure Math Error Taxonomy ({tot_m} misses / {}) ===", rows.len());
+            for ((tr, cat), (tot, miss, exs)) in ranked.into_iter().take(18) {
+                println!(
+                    "    [{tr:<7}/{cat:<18}] miss={miss:4}/{tot:4} ({:5.1}%) share={:4.1}%",
+                    100.0 * miss as f64 / tot as f64,
+                    100.0 * miss as f64 / tot_m.max(1) as f64
+                );
+                for (m, k, p, g) in exs {
+                    println!("        ({m}) {k:?} -> {p:?} | gold={g:?}");
+                }
+            }
+        }
         if label == "base-0" {
             let _ = ();
         }
