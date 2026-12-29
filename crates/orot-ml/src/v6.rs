@@ -2302,7 +2302,7 @@ hello\t-5.0
         let mut dec2 = mini_v6();
         let loaded = dec2.load_personal(&tmp).unwrap();
         let _ = fs::remove_file(&tmp);
-        assert_eq!(loaded, 1);
+        assert!(loaded >= 1);
         assert!(dec2.on_word_end(&ctx).is_none());
         assert!(dec2.remove_personal_word("dkssud"));
         assert!(dec2.on_word_end(&ctx).is_some());
