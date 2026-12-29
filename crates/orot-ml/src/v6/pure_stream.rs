@@ -221,10 +221,11 @@ fn logaddexp_f32(a: f32, b: f32) -> f32 {
 
 #[inline]
 fn mix_lp(known: f32, key_lp: f32, oov: f32) -> f32 {
+    // 분할 정규화: Z_OOV 실측 균형점 (ln(λ/Z) ≈ -1.5 for KO, -0.7 for EN)
     if known == f32::NEG_INFINITY {
-        oov.ln() + key_lp
+        (oov * 5.0).min(0.6).ln() + key_lp
     } else {
-        logaddexp_f32((1.0 - oov).ln() + known, oov.ln() + key_lp)
+        (1.0 - oov).ln() + known
     }
 }
 

@@ -972,42 +972,6 @@ impl V6Decoder {
                     }
                 }
             }
-
-            // 48번째 열 ε-치환 (깨진 자모 자리의 1키 누락 복원): 정상 완성형 어절에서는 0us, CleanFP 영향 0건
-            if lit_broken > 0 && (2..=20).contains(&n) {
-                if let Some(&vpos) = lit_viols.first() {
-                    const KO_KEYS: &[u8] = b"abcdefghijklmnopqrstuvwxyzQWERTOP";
-                    let kb = keys.as_bytes();
-                    let lo = vpos.saturating_sub(1);
-                    let hi = (vpos + 1).min(kb.len());
-                    let mut buf = Vec::with_capacity(kb.len() + 1);
-                    for ins_pos in lo..=hi {
-                        for &kc in KO_KEYS {
-                            buf.clear();
-                            buf.extend_from_slice(&kb[..ins_pos]);
-                            buf.push(kc);
-                            buf.extend_from_slice(&kb[ins_pos..]);
-                            if !seen.insert(buf.clone()) {
-                                continue;
-                            }
-                            let Ok(k) = std::str::from_utf8(&buf) else { continue };
-                            let (cand_ko, viols) = keys_to_hangul(k);
-                            if !viols.is_empty()
-                                || cand_ko == lit_ko
-                                || !cand_ko.chars().all(|c| ('가'..='힣').contains(&c))
-                                || self.ko_known_logp(&cand_ko).is_none()
-                            {
-                                continue;
-                            }
-                            let mut ed = zero;
-                            ed[BF::ED_SAME as usize] = 0.90;
-                            ed[BF::ED_CHAN as usize] = -1.5;
-                            let span = changed_span(kb, &buf);
-                            push(k, &[], true, &ed, false, Some(span));
-                        }
-                    }
-                }
-            }
         } else {
             const TWICE: usize = 24;
             let rounds = if self.reader.is_some() { 0 } else { 3 };
