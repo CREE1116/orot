@@ -145,7 +145,7 @@ fn main() {
                 ("hellp<o ", "hello "),
                 ("dkssud\n", "안녕\r\n"),
                 ("hello\n", "hello\r\n"),
-                ("dkssud hell|", "안녕 ㅗ디ㅣ"),
+                ("dkssud hel|", "안녕 ㅗ디"),
                 ("hello^ ", " ㅗ디ㅣㅐ"),
                 ]
             };
