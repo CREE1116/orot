@@ -140,6 +140,12 @@ pub enum Request {
     ToggleManual,
     /// 설정 메뉴를 커서 위치에 띄운다
     OpenMenu,
+    OnKey {
+        keys: Vec<KeyStroke>,
+        mode: Mode,
+        manual_switch: bool,
+        profile: AppProfile,
+    },
     WordEnd {
         keys: Vec<KeyStroke>,
         mode: Mode,
@@ -275,6 +281,20 @@ pub fn encode_request(req: &Request) -> String {
         Request::Hello { app } => format!("H\t{}\n", escape(app)),
         Request::ToggleManual => "T\n".into(),
         Request::OpenMenu => "O\n".into(),
+        Request::OnKey {
+            keys,
+            mode,
+            manual_switch,
+            profile,
+        } => {
+            format!(
+                "K\t{}\t{}\t{}\t{}\n",
+                encode_keys(keys),
+                *mode as u8,
+                *manual_switch as u8,
+                *profile as u8,
+            )
+        }
         Request::WordEnd {
             keys,
             mode,
@@ -332,6 +352,12 @@ pub fn decode_request(line: &str) -> Option<Request> {
         ["H", app] => Some(Request::Hello { app: unescape(app) }),
         ["T"] => Some(Request::ToggleManual),
         ["O"] => Some(Request::OpenMenu),
+        ["K", keys, m, manual, p] => Some(Request::OnKey {
+            keys: decode_keys(keys)?,
+            mode: mode(m)?,
+            manual_switch: *manual == "1",
+            profile: profile(p),
+        }),
         ["W", keys, m, manual, p, prev @ ..] => Some(Request::WordEnd {
             keys: decode_keys(keys)?,
             mode: mode(m)?,
@@ -441,6 +467,12 @@ mod tests {
             },
             Request::ToggleManual,
             Request::OpenMenu,
+            Request::OnKey {
+                keys: keys.clone(),
+                mode: Mode::Korean,
+                manual_switch: false,
+                profile: AppProfile::Normal,
+            },
             Request::WordEnd {
                 keys: keys.clone(),
                 mode: Mode::English,

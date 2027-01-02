@@ -33,6 +33,8 @@ final class EngineBridge {
 
     // Caps Lock 길게 누르기 판정용 (입력기엔 F19 keyUp이 안 올 수 있으므로 실제 키 상태 확인)
     private var capsHoldWork: DispatchWorkItem?
+    // 보류(held) 중인 공백 포함 markedText가 타이핑 멈춤 후 단축키(Cmd+Shift+방향키/복사붙여넣기)를 방해하지 않도록 자동 확정
+    private var heldIdleCommitWork: DispatchWorkItem?
     // 한/영 키 빠른 2연타(자동↔수동 전환) 판정용
     private var lastLangSwitchTime: TimeInterval?
 
@@ -97,13 +99,10 @@ final class EngineBridge {
         settings.onMlOptionsChanged = { [weak self] in
             self?.syncMlOptions()
         }
-        // 손쉬운 사용 권한이 없어 CGEventTap을 못 쓰는 환경용 fallback 모니터
+        // 마우스 클릭으로 커서가 이동할 수 있으므로 다음 입력 시 문맥 동기화만 예약한다.
+        // (글로벌 모니터는 앱이 클릭을 처리해 커서를 옮긴 뒤 비동기로 호출되므로 여기서 insertText를 호출하면 안 된다.)
         mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            guard let self else { return }
-            self.needsContextSync = true
-            guard !HIDMapper.shared.isF19TapActive else { return }
-            guard !self.lastMarkedText.isEmpty, !CandidatePanel.shared.isOpen else { return }
-            self.commit(client: self.lastClient)
+            self?.needsContextSync = true
         }
     }
 
@@ -215,7 +214,41 @@ final class EngineBridge {
         orot_engine_free(handle)
     }
 
-    /// Cmd+Tab / Cmd+` / 클릭 / 제스처 전환 직전에 호출된다.
+    /// CGEventTap 마우스 클릭 시 호출된다.
+    /// 같은 앱 창 내부 클릭(커서 이동·드래그 시작)에서는 insertText를 쏘지 않고 문맥 동기화만 예약하며,
+    /// 다른 앱 창을 클릭해 포커스가 전환될 때만 blur 직전에 처리한다.
+    func handleGlobalMouseDown(at screenPoint: CGPoint) {
+        needsContextSync = true
+        guard !lastMarkedText.isEmpty, !CandidatePanel.shared.isOpen else { return }
+        if isClickOutsideFrontmostApp(at: screenPoint) {
+            commitBeforeWindowSwitch()
+        }
+    }
+
+    /// 주어진 전역 스크린 좌표(CGEvent 좌상단 원점)의 최상단 일반 창이 현재 활성 앱 소유가 아닌지 판정한다.
+    private func isClickOutsideFrontmostApp(at point: CGPoint) -> Bool {
+        guard let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            return false
+        }
+        guard let list = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return false
+        }
+        for win in list {
+            let layer = win[kCGWindowLayer as String] as? Int ?? 0
+            if layer != 0 { continue }
+            guard let boundsDict = win[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict),
+                  bounds.contains(point) else { continue }
+            let ownerPID = win[kCGWindowOwnerPID as String] as? pid_t ?? 0
+            return ownerPID != frontPID
+        }
+        return false
+    }
+
+    /// Cmd+Tab / Cmd+` / 다른 앱 클릭 / 제스처 전환 직전에 호출된다.
     /// Electron/Chromium은 commitFromSystem을 통해 50ms 유예 후 창 전환 시 복귀 시점으로 확정을 미룬다.
     func commitBeforeWindowSwitch() {
         needsContextSync = true
@@ -340,10 +373,15 @@ final class EngineBridge {
         deferredFlushWork?.cancel()
         deferredFlushWork = nil
         let marked = client.markedRange()
-        guard marked.location != NSNotFound, marked.length > 0 else {
-            // 앱(Chromium/Electron)이 blur·클릭 과정에서 이미 자체적으로 조합을 확정(unmark)한 상태.
-            // 여기서 insertText(..., replacementRange: NSNotFound)를 호출하면 확정된 글자 뒤에
-            // 동일한 문자열이 한 번 더 삽입되어 2배로 중복되므로 건너뛴다.
+        let sel = client.selectedRange()
+        let noMarked = (marked.location == NSNotFound || marked.length == 0)
+        // Electron/Chromium은 조합 중인 밑줄 구간 자체를 selectedRange로 보고할 수 있으므로
+        // sel != marked 일 때만 진짜 텍스트 드래그 선택으로 판정한다.
+        let hasRealSelection = (sel.location != NSNotFound && sel.length > 0 && (noMarked || sel != marked))
+        let cursorOutsideMarked = (!noMarked && sel.location != NSNotFound
+            && (sel.location < marked.location || sel.location + sel.length > marked.location + marked.length))
+        guard !noMarked, !hasRealSelection, !cursorOutsideMarked else {
+            let reason = noMarked ? "NO_MARKED_RANGE" : (hasRealSelection ? "HAS_SELECTION" : "CURSOR_OUTSIDE_MARKED")
             DebugLogger.shared.record(
                 src: "deferred_skip",
                 app: client.bundleIdentifier() ?? settings.activeAppName,
@@ -354,7 +392,7 @@ final class EngineBridge {
                 lastMarked: lastMarkedText,
                 consumed: false,
                 clientOK: true,
-                extraFlags: ["NO_MARKED_RANGE"]
+                extraFlags: [reason]
             )
             return nil
         }
@@ -593,13 +631,20 @@ final class EngineBridge {
            !lastMarkedText.isEmpty,
            settings.activeAppProfile == UInt8(OROT_APP_ELECTRON) {
             let marked = target.markedRange()
-            if marked.location == NSNotFound || marked.length == 0 {
-                // Electron/Chromium이 이미 자체적으로 조합을 확정(unmark)한 상태라면
-                // insertText가 중복 삽입되므로 엔진 상태만 정리한다.
+            let sel = target.selectedRange()
+            let noMarked = (marked.location == NSNotFound || marked.length == 0)
+            let hasRealSelection = (sel.location != NSNotFound && sel.length > 0 && (noMarked || sel != marked))
+            let cursorOutsideMarked = (!noMarked && sel.location != NSNotFound
+                && (sel.location < marked.location || sel.location + sel.length > marked.location + marked.length))
+            if noMarked || hasRealSelection || cursorOutsideMarked {
+                // Electron/Chromium이 이미 자체적으로 조합을 확정했거나,
+                // 클릭·드래그로 커서가 조합 영역 밖으로 이동/선택된 상태라면
+                // insertText가 새 커서 위치에 붙여넣어지거나 선택 영역을 덮어쓰므로 엔진 상태만 정리한다.
                 let stale = lastMarkedText
                 orot_engine_abandon(handle)
                 lastMarkedText = ""
                 needsContextSync = true
+                let reason = noMarked ? "NO_MARKED_RANGE" : (hasRealSelection ? "HAS_SELECTION" : "CURSOR_OUTSIDE_MARKED")
                 DebugLogger.shared.record(
                     src: "commit_skip",
                     app: target.bundleIdentifier() ?? settings.activeAppName,
@@ -610,7 +655,7 @@ final class EngineBridge {
                     lastMarked: stale,
                     consumed: false,
                     clientOK: true,
-                    extraFlags: ["NO_MARKED_RANGE"]
+                    extraFlags: [reason]
                 )
                 return
             }
@@ -701,7 +746,16 @@ final class EngineBridge {
         }
         if !mods.isEmpty {
             if !lastMarkedText.isEmpty {
-                commit(client: client)
+                let marked = client.markedRange()
+                let sel = client.selectedRange()
+                let noMarked = (marked.location == NSNotFound || marked.length == 0)
+                if sel.location != NSNotFound && sel.length > 0 && (noMarked || sel != marked) {
+                    orot_engine_abandon(handle)
+                    lastMarkedText = ""
+                    needsContextSync = true
+                } else {
+                    commit(client: client)
+                }
             }
             return false
         }
@@ -922,7 +976,23 @@ final class EngineBridge {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
         }
 
+        if !lastMarkedText.isEmpty && lastMarkedText.contains(" ") {
+            scheduleHeldIdleCommit()
+        } else {
+            heldIdleCommitWork?.cancel()
+            heldIdleCommitWork = nil
+        }
         return consumed
+    }
+
+    private func scheduleHeldIdleCommit() {
+        heldIdleCommitWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.lastMarkedText.isEmpty, self.lastMarkedText.contains(" ") else { return }
+            self.commit(client: self.lastClient)
+        }
+        heldIdleCommitWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
     }
 
     private func apply(_ result: OrotResult, to client: IMKTextInput?, src: String = "apply", key: String = "") -> Bool {

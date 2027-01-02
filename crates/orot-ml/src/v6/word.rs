@@ -641,6 +641,7 @@ impl V6Decoder {
     pub fn decide(&self, words: &[&str], ctx: &AdvisorContext) -> Vec<Option<Suggestion>> {
         match self.decode_mode {
             DecodeMode::BayesMbr => self.bayes_decide(words, ctx),
+            DecodeMode::PureGraph => self.pure_graph_decide(words, ctx),
             DecodeMode::V6Mbr => self.v6_mbr_decide(words, ctx),
             DecodeMode::Baseline => self.decide_baseline(words, ctx),
         }
@@ -687,6 +688,7 @@ impl V6Decoder {
     pub fn is_ambiguous(&self, words: &[&str], ctx: &AdvisorContext) -> bool {
         match self.decode_mode {
             DecodeMode::BayesMbr => return self.bayes_is_ambiguous(words, ctx),
+            DecodeMode::PureGraph => return self.pure_graph_is_ambiguous(words, ctx),
             DecodeMode::V6Mbr => return self.v6_mbr_is_ambiguous(words, ctx),
             DecodeMode::Baseline => {}
         }
@@ -711,7 +713,7 @@ impl V6Decoder {
             return None;
         }
         match self.decode_mode {
-            DecodeMode::BayesMbr => {
+            DecodeMode::BayesMbr | DecodeMode::PureGraph => {
                 let words = [self.bayes_word_hyps(keys, &self.bayes_weights)];
                 let best = self.bayes_paths(&words, Mode::English, None, &self.bayes_weights, 1).pop()?;
                 let h = &words[0][best.picks[0]];
@@ -732,15 +734,17 @@ impl V6Decoder {
         }
     }
 
-    /// 한국어 단어가 사전(또는 어간+조사 형태소)에 등재되어 있으면 로그확률을 반환한다.
+    /// 한국어 단어가 사전(또는 어간+조사 형태소·개인 학습 사전)에 등재되어 있으면 로그확률을 반환한다.
     pub fn ko_known_logp(&self, text: &str) -> Option<f32> {
-        let lp = self.morph_vocab_logp(text);
+        let lp = logaddexp(self.morph_vocab_logp(text), self.user_logp(text));
         lp.is_finite().then_some(lp)
     }
 
-    /// 영문 소문자 단어가 영어 사전에 등재되어 있으면 로그확률을 반환한다.
+    /// 영문 소문자 단어가 영어 사전(또는 개인 학습 사전)에 등재되어 있으면 로그확률을 반환한다.
     pub fn en_known_logp(&self, word: &str) -> Option<f32> {
-        self.en_vocab.get(word)
+        let base = self.en_vocab.get(word).unwrap_or(f32::NEG_INFINITY);
+        let lp = logaddexp(base, self.user_logp(word));
+        lp.is_finite().then_some(lp)
     }
 
     /// 띄어 쓴 키열을 통째로 읽는다 (평가·시험용).

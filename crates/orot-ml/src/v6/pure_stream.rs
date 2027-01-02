@@ -28,6 +28,8 @@ pub struct PureChannel {
     /// 2단 분기 여확률 log(1 - P_trans(a, b))
     pub no_trans_lp: Vec<f32>,
     pub dup_lp: [f32; NUM_KEYS],
+    /// 단일 키 누락(Deletion, 1→0) 로그확률: p_stay + Σ p_sub + p_dup + p_del = 1
+    pub del_lp: f32,
     /// 32칸 Shift HMM: idx = (po<<4) | (pt<<3) | (ct<<2) | (nt<<1) | co
     pub shift_lp: [f32; 32],
     top_sub: Vec<Vec<(usize, f32)>>,
@@ -66,8 +68,11 @@ impl PureChannel {
         };
 
         let total_keys = key_cnt.iter().sum::<f64>().max(1.0);
-        let target_sub_rate = 0.0015f64;
-        let target_dup_rate = 0.0018f64;
+        // 5개 물리 채널 기저 발생률을 PureChannel 한 곳에서 단일화 (외부 lane_bias 0줄!)
+        let target_sub_rate = 0.0020f64;
+        let target_dup_rate = 0.0040f64;
+        let target_del_rate = 0.0020f64;
+        let del_lp = target_del_rate.ln() as f32;
         let raw_sub_rate = (sub_cnt.iter().sum::<f64>() / total_keys).max(1e-7);
         let raw_dup_rate = (dup_cnt.iter().sum::<f64>() / total_keys).max(1e-7);
         let sub_scale = (target_sub_rate / raw_sub_rate).min(1.0);
@@ -108,7 +113,7 @@ impl PureChannel {
             }
             let p_dup = ((dup_cnt[a] * dup_scale + kappa_sub * target_dup_rate) / denom).clamp(1e-8, 0.05);
             dup_lp[a] = p_dup.ln() as f32;
-            let p_stay = (1.0 - sub_mass - p_dup).clamp(0.7, 0.99999);
+            let p_stay = (1.0 - sub_mass - p_dup - target_del_rate).clamp(0.7, 0.99999);
             stay_lp[a] = p_stay.ln() as f32;
             sub_lp[a * NUM_KEYS + a] = stay_lp[a];
         }
@@ -129,7 +134,7 @@ impl PureChannel {
                 }
             }
         }
-        let target_cross_rate = 0.0020f64;
+        let target_cross_rate = 0.0045f64;
         let raw_cross_rate = (cross_tr / cross_bg.max(1.0)).max(1e-7);
         let trans_scale = (target_cross_rate / raw_cross_rate).clamp(0.05, 5.0);
         let kappa_trans = 500.0f64;
@@ -155,8 +160,8 @@ impl PureChannel {
             }
         }
 
-        // 32칸 Shift HMM — 가시 키 상대 분포 유지 + Shift drop 기저율을 실사용 기준(0.0012, ln≈-6.7)으로 정규화
-        let drop_scale = err_scale * 0.15; // 코퍼스 15.4% -> 실사용 ~0.12% (Shift vs Trans 4.8 nat 왜곡 해소!)
+        // 32칸 Shift HMM — 한국어 실타자 Shift 누락률(~10%) 및 늦은 눌림(Delayed Press) 반영 (Stray는 0.02% 엄격 유지)
+        let drop_scale = err_scale * 10.0;
         let mut shift_lp = [0.0f32; 32];
         let kappa_sh = 50.0f64;
         for po in [false, true] {
@@ -166,10 +171,11 @@ impl PureChannel {
                         let i0 = Self::shift_idx(po, pt, ct, nt, false);
                         let i1 = Self::shift_idx(po, pt, ct, nt, true);
                         let p0_one = match (po, pt, ct, nt) {
-                            (_, _, true, _) => 0.9988,       // 정상 Shift 유지 (누락 0.12%)
-                            (true, true, false, _) => 0.003, // 늦은 뗌 Release Lag (0.3%)
-                            (_, _, false, true) => 0.002,    // 조기 눌림 Early Press (0.2%)
-                            _ => 0.0002,                     // 우발 눌림 Stray (0.02%)
+                            (_, _, true, _) => 0.9000,        // 정상 Shift 유지 (실타자 누락 ~10%)
+                            (true, true, false, _) => 0.005,  // 늦은 뗌 Release Lag (0.5%)
+                            (false, true, false, _) => 0.005, // 늦은 눌림 Delayed Press (0.5%)
+                            (_, _, false, true) => 0.003,     // 조기 눌림 Early Press (0.3%)
+                            _ => 0.0002,                      // 우발 눌림 Stray (0.02%)
                         };
                         let s0 = if ct { drop_scale } else { 1.0 };
                         let s1 = if ct { 1.0 } else { err_scale };
@@ -196,7 +202,7 @@ impl PureChannel {
             })
             .collect();
 
-        Self { stay_lp, sub_lp, trans_lp, no_trans_lp, dup_lp, shift_lp, top_sub }
+        Self { stay_lp, sub_lp, trans_lp, no_trans_lp, dup_lp, del_lp, shift_lp, top_sub }
     }
 
     pub fn english_prior() -> Self {
@@ -205,6 +211,111 @@ impl PureChannel {
         let zs = [0.0f64; 32];
         Self::from_counts(&z, &zm, &zm, &zm, &z, &zs, Hand::Left, 0.05)
     }
+
+    pub fn korean_prior() -> Self {
+        let z = [0.0f64; NUM_KEYS];
+        let zm = vec![0.0f64; NUM_KEYS * NUM_KEYS];
+        let zs = [0.0f64; 32];
+        Self::from_counts(&z, &zm, &zm, &zm, &z, &zs, Hand::Ambi, 0.05)
+    }
+
+    /// `OPACK_EXTRA` (`PCHN`) 저장용 바이너리 직렬화 (~27 KB).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity((NUM_KEYS * 2 + NUM_KEYS * NUM_KEYS * 3 + 32) * 4 + 4);
+        out.extend_from_slice(&(NUM_KEYS as u32).to_le_bytes());
+        for &v in &self.stay_lp { out.extend_from_slice(&v.to_le_bytes()); }
+        for &v in &self.sub_lp { out.extend_from_slice(&v.to_le_bytes()); }
+        for &v in &self.trans_lp { out.extend_from_slice(&v.to_le_bytes()); }
+        for &v in &self.no_trans_lp { out.extend_from_slice(&v.to_le_bytes()); }
+        for &v in &self.dup_lp { out.extend_from_slice(&v.to_le_bytes()); }
+        for &v in &self.shift_lp { out.extend_from_slice(&v.to_le_bytes()); }
+        out.extend_from_slice(&self.del_lp.to_le_bytes());
+        out
+    }
+
+    pub fn from_bytes(data: &[u8]) -> std::io::Result<Self> {
+        if data.len() < 4 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "pchan header"));
+        }
+        let nk = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
+        let mut cur = 4usize;
+        let rf32 = |c: &mut usize| -> std::io::Result<f32> {
+            if *c + 4 > data.len() {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "pchan eof"));
+            }
+            let v = f32::from_le_bytes(data[*c..*c + 4].try_into().unwrap());
+            *c += 4;
+            Ok(v)
+        };
+        if nk != NUM_KEYS {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "pchan NUM_KEYS mismatch"));
+        }
+        let mut stay_lp = [0.0f32; NUM_KEYS];
+        for x in &mut stay_lp { *x = rf32(&mut cur)?; }
+        let mut sub_lp = vec![0.0f32; NUM_KEYS * NUM_KEYS];
+        for x in &mut sub_lp { *x = rf32(&mut cur)?; }
+        let mut trans_lp = vec![0.0f32; NUM_KEYS * NUM_KEYS];
+        for x in &mut trans_lp { *x = rf32(&mut cur)?; }
+        let mut no_trans_lp = vec![0.0f32; NUM_KEYS * NUM_KEYS];
+        for x in &mut no_trans_lp { *x = rf32(&mut cur)?; }
+        let mut dup_lp = [0.0f32; NUM_KEYS];
+        for x in &mut dup_lp { *x = rf32(&mut cur)?; }
+        let mut shift_lp = [0.0f32; 32];
+        for x in &mut shift_lp { *x = rf32(&mut cur)?; }
+        let del_lp = if cur + 4 <= data.len() {
+            rf32(&mut cur)?
+        } else {
+            (0.0020f64).ln() as f32
+        };
+        let top_sub = (0..NUM_KEYS)
+            .map(|obs| {
+                let mut v: Vec<(usize, f32)> = (0..NUM_KEYS)
+                    .filter(|&intended| intended != obs)
+                    .map(|intended| (intended, sub_lp[intended * NUM_KEYS + obs]))
+                    .filter(|&(_, lp)| lp >= -12.0)
+                    .collect();
+                v.sort_by(|x, y| y.1.total_cmp(&x.1));
+                v.truncate(4);
+                v
+            })
+            .collect();
+        Ok(Self { stay_lp, sub_lp, trans_lp, no_trans_lp, dup_lp, del_lp, shift_lp, top_sub })
+    }
+}
+
+pub fn encode_sw_alpha(m: &FastMap<String, f32>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(m.len() * 12 + 4);
+    out.extend_from_slice(&(m.len() as u32).to_le_bytes());
+    for (k, &v) in m {
+        let kb = k.as_bytes();
+        out.push(kb.len().min(255) as u8);
+        out.extend_from_slice(&kb[..kb.len().min(255)]);
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+pub fn decode_sw_alpha(data: &[u8]) -> std::io::Result<FastMap<String, f32>> {
+    if data.len() < 4 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "swalpha header"));
+    }
+    let n = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
+    let mut cur = 4usize;
+    let mut out: FastMap<String, f32> = FastMap::with_capacity_and_hasher(n, Default::default());
+    for _ in 0..n {
+        if cur >= data.len() { return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "swalpha eof")); }
+        let len = data[cur] as usize;
+        cur += 1;
+        if cur + len + 4 > data.len() { return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "swalpha eof")); }
+        let s = std::str::from_utf8(&data[cur..cur + len])
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "swalpha utf8"))?
+            .to_string();
+        cur += len;
+        let v = f32::from_le_bytes(data[cur..cur + 4].try_into().unwrap());
+        cur += 4;
+        out.insert(s, v);
+    }
+    Ok(out)
 }
 
 #[inline]
@@ -219,13 +330,102 @@ fn logaddexp_f32(a: f32, b: f32) -> f32 {
     m + ((a - m).exp() + (b - m).exp()).ln()
 }
 
+fn ko_unitig_weight() -> f32 {
+    static W: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *W.get_or_init(|| {
+        std::env::var("OROT_KO_UNITIG_W")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.0)
+    })
+}
+
+fn ko_unitig() -> Option<&'static super::ds_lab::UnitigGraph> {
+    if ko_unitig_weight() <= 0.0 {
+        return None;
+    }
+    static UG: std::sync::OnceLock<Option<super::ds_lab::UnitigGraph>> = std::sync::OnceLock::new();
+    UG.get_or_init(|| {
+        super::ds_lab::UnitigGraph::build_from_corpus(
+            std::path::Path::new("ml/data/curated/ko_clean.txt"),
+            250_000,
+            512,
+            120_000,
+        )
+        .ok()
+    })
+    .as_ref()
+}
+
+fn ko_bridge_weight() -> f32 {
+    static W: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *W.get_or_init(|| {
+        std::env::var("OROT_KO_BRIDGE_W")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.0)
+    })
+}
+
+fn ko_bridge() -> Option<&'static super::ds_lab::BridgeGraph> {
+    if ko_bridge_weight() <= 0.0 {
+        return None;
+    }
+    static BG: std::sync::OnceLock<Option<super::ds_lab::BridgeGraph>> = std::sync::OnceLock::new();
+    BG.get_or_init(|| {
+        super::ds_lab::BridgeGraph::build_from_corpus(
+            std::path::Path::new("ml/data/curated/ko_clean.txt"),
+            350_000,
+        )
+        .ok()
+    })
+    .as_ref()
+}
+
+fn en_unitig() -> Option<&'static super::ds_lab::UnitigGraph> {
+    if ko_unitig_weight() <= 0.0 {
+        return None;
+    }
+    static UG: std::sync::OnceLock<Option<super::ds_lab::UnitigGraph>> = std::sync::OnceLock::new();
+    UG.get_or_init(|| {
+        super::ds_lab::UnitigGraph::build_from_en_corpus(
+            std::path::Path::new("ml/data/curated/en_clean.txt"),
+            1_000_000,
+            512,
+            100_000,
+        )
+        .ok()
+    })
+    .as_ref()
+}
+
+/// 엄격 정규화 볼록 혼합 LM (Σ = 1: IV = (1 - oov) * P_vocab, OOV = oov * P_graph).
 #[inline]
 fn mix_lp(known: f32, key_lp: f32, oov: f32) -> f32 {
-    // 분할 정규화: Z_OOV 실측 균형점 (ln(λ/Z) ≈ -1.5 for KO, -0.7 for EN)
-    if known == f32::NEG_INFINITY {
-        (oov * 5.0).min(0.6).ln() + key_lp
-    } else {
+    if known > f32::NEG_INFINITY {
         (1.0 - oov).ln() + known
+    } else {
+        oov.ln() + key_lp
+    }
+}
+
+/// 구간 길이 분포 P_dur(d | EN, intra): 1~2키 소문자 OOV 영문 과분할만 억제 (대문자 약어·사전 등재 2글자 id/lg/ui/go 등은 보호).
+#[inline]
+fn en_prefix_dur_lp(dec: &V6Decoder, left: &str) -> f32 {
+    let b = left.as_bytes();
+    if b.iter().all(|c| c.is_ascii_digit()) || b.iter().all(|c| c.is_ascii_uppercase()) {
+        return 0.0;
+    }
+    match b.len() {
+        1 => -2.5,
+        2 => {
+            if dec.en_known_logp(&left.to_ascii_lowercase()).is_some() {
+                0.0
+            } else {
+                -1.5
+            }
+        }
+        _ => 0.0,
     }
 }
 
@@ -259,15 +459,39 @@ fn score_ko_seg(
     foreign_left: bool,
     foreign_right: bool,
 ) -> (String, f32, usize) {
-    let non_canon_caps = slice.bytes().filter(|b| b.is_ascii_uppercase() && !b"QWERTOP".contains(b)).count();
-    let has_digit = slice.bytes().any(|b| b.is_ascii_digit());
-    let low_for_key: String = slice
-        .chars()
-        .map(|c| if c.is_ascii_uppercase() && !"QWERTOP".contains(c) { c.to_ascii_lowercase() } else { c })
-        .collect();
-    let (text, viols) = keys_to_hangul(&low_for_key);
-    let broken = viols.len();
-    let key_lp = key5_seg_lp(&dec.ko_lm, low_for_key.as_bytes(), init_ctx, foreign_left, foreign_right);
+    let (text, broken, low_for_key, non_canon_caps, has_digit) = if let Some(read) = dec.reader {
+        let t = read(slice);
+        let b = t.chars().filter(|&c| ('ㄱ'..='ㅣ').contains(&c)).count();
+        let k = crate::hangul::text_to_keys(&t);
+        let has_d = t.chars().any(|c| c.is_ascii_digit());
+        (t, b, k, 0usize, has_d)
+    } else {
+        let non_canon = slice.bytes().filter(|b| b.is_ascii_uppercase() && !b"QWERTOP".contains(b)).count();
+        let has_d = slice.bytes().any(|b| b.is_ascii_digit());
+        let low: String = slice
+            .chars()
+            .map(|c| if c.is_ascii_uppercase() && !"QWERTOP".contains(c) { c.to_ascii_lowercase() } else { c })
+            .collect();
+        let (t, viols) = keys_to_hangul(&low);
+        (t, viols.len(), low, non_canon, has_d)
+    };
+    let mut key_lp = key5_seg_lp(&dec.ko_lm, low_for_key.as_bytes(), init_ctx, foreign_left, foreign_right);
+    if let Some(ug) = dec.ko_unitig.as_deref() {
+        let ulp = ug.score_word(low_for_key.as_bytes());
+        key_lp = logaddexp_f32(0.5f32.ln() + key_lp, 0.5f32.ln() + ulp);
+    } else {
+        let uw = ko_unitig_weight();
+        if uw > 0.0 {
+            if let Some(ug) = ko_unitig() {
+                let ulp = ug.score_word(low_for_key.as_bytes());
+                key_lp = if uw >= 0.999 {
+                    ulp
+                } else {
+                    logaddexp_f32((1.0 - uw).ln() + key_lp, uw.ln() + ulp)
+                };
+            }
+        }
+    }
     if non_canon_caps > 0 || has_digit {
         return (
             text,
@@ -276,18 +500,20 @@ fn score_ko_seg(
         );
     }
     let known = dec.ko_known_logp(&text).unwrap_or(f32::NEG_INFINITY);
-    // 공백 연속 시퀀스 우도비: init_ctx != BOS 일 때 앞 어절 꼬리 3키 + 공백이 다음 어절 시작 3키에 주는 연속 신호
     let seq_ctx_delta = if !foreign_left && init_ctx != Ctx4::bos() {
         let bos_lp = key5_seg_lp(&dec.ko_lm, low_for_key.as_bytes(), Ctx4::bos(), false, foreign_right);
         (key_lp - bos_lp).clamp(-4.0, 4.0)
     } else {
         0.0
     };
-    let mut lm_lp = mix_lp(known + seq_ctx_delta, key_lp, 0.04);
-    // 재정규화 P(w | #_alpha) = (1 - η) P_sw_alpha(w) + η P_known(w) (Σ = 1 엄격 보존, 조사 목록 0줄!)
-    // sw_alpha 외의 사전에 있는 정상 복합명사(소화가스, 번째인지에)는 η=0.25로 살리고, OOV 조각은 η=0.04로 차단
+    let mut lm_lp = mix_lp(known + seq_ctx_delta, key_lp, 0.16);
     if foreign_left && broken == 0 {
-        let eta = if known > f32::NEG_INFINITY { 0.25f32 } else { 0.04f32 };
+        let n_syll = text.chars().count();
+        let eta = if known > f32::NEG_INFINITY {
+            if n_syll >= 2 { 0.15f32 } else { 0.02f32 }
+        } else {
+            0.02f32
+        };
         if let Some(&sw_lp) = sw_alpha.get(&text) {
             let p_sw = (1.0 - eta).ln() + sw_lp;
             let p_base = eta.ln() + lm_lp;
@@ -330,8 +556,41 @@ fn score_en_seg(dec: &V6Decoder, slice: &str, init_ctx: Ctx4, _foreign_left: boo
     if b.iter().all(|c| c.is_ascii_digit()) {
         return -1.5;
     }
+    // 내부 커넥터(_, ., /, -, :)가 있으면 각 식별자 조각을 자연 채점 (수동 +4.0 보너스 제거)
+    if b.iter().any(|&c| is_connector(c)) {
+        let mut sum = 0.0f32;
+        let mut pieces = 0usize;
+        for part in slice.split(|c: char| is_connector(c as u8)) {
+            if part.is_empty() {
+                sum -= 0.5;
+                continue;
+            }
+            if pieces > 0 {
+                sum -= 0.8;
+            }
+            sum += score_en_seg(dec, part, if pieces == 0 { init_ctx } else { Ctx4::bos() }, false, false);
+            pieces += 1;
+        }
+        return sum;
+    }
     let low = slice.to_ascii_lowercase();
-    let key_lp = key5_seg_lp(&dec.en_lm, low.as_bytes(), init_ctx, false, false);
+    let mut key_lp = key5_seg_lp(&dec.en_lm, low.as_bytes(), init_ctx, false, false);
+    if let Some(ug) = dec.en_unitig.as_deref() {
+        let ulp = ug.score_word(low.as_bytes());
+        key_lp = logaddexp_f32(0.5f32.ln() + key_lp, 0.5f32.ln() + ulp);
+    } else {
+        let uw = ko_unitig_weight();
+        if uw > 0.0 {
+            if let Some(ug) = en_unitig() {
+                let ulp = ug.score_word(low.as_bytes());
+                key_lp = if uw >= 0.999 {
+                    ulp
+                } else {
+                    logaddexp_f32((1.0 - uw).ln() + key_lp, uw.ln() + ulp)
+                };
+            }
+        }
+    }
     let known = dec.en_known_logp(&low).unwrap_or(f32::NEG_INFINITY);
     let seq_ctx_delta = if init_ctx != Ctx4::bos() {
         let bos_lp = key5_seg_lp(&dec.en_lm, low.as_bytes(), Ctx4::bos(), false, false);
@@ -340,11 +599,6 @@ fn score_en_seg(dec: &V6Decoder, slice: &str, init_ctx: Ctx4, _foreign_left: boo
         0.0
     };
     let mut whole_lp = mix_lp(known + seq_ctx_delta, key_lp, 0.50);
-    let is_acro = b.len() >= 2 && b.len() <= 8 && b.iter().all(|c| c.is_ascii_uppercase());
-    if is_acro {
-        whole_lp += 4.5;
-    }
-    // 영문 생성 모델 내부 카멜케이스 경계 분할 (doPost, compileSdkVersion, NSFetchedResultsController)
     if b.len() >= 4
         && b.iter().all(|c| c.is_ascii_alphabetic())
         && b.windows(2).any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase())
@@ -356,11 +610,7 @@ fn score_en_seg(dec: &V6Decoder, slice: &str, init_ctx: Ctx4, _foreign_left: boo
                 let pl = p.to_ascii_lowercase();
                 let pk = key5_seg_lp(&dec.en_lm, pl.as_bytes(), Ctx4::bos(), false, false);
                 let pv = dec.en_known_logp(&pl).unwrap_or(f32::NEG_INFINITY);
-                let mut ps = mix_lp(pv, pk, 0.50);
-                if p.len() >= 2 && p.bytes().all(|c| c.is_ascii_uppercase()) {
-                    ps += 2.5;
-                }
-                sum += ps;
+                sum += mix_lp(pv, pk, 0.50);
             }
             if sum > whole_lp {
                 whole_lp = sum;
@@ -630,6 +880,7 @@ pub struct PureHyp {
     pub end_lang: Mode,
     pub is_lit: bool,
     pub is_typo: bool,
+    pub is_trans: bool,
     pub lit_broken: bool,
 }
 
@@ -667,7 +918,7 @@ fn conditional_bigram_delta(dec: &V6Decoder, lang: Mode, prev: Option<(&str, Mod
     let mu = 0.08f32;
     if lang == Mode::English {
         let (l, r) = (pt.to_ascii_lowercase(), cur.to_ascii_lowercase());
-        let pmi = dec.en_vocab.pair(&format!("{l} {r}"));
+        let pmi = dec.merged_pair(dec.en_vocab.pair(&format!("{l} {r}")), &l, &r);
         let counted = pmi.is_some() || dec.en_vocab.contains_key(&format!("{l} "));
         if !counted {
             return 0.0;
@@ -675,17 +926,32 @@ fn conditional_bigram_delta(dec: &V6Decoder, lang: Mode, prev: Option<(&str, Mod
         let ratio = pmi.map_or(0.0, |v| v.clamp(-12.0, 12.0).exp());
         (mu + (1.0 - mu) * ratio).max(1e-5).ln()
     } else {
+        let bridge_bonus = if let Some(bg) = dec.ko_bridge.as_deref() {
+            bg.delta(pt, cur)
+        } else {
+            let bw = ko_bridge_weight();
+            if bw > 0.0 {
+                ko_bridge().map_or(0.0, |bg| bw * bg.delta(pt, cur))
+            } else {
+                0.0
+            }
+        };
         let keys = dec.ko_pair_keys(pt, cur);
         let counted = dec.ko_vocab.contains_key(&format!("{} ", keys[0].1));
-        if !counted {
-            return 0.0;
-        }
         let mut bi_ratio = 0.0f32;
+        let mut any = counted;
         for ((l, stem), wt) in keys.iter().zip([0.35f32, 0.65f32]) {
-            let pmi = dec.ko_vocab.pair(&format!("{l} {stem}"));
+            let corpus = if counted { dec.ko_vocab.pair(&format!("{l} {stem}")) } else { None };
+            let pmi = dec.merged_pair(corpus, l, stem);
+            if pmi.is_some() {
+                any = true;
+            }
             bi_ratio += wt * pmi.map_or(0.0, |v| v.clamp(-12.0, 12.0).exp());
         }
-        (mu + (1.0 - mu) * bi_ratio).max(1e-5).ln()
+        if !any {
+            return bridge_bonus;
+        }
+        (mu + (1.0 - mu) * bi_ratio).max(1e-5).ln() + bridge_bonus
     }
 }
 
@@ -738,6 +1004,7 @@ fn pure_word_hyps_ctx(
             end_lang: mode,
             is_lit: true,
             is_typo: false,
+            is_trans: false,
             lit_broken: false,
         }];
     }
@@ -746,11 +1013,12 @@ fn pure_word_hyps_ctx(
     if raw.bytes().any(is_connector) {
         let mut out = vec![PureHyp {
             text: wrap(raw.to_string()),
-            score: lam_lm * score_en_seg(dec, raw, en_ctx, false, false) + 4.0,
+            score: lam_lm * score_en_seg(dec, raw, en_ctx, false, false),
             start_lang: Mode::English,
             end_lang: Mode::English,
             is_lit: mode == Mode::English,
             is_typo: false,
+            is_trans: false,
             lit_broken: false,
         }];
         let (ko_t, ko_s, ko_b) = score_ko_seg(dec, sw_alpha, raw, ko_ctx, false, false);
@@ -761,6 +1029,7 @@ fn pure_word_hyps_ctx(
             end_lang: Mode::Korean,
             is_lit: mode == Mode::Korean,
             is_typo: false,
+            is_trans: false,
             lit_broken: ko_b > 0,
         });
         if let Some(last_conn) = raw.bytes().rposition(is_connector) {
@@ -787,6 +1056,7 @@ fn pure_word_hyps_ctx(
                             end_lang: Mode::Korean,
                             is_lit: false,
                             is_typo: false,
+                            is_trans: false,
                             lit_broken: false,
                         });
                     }
@@ -808,6 +1078,7 @@ fn pure_word_hyps_ctx(
                 end_lang: Mode::Korean,
                 is_lit: mode == Mode::Korean,
                 is_typo: false,
+                is_trans: false,
                 lit_broken: kb > 0,
             },
             PureHyp {
@@ -817,6 +1088,7 @@ fn pure_word_hyps_ctx(
                 end_lang: Mode::English,
                 is_lit: mode == Mode::English,
                 is_typo: false,
+                is_trans: false,
                 lit_broken: false,
             },
         ];
@@ -929,6 +1201,7 @@ fn pure_word_hyps_ctx(
         end_lang: Mode::Korean,
         is_lit: mode == Mode::Korean,
         is_typo: false,
+        is_trans: false,
         lit_broken: lit_ko_broken > 0,
     });
     add(PureHyp {
@@ -938,6 +1211,7 @@ fn pure_word_hyps_ctx(
         end_lang: Mode::English,
         is_lit: mode == Mode::English,
         is_typo: false,
+        is_trans: false,
         lit_broken: false,
     });
 
@@ -951,6 +1225,7 @@ fn pure_word_hyps_ctx(
                 end_lang: el,
                 is_lit: false,
                 is_typo: false,
+                is_trans: false,
                 lit_broken: lit_ko_broken > 0,
             });
         }
@@ -975,6 +1250,7 @@ fn pure_word_hyps_ctx(
                 end_lang: Mode::Korean,
                 is_lit: false,
                 is_typo: true,
+                is_trans: false,
                 lit_broken: lit_ko_broken > 0,
             });
         }
@@ -996,6 +1272,7 @@ fn pure_word_hyps_ctx(
                     end_lang: Mode::English,
                     is_lit: false,
                     is_typo: true,
+                    is_trans: false,
                     lit_broken: false,
                 });
             }
@@ -1066,9 +1343,12 @@ pub fn pure_decide_sentence(
 
     for i in 0..words.len() {
         let hyps = pure_word_hyps_ctx(dec, ko_ch, en_ch, sw_alpha, words[i], cur_mode, lam_lm, ko_ctx, en_ctx, true);
-        let mode_pen = |start_l: Mode, m: Mode| -> f32 {
+        let mode_pen = |start_l: Mode, end_l: Mode, m: Mode| -> f32 {
             if start_l == m {
                 0.0
+            } else if m == Mode::Korean && start_l == Mode::English && end_l == Mode::Korean {
+                // EN+KO 혼용 어절은 이미 내부 다리 비용(-3.5)을 지불했으므로 공백 이중 과금(-3.4) 방지
+                -1.0
             } else if m == Mode::Korean {
                 sw_space_ko
             } else {
@@ -1087,7 +1367,7 @@ pub fn pure_decide_sentence(
                 } else {
                     0.0
                 };
-                (h.score + bi + mode_pen(h.start_lang, cur_mode)) * inv_t
+                (h.score + bi + mode_pen(h.start_lang, h.end_lang, cur_mode)) * inv_t
             })
             .collect();
 
@@ -1154,14 +1434,14 @@ pub fn pure_decide_sentence(
                 };
                 let mut best_next = f32::NEG_INFINITY;
                 for h2 in &next_hyps {
-                    let tr = mode_pen(h2.start_lang, h1.end_lang);
+                    let tr = mode_pen(h2.start_lang, h2.end_lang, h1.end_lang);
                     let (_, c2, _) = strip_edge_punct(&h2.text);
                     let bi2 = if h2.start_lang == h2.end_lang {
                         lam_lm * conditional_bigram_delta(dec, h2.start_lang, Some((c1, h1.end_lang)), c2)
                     } else {
                         0.0
                     };
-                    let sc = (h1.score + bi1 + mode_pen(h1.start_lang, cur_mode) + tr + h2.score + bi2) * inv_t;
+                    let sc = (h1.score + bi1 + mode_pen(h1.start_lang, h1.end_lang, cur_mode) + tr + h2.score + bi2) * inv_t;
                     if sc > best_next {
                         best_next = sc;
                     }
@@ -1302,30 +1582,77 @@ fn step_single_lane(
             continue;
         }
 
-        match lane {
-            LaneKind::Stay => {}
-            LaneKind::Shift => {
-                if is_ko {
-                    if let Some(flipped) = crate::hangul::shift_pair(obs) {
-                        let mut m = st.clone();
-                        let l = lm.logp(flipped, m.ctx);
-                        m.prev_ctx = m.ctx;
-                        m.ctx = m.ctx.push(flipped);
-                        m.last_lm = l;
-                        m.lm_lp += l;
-                        let mut step_c = 0.0f32;
-                        if let Some(i) = obs_idx {
-                            if pos >= 1 {
-                                if let Some(pi) = key_idx(st.prev_obs_raw as char) {
-                                    step_c += ch.no_trans_lp[pi * NUM_KEYS + i];
-                                }
+        if lane == LaneKind::Shift {
+            if is_ko {
+                let flipped_opt = crate::hangul::shift_pair(obs).or_else(|| {
+                    // 비가시 대문자(예: 밀린 Shift로 눌린 'K')는 소문자('k')로 내리는 전이를 허용
+                    obs.is_ascii_uppercase().then(|| obs.to_ascii_lowercase())
+                });
+                if let Some(flipped) = flipped_opt {
+                    let mut m = st.clone();
+                    let l = lm.logp(flipped, m.ctx);
+                    m.prev_ctx = m.ctx;
+                    m.ctx = m.ctx.push(flipped);
+                    m.last_lm = l;
+                    m.lm_lp += l;
+                    let mut step_c = 0.0f32;
+                    if let Some(i) = obs_idx {
+                        if pos >= 1 {
+                            if let Some(pi) = key_idx(st.prev_obs_raw as char) {
+                                step_c += ch.no_trans_lp[pi * NUM_KEYS + i];
                             }
-                            step_c += ch.stay_lp[i];
                         }
-                        m.chan_lp += step_c;
-                        m.last_chan_step = step_c;
-                        m.step_shift(ch, flipped.is_ascii_uppercase(), obs_sh);
-                        m.keys.push(flipped);
+                        step_c += ch.stay_lp[i];
+                    }
+                    m.chan_lp += step_c;
+                    m.last_chan_step = step_c;
+                    m.step_shift(ch, flipped.is_ascii_uppercase(), obs_sh);
+                    m.keys.push(flipped);
+                    m.prev_obs_raw = obs;
+                    m.edits += 1;
+                    m.last_was_trans = false;
+                    push_best(m);
+                }
+            }
+        }
+        if lane == LaneKind::Trans {
+            if pos >= 1 && !st.last_was_trans && !st.keys.is_empty() {
+                let last = *st.keys.last().unwrap();
+                if last != obs {
+                    if let (Some(ai), Some(bi)) = (obs_idx, key_idx(last as char)) {
+                        let mut m = st.clone();
+                        m.lm_lp -= m.last_lm;
+                        m.chan_lp -= m.last_chan_step;
+                        let l1 = lm.logp(obs, m.prev_ctx);
+                        let c1 = m.prev_ctx.push(obs);
+                        let l2 = lm.logp(last, c1);
+                        m.prev_ctx = c1;
+                        m.ctx = c1.push(last);
+                        m.last_lm = l2;
+                        m.lm_lp += l1 + l2;
+                        m.chan_lp += ch.trans_lp[ai * NUM_KEYS + bi];
+                        m.last_chan_step = 0.0;
+                        let prev_true = m.pend_true;
+                        m.pend_true = obs_sh;
+                        m.step_shift(ch, prev_true, obs_sh);
+                        let len = m.keys.len();
+                        m.keys[len - 1] = obs;
+                        m.keys.push(last);
+                        m.prev_obs_raw = obs;
+                        m.edits += 1;
+                        m.last_was_trans = true;
+                        push_best(m);
+                    }
+                }
+            }
+        }
+        if lane == LaneKind::Dup {
+            if pos >= 1 && obs.is_ascii_alphabetic() && st.prev_obs_raw.eq_ignore_ascii_case(&obs) {
+                let is_ko_slang = is_ko && matches!(obs.to_ascii_lowercase(), b'z' | b'g' | b'b');
+                if !is_ko_slang {
+                    if let Some(i) = obs_idx {
+                        let mut m = st.clone();
+                        m.chan_lp += ch.dup_lp[i];
                         m.prev_obs_raw = obs;
                         m.edits += 1;
                         m.last_was_trans = false;
@@ -1333,53 +1660,8 @@ fn step_single_lane(
                     }
                 }
             }
-            LaneKind::Trans => {
-                if pos >= 1 && !st.last_was_trans && !st.keys.is_empty() {
-                    let last = *st.keys.last().unwrap();
-                    if last != obs {
-                        if let (Some(ai), Some(bi)) = (obs_idx, key_idx(last as char)) {
-                            let mut m = st.clone();
-                            m.lm_lp -= m.last_lm;
-                            m.chan_lp -= m.last_chan_step;
-                            let l1 = lm.logp(obs, m.prev_ctx);
-                            let c1 = m.prev_ctx.push(obs);
-                            let l2 = lm.logp(last, c1);
-                            m.prev_ctx = c1;
-                            m.ctx = c1.push(last);
-                            m.last_lm = l2;
-                            m.lm_lp += l1 + l2;
-                            m.chan_lp += ch.trans_lp[ai * NUM_KEYS + bi];
-                            m.last_chan_step = 0.0;
-                            let prev_true = m.pend_true;
-                            m.pend_true = obs_sh;
-                            m.step_shift(ch, prev_true, obs_sh);
-                            let len = m.keys.len();
-                            m.keys[len - 1] = obs;
-                            m.keys.push(last);
-                            m.prev_obs_raw = obs;
-                            m.edits += 1;
-                            m.last_was_trans = true;
-                            push_best(m);
-                        }
-                    }
-                }
-            }
-            LaneKind::Dup => {
-                if pos >= 1 && obs.is_ascii_alphabetic() && st.prev_obs_raw.eq_ignore_ascii_case(&obs) {
-                    let is_ko_slang = is_ko && matches!(obs.to_ascii_lowercase(), b'z' | b'g' | b'b');
-                    if !is_ko_slang {
-                        if let Some(i) = obs_idx {
-                            let mut m = st.clone();
-                            m.chan_lp += ch.dup_lp[i];
-                            m.prev_obs_raw = obs;
-                            m.edits += 1;
-                            m.last_was_trans = false;
-                            push_best(m);
-                        }
-                    }
-                }
-            }
-            LaneKind::Sub => {
+        }
+        if lane == LaneKind::Sub {
                 if let Some(oi) = obs_idx {
                     for &(ni, slp) in &ch.top_sub[oi] {
                         let nb_ch = if obs_sh { ANSI_KEYS[ni].1 } else { ANSI_KEYS[ni].0 };
@@ -1405,7 +1687,6 @@ fn step_single_lane(
                 }
             }
         }
-    }
 
     let mut lit = None;
     let mut rest = Vec::with_capacity(next.len());
@@ -1425,15 +1706,26 @@ fn step_single_lane(
     states.extend(rest);
 }
 
-/// 키 입력 단위 4-레인 독립 스트리밍 디코더.
+/// 키 입력 단위 4-레인 독립 스트리밍 디코더 설정 (외부 lane_bias 제거 — PureChannel 단일화).
+/// 키 입력 단위 4-레인 순수 3-계층 그래프 디코더 설정:
+/// 모든 그래프 계층 가중치 = 1.0 (튜닝 상수 없음), 전역 보정 온도 `temp` 1개 + 사용자 손실 비율 `alpha_*`만 유지.
+#[derive(Clone, Copy)]
 pub struct KeyStreamConfig {
     pub temp: f32,
-    pub lam_lm: f32,
     pub alpha_sw: f32,
     pub alpha_ty: f32,
     pub alpha_real: f32,
-    /// 4개 채널 독립 기저 로그보정: [Stay=0, Shift, Trans, Dup, Sub]
-    pub lane_bias: [f32; 5],
+}
+
+impl Default for KeyStreamConfig {
+    fn default() -> Self {
+        Self {
+            temp: 1.5,
+            alpha_sw: 7.0,
+            alpha_ty: 4.5,
+            alpha_real: 14.0,
+        }
+    }
 }
 
 struct PendingWord {
@@ -1458,6 +1750,7 @@ pub struct KeyStreamDecoder<'a> {
     en_lanes: [Vec<PureState>; 3],
     committed: String,
     last_act: PureAction,
+    word_acts: Vec<PureAction>,
 }
 
 impl<'a> KeyStreamDecoder<'a> {
@@ -1486,6 +1779,7 @@ impl<'a> KeyStreamDecoder<'a> {
             en_lanes: [lane_init(bos), lane_init(bos), lane_init(bos)],
             committed: String::with_capacity(128),
             last_act: PureAction::Keep,
+            word_acts: Vec::with_capacity(8),
         }
     }
 
@@ -1502,13 +1796,12 @@ impl<'a> KeyStreamDecoder<'a> {
         }
         let pos = self.raw_buf.len();
         self.raw_buf.push(obs);
-        if pos >= 48 || !obs.is_ascii_alphabetic() {
+        if self.dec.reader.is_some() || pos >= 48 || !obs.is_ascii_alphabetic() {
             return;
         }
-        let lam = self.cfg.lam_lm;
-        step_single_lane(&mut self.ko_lanes[1], LaneKind::Shift, pos, obs, &self.dec.ko_lm, self.ko_ch, lam, true, 5);
-        step_single_lane(&mut self.ko_lanes[2], LaneKind::Trans, pos, obs, &self.dec.ko_lm, self.ko_ch, lam, true, 5);
-        step_single_lane(&mut self.ko_lanes[3], LaneKind::Dup, pos, obs, &self.dec.ko_lm, self.ko_ch, lam, true, 3);
+        step_single_lane(&mut self.ko_lanes[1], LaneKind::Shift, pos, obs, &self.dec.ko_lm, self.ko_ch, 1.0, true, 5);
+        step_single_lane(&mut self.ko_lanes[2], LaneKind::Trans, pos, obs, &self.dec.ko_lm, self.ko_ch, 1.0, true, 5);
+        step_single_lane(&mut self.ko_lanes[3], LaneKind::Dup, pos, obs, &self.dec.ko_lm, self.ko_ch, 1.0, true, 3);
     }
 
     fn settle_boundary(&mut self, trailing_space: bool) {
@@ -1521,9 +1814,9 @@ impl<'a> KeyStreamDecoder<'a> {
                 format!("{pre_p}{t}{post_p}")
             }
         };
-        let lam = self.cfg.lam_lm;
+        let lam = 1.0f32;
         let lit_cur = if self.cur_mode == Mode::Korean {
-            wrap(keys_to_hangul(raw).0)
+            wrap(self.dec.reader.map_or_else(|| keys_to_hangul(raw).0, |r| r(raw)))
         } else {
             raw_full.clone()
         };
@@ -1537,7 +1830,7 @@ impl<'a> KeyStreamDecoder<'a> {
             (lit_cur.clone(), 0.0, 0)
         };
 
-        if n == 0 || n > 64 || !raw.bytes().all(|b| b.is_ascii_graphic()) {
+        if n == 0 || n > 64 || !raw.bytes().all(|b| b.is_ascii_graphic()) || raw.bytes().all(|b| b.is_ascii_digit()) {
             hyps.push(PureHyp {
                 text: lit_cur.clone(),
                 score: 0.0,
@@ -1545,17 +1838,19 @@ impl<'a> KeyStreamDecoder<'a> {
                 end_lang: self.cur_mode,
                 is_lit: true,
                 is_typo: false,
+                is_trans: false,
                 lit_broken: false,
             });
         } else if raw.bytes().any(is_connector) {
             let en_sc = score_en_seg(self.dec, raw, self.en_ctx, false, false);
             hyps.push(PureHyp {
                 text: wrap(raw.to_string()),
-                score: lam * en_sc + 4.0,
+                score: lam * en_sc,
                 start_lang: Mode::English,
                 end_lang: Mode::English,
                 is_lit: self.cur_mode == Mode::English,
                 is_typo: false,
+                is_trans: false,
                 lit_broken: false,
             });
             hyps.push(PureHyp {
@@ -1565,6 +1860,7 @@ impl<'a> KeyStreamDecoder<'a> {
                 end_lang: Mode::Korean,
                 is_lit: self.cur_mode == Mode::Korean,
                 is_typo: false,
+                is_trans: false,
                 lit_broken: lit_ko_broken > 0,
             });
             if let Some(last_conn) = raw.bytes().rposition(is_connector) {
@@ -1575,17 +1871,19 @@ impl<'a> KeyStreamDecoder<'a> {
                             continue;
                         }
                         let (rt, rs, rb) = score_ko_seg(self.dec, self.sw_alpha, right, Ctx4::bos(), true, false);
-                        if rb == 0 && self.dec.ko_known_logp(&rt).is_some() {
-                            let left = &raw[..cut];
+                        let left = &raw[..cut];
+                        let prev_digit = left.bytes().last().is_some_and(|b| b.is_ascii_digit());
+                        if rb == 0 && (prev_digit || self.dec.ko_known_logp(&rt).is_some()) {
                             let ls = score_en_seg(self.dec, left, self.en_ctx, false, true);
-                            let pen = if left.bytes().last().is_some_and(|b| b.is_ascii_digit()) { -1.0 } else { -3.5 };
+                            let pen = if prev_digit { -1.0 } else { -3.5 };
                             hyps.push(PureHyp {
                                 text: wrap(format!("{left}{rt}")),
                                 score: lam * (ls + rs) + pen,
-                                start_lang: Mode::English,
+                                start_lang: if prev_digit { self.cur_mode } else { Mode::English },
                                 end_lang: Mode::Korean,
                                 is_lit: false,
                                 is_typo: false,
+                                is_trans: false,
                                 lit_broken: false,
                             });
                         }
@@ -1601,6 +1899,7 @@ impl<'a> KeyStreamDecoder<'a> {
                 end_lang: Mode::Korean,
                 is_lit: self.cur_mode == Mode::Korean,
                 is_typo: false,
+                is_trans: false,
                 lit_broken: lit_ko_broken > 0,
             });
             hyps.push(PureHyp {
@@ -1610,6 +1909,7 @@ impl<'a> KeyStreamDecoder<'a> {
                 end_lang: Mode::English,
                 is_lit: self.cur_mode == Mode::English,
                 is_typo: false,
+                is_trans: false,
                 lit_broken: false,
             });
 
@@ -1641,7 +1941,8 @@ impl<'a> KeyStreamDecoder<'a> {
                         let c_ko = if start == 0 { self.ko_ctx } else { Ctx4::bos() };
                         let (kt, ks, kb) = score_ko_seg(self.dec, self.sw_alpha, slice, c_ko, start > 0, idx < n);
                         let es = score_en_seg(self.dec, slice, if start == 0 { self.en_ctx } else { Ctx4::bos() }, start > 0, idx < n);
-                        if kb == 0 && ks >= es {
+                        let mode_bias = if self.cur_mode == Mode::Korean { 3.5 } else { -3.5 };
+                        if kb == 0 && ks + mode_bias >= es {
                             parts.push(kt);
                             tot_sc += lam * ks + if seg_i > 0 { -1.0 } else { 0.0 };
                             if seg_i == 0 {
@@ -1676,6 +1977,7 @@ impl<'a> KeyStreamDecoder<'a> {
                             end_lang: end_l,
                             is_lit: false,
                             is_typo: false,
+                            is_trans: false,
                             lit_broken: false,
                         });
                     }
@@ -1689,34 +1991,27 @@ impl<'a> KeyStreamDecoder<'a> {
                 for cut in 1..n {
                     let left = &raw[..cut];
                     let right = &raw[cut..];
-                    // 1) EN -> KO
+                    // 1) EN -> KO (사전 하드 필터 제거 — 순수 2-계층 그래프 + P(w|#) 재정규화로 경쟁!)
                     if right.len() >= 2 && !right.bytes().any(|b| b.is_ascii_digit()) {
                         let (rt, rs, rb) = score_ko_seg(self.dec, self.sw_alpha, right, Ctx4::bos(), true, false);
                         if rb == 0 {
                             let prev_all_digits = left.bytes().all(|b| b.is_ascii_digit());
-                            if prev_all_digits || self.sw_alpha.contains_key(&rt) || self.dec.ko_known_logp(&rt).is_some() {
-                                let ls = score_en_seg(self.dec, left, self.en_ctx, false, true);
-                                let pen = if prev_all_digits { -1.0 } else { -3.5 };
-                                let sc = lam * (ls + rs) + pen;
-                                if best_en_ko.as_ref().map_or(true, |b| sc > b.1) {
-                                    best_en_ko = Some((format!("{left}{rt}"), sc));
-                                }
+                            let ls = score_en_seg(self.dec, left, self.en_ctx, false, true);
+                            let pen = if prev_all_digits { -1.0 } else { -3.5 + en_prefix_dur_lp(self.dec, left) };
+                            let sc = lam * (ls + rs) + pen;
+                            if best_en_ko.as_ref().map_or(true, |b| sc > b.1) {
+                                best_en_ko = Some((format!("{left}{rt}"), sc));
                             }
                         }
                     }
-                    // 2) KO -> EN (뒤 조각이 3글자+ 대문자 약어 또는 영어 사전 단어)
+                    // 2) KO -> EN (사전 하드 필터 제거 — 순수 그래프 확률 + 전환 비용 -9.0만으로 경쟁!)
                     if left.len() >= 2 && right.len() >= 3 && !left.bytes().any(|b| b.is_ascii_digit()) {
-                        let rb_en = right.as_bytes();
-                        let en_ok = rb_en.iter().all(|b| b.is_ascii_uppercase())
-                            || self.dec.en_known_logp(&right.to_ascii_lowercase()).is_some();
-                        if en_ok {
-                            let (lt, ls, lb) = score_ko_seg(self.dec, self.sw_alpha, left, self.ko_ctx, false, true);
-                            if lb == 0 && self.dec.ko_known_logp(&lt).is_some() {
-                                let rs = score_en_seg(self.dec, right, Ctx4::bos(), true, false);
-                                let sc = lam * (ls + rs) - 6.5;
-                                if best_ko_en.as_ref().map_or(true, |b| sc > b.1) {
-                                    best_ko_en = Some((format!("{lt}{right}"), sc));
-                                }
+                        let (lt, ls, lb) = score_ko_seg(self.dec, self.sw_alpha, left, self.ko_ctx, false, true);
+                        if lb == 0 {
+                            let rs = score_en_seg(self.dec, right, Ctx4::bos(), true, false);
+                            let sc = lam * (ls + rs) - 10.5;
+                            if best_ko_en.as_ref().map_or(true, |b| sc > b.1) {
+                                best_ko_en = Some((format!("{lt}{right}"), sc));
                             }
                         }
                     }
@@ -1731,6 +2026,7 @@ impl<'a> KeyStreamDecoder<'a> {
                             end_lang: Mode::Korean,
                             is_lit: false,
                             is_typo: false,
+                            is_trans: false,
                             lit_broken: lit_ko_broken > 0,
                         });
                     }
@@ -1745,12 +2041,13 @@ impl<'a> KeyStreamDecoder<'a> {
                             end_lang: Mode::English,
                             is_lit: false,
                             is_typo: false,
+                            is_trans: false,
                             lit_broken: lit_ko_broken > 0,
                         });
                     }
                 }
 
-                // 3) EN -> KO(2~8키 조사/어미: 에서, 에서는, 합니다, 이라고 등) -> EN: O(n) 선형 스캔
+                // 3) EN -> KO(2~8키) -> EN: 사전 하드 필터 제거, 순수 그래프 확률로 O(n) 선형 스캔
                 if n >= 7 {
                     let mut best_eke: Option<(String, f32)> = None;
                     for cut1 in 2..(n - 4) {
@@ -1761,14 +2058,11 @@ impl<'a> KeyStreamDecoder<'a> {
                             }
                             let mid = &raw[cut1..cut2];
                             let right = &raw[cut2..];
-                            let rb_en = right.as_bytes();
-                            let en_ok = rb_en.iter().all(|b| b.is_ascii_uppercase())
-                                || self.dec.en_known_logp(&right.to_ascii_lowercase()).is_some();
-                            if !en_ok || mid.bytes().any(|b| b.is_ascii_digit()) {
+                            if mid.bytes().any(|b| b.is_ascii_digit()) {
                                 continue;
                             }
                             let (mt, ms, mb) = score_ko_seg(self.dec, self.sw_alpha, mid, Ctx4::bos(), true, true);
-                            if mb > 0 || (!self.sw_alpha.contains_key(&mt) && self.dec.ko_known_logp(&mt).is_none()) {
+                            if mb > 0 {
                                 continue;
                             }
                             let left = &raw[..cut1];
@@ -1790,6 +2084,7 @@ impl<'a> KeyStreamDecoder<'a> {
                                 end_lang: Mode::English,
                                 is_lit: false,
                                 is_typo: false,
+                                is_trans: false,
                                 lit_broken: lit_ko_broken > 0,
                             });
                         }
@@ -1798,18 +2093,18 @@ impl<'a> KeyStreamDecoder<'a> {
             }
         }
 
-        let pure_alpha_word = pre_p.is_empty()
+        // push_key가 48타에서 오타 레인을 멈추므로, 49~64타 어절에서 잘린 48타 후보가 원문을 이기는 버그 차단!
+        // 세벌식(`reader.is_some()`)에서는 두벌식 오타 레인을 끄고 언어 전환·혼용만 수행한다.
+        let pure_alpha_word = self.dec.reader.is_none()
+            && pre_p.is_empty()
             && post_p.is_empty()
             && !raw.is_empty()
+            && raw.len() <= 48
             && raw.bytes().all(|b| b.is_ascii_alphabetic());
 
         if pure_alpha_word {
-            // 3개 상시 KO 독립 레인(Shift, Trans, Dup) 합류
-            for &(li, bias) in &[
-                (1usize, self.cfg.lane_bias[1]),
-                (2usize, self.cfg.lane_bias[2]),
-                (3usize, self.cfg.lane_bias[3]),
-            ] {
+            // 3개 상시 KO 독립 레인(Shift, Trans, Dup) 합류 — 외부 bias 0, 순수 PureChannel 확률만 사용
+            for li in [1usize, 2, 3] {
                 for st in &self.ko_lanes[li] {
                     if st.edits == 0 {
                         continue;
@@ -1821,12 +2116,11 @@ impl<'a> KeyStreamDecoder<'a> {
                     if broken > 0 || txt == lit_ko_txt {
                         continue;
                     }
-                    let cand_sc = lam * sc + fin.chan_lp + (fin.edits as f32) * bias;
+                    let cand_sc = lam * sc + fin.chan_lp;
                     let wtxt = wrap(txt);
                     if let Some(cur) = hyps.iter_mut().find(|h| h.text == wtxt) {
-                        if cand_sc > cur.score {
-                            cur.score = cand_sc;
-                        }
+                        cur.score = logaddexp_f32(cur.score, cand_sc);
+                        cur.is_trans &= li == 2;
                     } else {
                         hyps.push(PureHyp {
                             text: wtxt,
@@ -1835,20 +2129,54 @@ impl<'a> KeyStreamDecoder<'a> {
                             end_lang: Mode::Korean,
                             is_lit: false,
                             is_typo: true,
+                            is_trans: li == 2,
                             lit_broken: lit_ko_broken > 0,
                         });
                     }
                 }
             }
 
-            // 이종 2-edit (Dup + Shift / Dup + Trans): 중복 키가 실제로 있었던 경우(<3%)에만 1단 연쇄!
+            // 이종 2-edit (Dup + Shift / Dup + Trans / Trans + Shift)
+            if let Some(tr_best) = self.ko_lanes[2].iter().find(|s| s.edits == 1) {
+                let t_chan = tr_best.chan_lp;
+                let t_keys = tr_best.keys.clone();
+                let mut sub2 = lane_init(self.ko_ctx);
+                for (p, &ob) in t_keys.iter().enumerate() {
+                    step_single_lane(&mut sub2, LaneKind::Shift, p, ob, &self.dec.ko_lm, self.ko_ch, lam, true, 3);
+                }
+                for st in &sub2 {
+                    if st.edits != 1 {
+                        continue;
+                    }
+                    let mut fin = st.clone();
+                    fin.finish_shift(self.ko_ch);
+                    let Ok(ks) = std::str::from_utf8(&fin.keys) else { continue };
+                    let (txt, sc, broken) = score_ko_seg(self.dec, self.sw_alpha, ks, self.ko_ctx, false, false);
+                    if broken > 0 || txt == lit_ko_txt {
+                        continue;
+                    }
+                    let cand_sc = lam * sc + t_chan + fin.chan_lp;
+                    let wtxt = wrap(txt);
+                    if let Some(cur) = hyps.iter_mut().find(|h| h.text == wtxt) {
+                        cur.score = logaddexp_f32(cur.score, cand_sc);
+                    } else {
+                        hyps.push(PureHyp {
+                            text: wtxt,
+                            score: cand_sc,
+                            start_lang: Mode::Korean,
+                            end_lang: Mode::Korean,
+                            is_lit: false,
+                            is_typo: true,
+                            is_trans: true,
+                            lit_broken: lit_ko_broken > 0,
+                        });
+                    }
+                }
+            }
             if let Some(dup_best) = self.ko_lanes[3].iter().find(|s| s.edits == 1) {
-                let d_chan = dup_best.chan_lp + self.cfg.lane_bias[3];
+                let d_chan = dup_best.chan_lp;
                 let d_keys = dup_best.keys.clone();
-                for &(kind, bias) in &[
-                    (LaneKind::Shift, self.cfg.lane_bias[1]),
-                    (LaneKind::Trans, self.cfg.lane_bias[2]),
-                ] {
+                for kind in [LaneKind::Shift, LaneKind::Trans] {
                     let mut sub2 = lane_init(self.ko_ctx);
                     for (p, &ob) in d_keys.iter().enumerate() {
                         step_single_lane(&mut sub2, kind, p, ob, &self.dec.ko_lm, self.ko_ch, lam, true, 3);
@@ -1864,12 +2192,10 @@ impl<'a> KeyStreamDecoder<'a> {
                         if broken > 0 || txt == lit_ko_txt {
                             continue;
                         }
-                        let cand_sc = lam * sc + d_chan + fin.chan_lp + bias;
+                        let cand_sc = lam * sc + d_chan + fin.chan_lp;
                         let wtxt = wrap(txt);
                         if let Some(cur) = hyps.iter_mut().find(|h| h.text == wtxt) {
-                            if cand_sc > cur.score {
-                                cur.score = cand_sc;
-                            }
+                            cur.score = logaddexp_f32(cur.score, cand_sc);
                         } else {
                             hyps.push(PureHyp {
                                 text: wtxt,
@@ -1878,6 +2204,7 @@ impl<'a> KeyStreamDecoder<'a> {
                                 end_lang: Mode::Korean,
                                 is_lit: false,
                                 is_typo: true,
+                                is_trans: false,
                                 lit_broken: lit_ko_broken > 0,
                             });
                         }
@@ -1902,12 +2229,10 @@ impl<'a> KeyStreamDecoder<'a> {
                     if broken > 0 || txt == lit_ko_txt {
                         continue;
                     }
-                    let cand_sc = lam * sc + fin.chan_lp + self.cfg.lane_bias[4];
+                    let cand_sc = lam * sc + fin.chan_lp;
                     let wtxt = wrap(txt);
                     if let Some(cur) = hyps.iter_mut().find(|h| h.text == wtxt) {
-                        if cand_sc > cur.score {
-                            cur.score = cand_sc;
-                        }
+                        cur.score = logaddexp_f32(cur.score, cand_sc);
                     } else {
                         hyps.push(PureHyp {
                             text: wtxt,
@@ -1916,20 +2241,23 @@ impl<'a> KeyStreamDecoder<'a> {
                             end_lang: Mode::Korean,
                             is_lit: false,
                             is_typo: true,
+                            is_trans: false,
                             lit_broken: true,
                         });
                     }
                 }
 
-                // 깨진 자모 자리의 국소 ε-치환 (47×48 치환 행렬의 48번째 열: 1키 누락 복원)
+                // 깨진 자모 자리의 1키 누락 복원 (PureChannel::del_lp, Σ=1 정규화)
                 let (_, viols) = keys_to_hangul(raw);
+                if raw.len() >= 6 {
                 if let Some(&vpos) = viols.first() {
                     const KO_KEYS: &[u8] = b"abcdefghijklmnopqrstuvwxyzQWERTOP";
                     let lo = vpos.saturating_sub(1);
                     let hi = (vpos + 1).min(raw.len());
                     let rb = raw.as_bytes();
                     let mut buf = Vec::with_capacity(rb.len() + 1);
-                    let eps_lp = -7.2f32 + self.cfg.lane_bias[4];
+                    let base_chan = self.ko_lanes[0].first().map_or(0.0, |s| s.chan_lp);
+                    let del_chan = base_chan + self.ko_ch.del_lp - 1.0;
                     for ins_pos in lo..=hi {
                         for &kc in KO_KEYS {
                             buf.clear();
@@ -1941,12 +2269,10 @@ impl<'a> KeyStreamDecoder<'a> {
                             if broken > 0 || txt == lit_ko_txt || self.dec.ko_known_logp(&txt).is_none() {
                                 continue;
                             }
-                            let cand_sc = lam * sc + eps_lp;
+                            let cand_sc = lam * sc + del_chan;
                             let wtxt = wrap(txt);
                             if let Some(cur) = hyps.iter_mut().find(|h| h.text == wtxt) {
-                                if cand_sc > cur.score {
-                                    cur.score = cand_sc;
-                                }
+                                cur.score = logaddexp_f32(cur.score, cand_sc);
                             } else {
                                 hyps.push(PureHyp {
                                     text: wtxt,
@@ -1955,9 +2281,80 @@ impl<'a> KeyStreamDecoder<'a> {
                                     end_lang: Mode::Korean,
                                     is_lit: false,
                                     is_typo: true,
+                                    is_trans: false,
                                     lit_broken: true,
                                 });
                             }
+                        }
+                    }
+                }
+                }
+            } else if self.cur_mode == Mode::Korean
+                && raw.len() >= 7
+                && raw.len() <= 20
+                && raw.bytes().all(|b| b.is_ascii_alphabetic())
+                && self.dec.ko_known_logp(&lit_ko_txt).is_none()
+            {
+                // OOV 비파손 어절(예: "안녀하세요" → "안녕하세요"): Key5Lm 이상 지점 Top-3 × 예측 키 Top-4 1키 누락 복원
+                const KO_KEYS: &[u8] = b"abcdefghijklmnopqrstuvwxyzQWERTOP";
+                let rb = raw.as_bytes();
+                let mut pos_scores: Vec<(usize, f32, Ctx4)> = Vec::with_capacity(rb.len());
+                let mut c = self.ko_ctx;
+                for (i, &b) in rb.iter().enumerate() {
+                    let lp = self.dec.ko_lm.logp(b, c);
+                    if i >= 1 {
+                        pos_scores.push((i, lp, c));
+                    }
+                    c = c.push(b);
+                }
+                pos_scores.push((rb.len(), self.dec.ko_lm.logp(0, c), c));
+                pos_scores.sort_by(|a, b| a.1.total_cmp(&b.1));
+                pos_scores.truncate(3);
+
+                let base_chan = self.ko_lanes[0].first().map_or(0.0, |s| s.chan_lp);
+                let del_chan = base_chan + self.ko_ch.del_lp - 3.5;
+                let mut buf = Vec::with_capacity(rb.len() + 1);
+                for &(ins_pos, _, ctx_at) in &pos_scores {
+                    let mut topk: [(u8, f32); 4] = [(0, f32::NEG_INFINITY); 4];
+                    for &kc in KO_KEYS {
+                        let lp = self.dec.ko_lm.logp(kc, ctx_at);
+                        if lp > topk[3].1 {
+                            topk[3] = (kc, lp);
+                            let mut j = 3;
+                            while j > 0 && topk[j].1 > topk[j - 1].1 {
+                                topk.swap(j, j - 1);
+                                j -= 1;
+                            }
+                        }
+                    }
+                    for &(kc, _) in &topk {
+                        if kc == 0 {
+                            continue;
+                        }
+                        buf.clear();
+                        buf.extend_from_slice(&rb[..ins_pos]);
+                        buf.push(kc);
+                        buf.extend_from_slice(&rb[ins_pos..]);
+                        let Ok(ks) = std::str::from_utf8(&buf) else { continue };
+                        let (txt, sc, broken) = score_ko_seg(self.dec, self.sw_alpha, ks, self.ko_ctx, false, false);
+                        if broken > 0 || txt == lit_ko_txt || self.dec.ko_known_logp(&txt).is_none() {
+                            continue;
+                        }
+                        let cand_sc = lam * sc + del_chan;
+                        let wtxt = wrap(txt);
+                        if let Some(cur) = hyps.iter_mut().find(|h| h.text == wtxt) {
+                            cur.score = logaddexp_f32(cur.score, cand_sc);
+                        } else {
+                            hyps.push(PureHyp {
+                                text: wtxt,
+                                score: cand_sc,
+                                start_lang: Mode::Korean,
+                                end_lang: Mode::Korean,
+                                is_lit: false,
+                                is_typo: true,
+                                is_trans: true, // 비파손 OOV는 alpha_real(14.0)로 엄격 보호
+                                lit_broken: false,
+                            });
                         }
                     }
                 }
@@ -1965,10 +2362,7 @@ impl<'a> KeyStreamDecoder<'a> {
 
             // EN 독립 레인(Trans, Dup) — OOV 소문자 5글자 이상 영문에서만 지연 실행 (한국어 칠 때 0us!)
             if raw.len() >= 5 && raw.bytes().all(|b| b.is_ascii_lowercase()) && self.dec.en_known_logp(raw).is_none() {
-                for &(kind, bias, w) in &[
-                    (LaneKind::Trans, self.cfg.lane_bias[2], 4usize),
-                    (LaneKind::Dup, self.cfg.lane_bias[3], 3usize),
-                ] {
+                for &(kind, w) in &[(LaneKind::Trans, 4usize), (LaneKind::Dup, 3usize)] {
                     let mut elane = lane_init(self.en_ctx);
                     for (p, &ob) in raw.as_bytes().iter().enumerate() {
                         step_single_lane(&mut elane, kind, p, ob, &self.dec.en_lm, self.en_ch, lam, false, w);
@@ -1983,12 +2377,10 @@ impl<'a> KeyStreamDecoder<'a> {
                         if ks == raw || self.dec.en_known_logp(ks).is_none() {
                             continue;
                         }
-                        let cand_sc = lam * score_en_seg(self.dec, ks, self.en_ctx, false, false) + fin.chan_lp + bias;
+                        let cand_sc = lam * score_en_seg(self.dec, ks, self.en_ctx, false, false) + fin.chan_lp;
                         let wtxt = wrap(ks.to_string());
                         if let Some(cur) = hyps.iter_mut().find(|h| h.text == wtxt) {
-                            if cand_sc > cur.score {
-                                cur.score = cand_sc;
-                            }
+                            cur.score = logaddexp_f32(cur.score, cand_sc);
                         } else {
                             hyps.push(PureHyp {
                                 text: wtxt,
@@ -1997,9 +2389,71 @@ impl<'a> KeyStreamDecoder<'a> {
                                 end_lang: Mode::English,
                                 is_lit: false,
                                 is_typo: true,
+                                is_trans: false,
                                 lit_broken: false,
                             });
                         }
+                    }
+                }
+            }
+        }
+
+        // 다국어 팩 (ja.opack / zh.opack): 영문(로마자/병음) 입력 모드에서만 활성화해 한국어 타자 지연 0us 유지
+        if self.cur_mode == Mode::English
+            && pure_alpha_word
+            && raw.len() >= 3
+            && raw.len() <= 32
+            && self.dec.en_known_logp(&raw.to_ascii_lowercase()).is_none()
+        {
+            if let Some(ja) = self.dec.ja_pack() {
+                if self.dec.ja_auto_convert {
+                    if let Some((ja_text, is_exact, q)) = ja.suggest_romaji_scored(raw) {
+                        let sc = -15.5 + (q - 5.0) * 1.35 - (n as f32) * 0.30 - if is_exact { 0.0 } else { 3.0 };
+                        hyps.push(PureHyp {
+                            text: wrap(ja_text),
+                            score: sc,
+                            start_lang: Mode::English,
+                            end_lang: Mode::English,
+                            is_lit: false,
+                            is_typo: false,
+                            is_trans: false,
+                            lit_broken: false,
+                        });
+                    }
+                }
+                if self.dec.ja_en_particle {
+                    if let Some(mixed) = ja.suggest_en_particle(raw, |w| self.dec.en_known_logp(&w.to_ascii_lowercase()).is_some()) {
+                        let sc = -16.0 - (n as f32) * 0.35;
+                        hyps.push(PureHyp {
+                            text: wrap(mixed),
+                            score: sc,
+                            start_lang: Mode::English,
+                            end_lang: Mode::English,
+                            is_lit: false,
+                            is_typo: false,
+                            is_trans: false,
+                            lit_broken: false,
+                        });
+                    }
+                }
+            }
+            if let Some(zh) = self.dec.zh_pack() {
+                if self.dec.zh_auto_convert {
+                    let cand = zh
+                        .suggest_pinyin_scored(raw)
+                        .or_else(|| zh.suggest_pinyin_proximity(raw));
+                    if let Some((zh_text, is_exact, zsc)) = cand {
+                        let sc = -16.0 + (zsc - 4.5) * 1.80 - (n as f32) * 0.30 - if is_exact { 0.0 } else { 3.0 };
+                        hyps.push(PureHyp {
+                            text: wrap(zh_text),
+                            score: sc,
+                            start_lang: Mode::English,
+                            end_lang: Mode::English,
+                            is_lit: false,
+                            is_typo: false,
+                            is_trans: false,
+                            lit_broken: false,
+                        });
                     }
                 }
             }
@@ -2010,9 +2464,9 @@ impl<'a> KeyStreamDecoder<'a> {
             self.commit_word(&pend.hyps, &pend.lit_cur, Some(&hyps), pend.trailing_space);
         }
 
-        // 3) 현재 어절 결정 (무차별 경계 주변이면 다음 키까지 1칸 보류!)
+        // 3) 현재 어절 결정 (무차별 경계 주변이면 다음 어절 BridgeGraph/Ctx4까지 1칸 보류!)
         let (margin, _, _, _, _) = self.eval_word_decision(&hyps, &lit_cur, None);
-        if trailing_space && margin > -2.0 && margin <= 0.4 {
+        if trailing_space && margin > -2.4 && margin <= 0.7 {
             self.pending = Some(PendingWord { hyps, lit_cur, trailing_space });
             self.raw_buf.clear();
             for lane in &mut self.ko_lanes {
@@ -2040,13 +2494,16 @@ impl<'a> KeyStreamDecoder<'a> {
         lit_cur: &str,
         next_hyps: Option<&[PureHyp]>,
     ) -> (f32, usize, f32, f32, f32) {
-        let lam = self.cfg.lam_lm;
+        let lam = 1.0f32;
         let inv_t = 1.0 / self.cfg.temp.max(0.1);
-        let sw_space_ko = -4.2f32;
-        let sw_space_en = -3.2f32;
-        let mode_pen = |start_l: Mode, m: Mode| -> f32 {
+        let sw_space_ko = -3.8f32;
+        let sw_space_en = -3.0f32;
+        let mode_pen = |start_l: Mode, end_l: Mode, m: Mode| -> f32 {
             if start_l == m {
                 0.0
+            } else if m == Mode::Korean && start_l == Mode::English && end_l == Mode::Korean {
+                // EN+KO 혼용 어절은 이미 내부 다리 비용(-3.5)을 지불했으므로 공백 이중 과금(-3.4) 방지
+                -1.0
             } else if m == Mode::Korean {
                 sw_space_ko
             } else {
@@ -2059,25 +2516,56 @@ impl<'a> KeyStreamDecoder<'a> {
                 .map(|h1| {
                     let (_, c1, _) = strip_edge_punct(&h1.text);
                     let bi1 = if h1.start_lang == h1.end_lang {
-                        lam * conditional_bigram_delta(self.dec, h1.start_lang, prev_ref, c1)
+                        conditional_bigram_delta(self.dec, h1.start_lang, prev_ref, c1)
                     } else {
                         0.0
                     };
-                    let mut best_next = f32::NEG_INFINITY;
+                    // 보류 해제 시: h1의 끝 3키 + ' '가 다음 어절 h2의 첫 3키를 예측하는 정방향 5-gram 연결!
+                    let k1_keys = if h1.end_lang == Mode::Korean {
+                        crate::hangul::text_to_keys(c1)
+                    } else {
+                        c1.to_ascii_lowercase()
+                    };
+                    let mut marg_next = f32::NEG_INFINITY;
                     for h2 in nh {
-                        let tr = mode_pen(h2.start_lang, h1.end_lang);
+                        let tr = mode_pen(h2.start_lang, h2.end_lang, h1.end_lang);
                         let (_, c2, _) = strip_edge_punct(&h2.text);
                         let bi2 = if h2.start_lang == h2.end_lang {
-                            lam * conditional_bigram_delta(self.dec, h2.start_lang, Some((c1, h1.end_lang)), c2)
+                            conditional_bigram_delta(self.dec, h2.start_lang, Some((c1, h1.end_lang)), c2)
                         } else {
                             0.0
                         };
-                        let sc = (h1.score + bi1 + mode_pen(h1.start_lang, self.cur_mode) + tr + h2.score + bi2) * inv_t;
-                        if sc > best_next {
-                            best_next = sc;
+                        let mut cont_k5 = 0.0f32;
+                        if h1.end_lang == h2.start_lang && !k1_keys.is_empty() && k1_keys.is_ascii() {
+                            let (lm, k2_keys) = if h2.start_lang == Mode::Korean {
+                                (&self.dec.ko_lm, crate::hangul::text_to_keys(c2))
+                            } else {
+                                (&self.dec.en_lm, c2.to_ascii_lowercase())
+                            };
+                            if !k2_keys.is_empty() && k2_keys.is_ascii() {
+                                let mut c_cont = ctx_after_keys(k1_keys.as_bytes());
+                                let mut c_bos = Ctx4::bos();
+                                let mut d = 0.0f32;
+                                for &b in k2_keys.as_bytes().iter().take(3) {
+                                    d += lm.logp(b, c_cont) - lm.logp(b, c_bos);
+                                    c_cont = c_cont.push(b);
+                                    c_bos = c_bos.push(b);
+                                }
+                                let uw = ko_unitig_weight();
+                                if uw > 0.0 {
+                                    let ug_opt = if h2.start_lang == Mode::Korean { ko_unitig() } else { en_unitig() };
+                                    if let Some(ug) = ug_opt {
+                                        let ud = ug.cross_space_delta(k1_keys.as_bytes(), k2_keys.as_bytes());
+                                        d = (1.0 - uw) * d + uw * ud;
+                                    }
+                                }
+                                cont_k5 = lam * d.clamp(-4.0, 4.0);
+                            }
                         }
+                        let sc = (h1.score + bi1 + mode_pen(h1.start_lang, h1.end_lang, self.cur_mode) + tr + h2.score + bi2 + cont_k5) * inv_t;
+                        marg_next = logaddexp_f32(marg_next, sc);
                     }
-                    best_next
+                    marg_next
                 })
                 .collect()
         } else {
@@ -2085,11 +2573,11 @@ impl<'a> KeyStreamDecoder<'a> {
                 .map(|h| {
                     let (_, c_txt, _) = strip_edge_punct(&h.text);
                     let bi = if h.start_lang == h.end_lang {
-                        lam * conditional_bigram_delta(self.dec, h.start_lang, prev_ref, c_txt)
+                        conditional_bigram_delta(self.dec, h.start_lang, prev_ref, c_txt)
                     } else {
                         0.0
                     };
-                    (h.score + bi + mode_pen(h.start_lang, self.cur_mode)) * inv_t
+                    (h.score + bi + mode_pen(h.start_lang, h.end_lang, self.cur_mode)) * inv_t
                 })
                 .collect()
         };
@@ -2112,9 +2600,15 @@ impl<'a> KeyStreamDecoder<'a> {
         let best_p = best_p.max(0.0);
         let p_other = (1.0 - p_lit - best_p).max(0.0);
         let chosen = &hyps[best_idx];
+        let lit_clean = !chosen.lit_broken
+            && if self.cur_mode == Mode::Korean {
+                self.dec.ko_known_logp(strip_edge_punct(lit_cur).1).is_some()
+            } else {
+                self.dec.en_known_logp(&strip_edge_punct(lit_cur).1.to_ascii_lowercase()).is_some()
+            };
         let (alpha, b_err) = if !chosen.is_typo {
             (self.cfg.alpha_sw, 0.5f32)
-        } else if chosen.lit_broken {
+        } else if !lit_clean && (chosen.lit_broken || !chosen.is_trans) {
             (self.cfg.alpha_ty, 1.2f32)
         } else {
             (self.cfg.alpha_real, 1.2f32)
@@ -2127,20 +2621,27 @@ impl<'a> KeyStreamDecoder<'a> {
     fn commit_word(&mut self, hyps: &[PureHyp], lit_cur: &str, next_hyps: Option<&[PureHyp]>, trailing_space: bool) {
         let (_, best_idx, best_p, p_lit, p_other) = self.eval_word_decision(hyps, lit_cur, next_hyps);
         let chosen = &hyps[best_idx];
+        let lit_clean = !chosen.lit_broken
+            && if self.cur_mode == Mode::Korean {
+                self.dec.ko_known_logp(strip_edge_punct(lit_cur).1).is_some()
+            } else {
+                self.dec.en_known_logp(&strip_edge_punct(lit_cur).1.to_ascii_lowercase()).is_some()
+            };
         let (alpha, b_err, act) = if !chosen.is_typo {
             (self.cfg.alpha_sw, 0.5f32, PureAction::Switch)
-        } else if chosen.lit_broken {
+        } else if !lit_clean && (chosen.lit_broken || !chosen.is_trans) {
             (self.cfg.alpha_ty, 1.2f32, PureAction::TypoBroken)
         } else {
             (self.cfg.alpha_real, 1.2f32, PureAction::TypoReal)
         };
 
-        let (final_txt, end_lang) = if best_p > alpha * p_lit + b_err * p_other {
+        let (final_txt, end_lang, word_act) = if best_p > alpha * p_lit + b_err * p_other {
             self.last_act = act;
-            (chosen.text.clone(), chosen.end_lang)
+            (chosen.text.clone(), chosen.end_lang, act)
         } else {
-            (lit_cur.to_string(), self.cur_mode)
+            (lit_cur.to_string(), self.cur_mode, PureAction::Keep)
         };
+        self.word_acts.push(word_act);
 
         // 출력 확정 + 공백 연속 문맥(Ctx4) 동기화 (리셋 없음!)
         self.committed.push_str(&final_txt);
@@ -2167,14 +2668,19 @@ impl<'a> KeyStreamDecoder<'a> {
         }
     }
 
-    pub fn finish(mut self) -> (String, PureAction) {
+    pub fn finish_with_acts(mut self) -> (String, PureAction, Vec<PureAction>) {
         if !self.raw_buf.is_empty() {
             self.settle_boundary(false);
         }
         if let Some(pend) = self.pending.take() {
             self.commit_word(&pend.hyps, &pend.lit_cur, None, pend.trailing_space);
         }
-        (self.committed, self.last_act)
+        (self.committed, self.last_act, self.word_acts)
+    }
+
+    pub fn finish(self) -> (String, PureAction) {
+        let (s, a, _) = self.finish_with_acts();
+        (s, a)
     }
 }
 
@@ -2193,4 +2699,248 @@ pub fn pure_decode_key_stream(
         eng.push_key(b);
     }
     eng.finish()
+}
+
+impl V6Decoder {
+    fn sync_prev_context(&self, eng: &mut KeyStreamDecoder<'_>, ctx: &crate::AdvisorContext) {
+        if let Some(pw) = ctx.prev_words.last() {
+            let (_, c_txt, post_c) = strip_edge_punct(&pw.text);
+            eng.prev_word = Some((c_txt.to_string(), pw.mode));
+            if !post_c.bytes().any(|b| matches!(b, b'.' | b'!' | b'?')) && !c_txt.is_empty() {
+                if pw.mode == Mode::Korean {
+                    let k = crate::hangul::text_to_keys(c_txt);
+                    if !k.is_empty() && k.is_ascii() {
+                        eng.ko_ctx = ctx_after_keys(k.as_bytes());
+                    }
+                    eng.en_ctx = Ctx4::bos().push(b'#').push(b' ');
+                } else {
+                    eng.ko_ctx = Ctx4::bos().push(b'#').push(b' ');
+                    eng.en_ctx = ctx_after_keys(c_txt.to_ascii_lowercase().as_bytes());
+                }
+            }
+        }
+    }
+
+    /// 랭팩에 내장된 `ko_pure_ch` / `en_pure_ch` / `ko_sw_alpha`를 사용해 `DecodeMode::PureGraph`로
+    /// `OrotEngine`의 `decide` 인터페이스를 직접 처리한다 (`BayesMbr`와 1:1 스왑 가능!).
+    pub fn pure_graph_decide(&self, words: &[&str], ctx: &crate::AdvisorContext) -> Vec<Option<crate::Suggestion>> {
+        use crate::{ScoreBreakdown, Suggestion, SuggestionReason};
+        if words.is_empty() {
+            return Vec::new();
+        }
+        // 한 글자 단독 어절 보호 (현행 BayesMbr과 동일: 두벌식에 없는 대문자 'I'만 예외)
+        if words.len() == 1 && words[0].len() == 1 && (words[0] != "I" || self.reader.is_some()) {
+            return vec![None];
+        }
+        let default_ko_ch;
+        let ko_ch = match self.ko_pure_ch.as_deref() {
+            Some(c) => c,
+            None => {
+                default_ko_ch = PureChannel::korean_prior();
+                &default_ko_ch
+            }
+        };
+        let default_en_ch;
+        let en_ch = match self.en_pure_ch.as_deref() {
+            Some(c) => c,
+            None => {
+                default_en_ch = PureChannel::english_prior();
+                &default_en_ch
+            }
+        };
+        let empty_sw = FastMap::default();
+        let sw_alpha = self.ko_sw_alpha.as_deref().unwrap_or(&empty_sw);
+        let cfg = KeyStreamConfig::default();
+
+        let mut eng = KeyStreamDecoder::new(self, ko_ch, en_ch, sw_alpha, ctx.mode, cfg);
+        self.sync_prev_context(&mut eng, ctx);
+
+        let joined = words.join(" ");
+        for &b in joined.as_bytes() {
+            eng.push_key(b);
+        }
+        let (decoded, _, word_acts) = eng.finish_with_acts();
+        let out_ws: Vec<&str> = decoded.split(' ').collect();
+        if out_ws.len() != words.len() {
+            return vec![None; words.len()];
+        }
+
+        words
+            .iter()
+            .zip(out_ws.iter())
+            .enumerate()
+            .map(|(i, (&raw, &pred))| {
+                let lit = if ctx.mode == Mode::Korean {
+                    self.reader.map_or_else(|| keys_to_hangul(raw).0, |r| r(raw))
+                } else {
+                    raw.to_string()
+                };
+                if pred == lit || self.is_bare_symbols(raw) || self.is_guarded(raw, ctx.mode) {
+                    return None;
+                }
+                let has_ko = pred.chars().any(|c| ('가'..='힣').contains(&c));
+                let has_en = pred.chars().any(|c| c.is_ascii_alphabetic());
+                let has_cjk_non_ko = pred.chars().any(|c| {
+                    ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+                });
+                let end_mode = if has_cjk_non_ko && !has_ko {
+                    Mode::English
+                } else if has_ko && !has_en {
+                    Mode::Korean
+                } else if !has_ko && has_en {
+                    Mode::English
+                } else {
+                    pred.chars()
+                        .rev()
+                        .find(|c| ('가'..='힣').contains(c) || c.is_ascii_alphabetic())
+                        .map_or(ctx.mode, |c| if ('가'..='힣').contains(&c) { Mode::Korean } else { Mode::English })
+                };
+                if ctx.manual_switch && i == 0 && !(has_ko && has_en) && end_mode != ctx.mode {
+                    return None;
+                }
+                let wact = word_acts.get(i).copied().unwrap_or(PureAction::Keep);
+                let reason = if has_ko && has_en {
+                    SuggestionReason::MixedLang
+                } else if matches!(wact, PureAction::TypoBroken | PureAction::TypoReal) && end_mode == ctx.mode {
+                    SuggestionReason::TypoCorrection
+                } else {
+                    SuggestionReason::AutoLangSwitch
+                };
+                Some(Suggestion {
+                    text: pred.to_string(),
+                    mode: end_mode,
+                    reason,
+                    score: 1.0,
+                    breakdown: ScoreBreakdown { detail: "OrotPureGraph(3-layer)".to_string(), ..Default::default() },
+                })
+            })
+            .collect()
+    }
+
+    pub fn pure_graph_is_ambiguous(&self, words: &[&str], ctx: &crate::AdvisorContext) -> bool {
+        let Some(&last) = words.last() else { return false };
+        if self.is_guarded(last, ctx.mode) || self.is_bare_symbols(last) || last.len() > 48 {
+            return false;
+        }
+        // 1글자 영문 알파벳(예: "a", "A")은 단독으로 언어 판정이 불가하므로 다음 어절을 보고 결정하도록 보류
+        if last.len() == 1 && last.as_bytes()[0].is_ascii_alphabetic() {
+            return true;
+        }
+        // 빠른 조기 탈출: 4키 이상이고 현재 모드 사전에 이미 등재된 명확한 정상 어절은 보류 불필요 (2중 디코딩 방지!)
+        if last.len() >= 4 && last.bytes().all(|b| b.is_ascii_alphabetic()) {
+            if ctx.mode == Mode::Korean {
+                let (ko, ok) = if let Some(read) = self.reader {
+                    let t = read(last);
+                    let broken = t.chars().any(|c| ('ㄱ'..='ㅣ').contains(&c));
+                    (t, !broken)
+                } else {
+                    let (t, viols) = keys_to_hangul(last);
+                    (t, viols.is_empty())
+                };
+                if ok && self.ko_known_logp(&ko).is_some() {
+                    return false;
+                }
+            } else if self.en_known_logp(&last.to_ascii_lowercase()).is_some() {
+                return false;
+            }
+        }
+        let default_ko_ch;
+        let ko_ch = match self.ko_pure_ch.as_deref() {
+            Some(c) => c,
+            None => {
+                default_ko_ch = PureChannel::korean_prior();
+                &default_ko_ch
+            }
+        };
+        let default_en_ch;
+        let en_ch = match self.en_pure_ch.as_deref() {
+            Some(c) => c,
+            None => {
+                default_en_ch = PureChannel::english_prior();
+                &default_en_ch
+            }
+        };
+        let empty_sw = FastMap::default();
+        let sw_alpha = self.ko_sw_alpha.as_deref().unwrap_or(&empty_sw);
+        let mut eng = KeyStreamDecoder::new(self, ko_ch, en_ch, sw_alpha, ctx.mode, KeyStreamConfig::default());
+        self.sync_prev_context(&mut eng, ctx);
+        for &b in last.as_bytes() {
+            eng.push_key(b);
+        }
+        eng.push_key(b' ');
+        eng.pending.is_some()
+    }
+
+    /// 타건 중(EOS 없음, 끝자리 미완성 자모 1개 허용) 순수 누적 키 로그우도로
+    /// 현재 모드 반대 언어일 사후확률 `P(opp | x_1..t)`를 계산한다 (O(t), 힙 할당 0).
+    pub fn stream_prefix_opp_prob(&self, prefix: &str, cur_mode: Mode) -> f32 {
+        let b = prefix.as_bytes();
+        if b.is_empty() {
+            return 0.0;
+        }
+        let mut ko_ctx = Ctx4::bos();
+        let mut ko_lp = 0.0f32;
+        let mut non_canon_caps = 0usize;
+        for &c in b {
+            let low = if c.is_ascii_uppercase() && !b"QWERTOP".contains(&c) {
+                non_canon_caps += 1;
+                c.to_ascii_lowercase()
+            } else {
+                c
+            };
+            ko_lp += self.ko_lm.logp(low, ko_ctx);
+            ko_ctx = ko_ctx.push(low);
+        }
+        // 마지막 1키는 아직 조합 중인 초성/받침일 수 있으므로, 그 이전의 내부 깨진 자모만 페널티
+        let (_, viols) = keys_to_hangul(prefix);
+        let inner_broken = viols.iter().filter(|&&pos| pos + 1 < b.len()).count();
+        ko_lp -= 10.0 * inner_broken as f32 + 12.0 * non_canon_caps as f32;
+
+        let mut en_ctx = Ctx4::bos();
+        let mut en_lp = 0.0f32;
+        for &c in b {
+            let low = c.to_ascii_lowercase();
+            en_lp += self.en_lm.logp(low, en_ctx);
+            en_ctx = en_ctx.push(low);
+        }
+
+        let (stay_lp, opp_lp) = if cur_mode == Mode::Korean {
+            (ko_lp, en_lp - 3.4)
+        } else {
+            (en_lp, ko_lp - 3.4)
+        };
+        let diff = (opp_lp - stay_lp) / 1.5;
+        1.0 / (1.0 + (-diff).exp())
+    }
+
+    /// 두 한글 어절 사이 잘못 들어간 스페이스(`감 사합니다` → `감사합니다`)를
+    /// 3-계층 사전 확률 비교로 안전하게 병합 판정한다 (둘 중 하나가 OOV/깨진 자모이고 합본이 압도적 IV일 때만).
+    pub fn pure_graph_merge_stray_space(&self, w0: &str, w1: &str) -> Option<String> {
+        if self.decode_mode != super::DecodeMode::PureGraph || self.reader.is_some() {
+            return None;
+        }
+        if w0.is_empty() || w1.is_empty() || w0.len() + w1.len() > 32 {
+            return None;
+        }
+        if !w0.bytes().all(|b| b.is_ascii_alphabetic()) || !w1.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return None;
+        }
+        let (t0, v0) = keys_to_hangul(w0);
+        let (t1, v1) = keys_to_hangul(w1);
+        let merged_keys = format!("{w0}{w1}");
+        let (tm, vm) = keys_to_hangul(&merged_keys);
+        if !vm.is_empty() {
+            return None;
+        }
+        let m_lp = self.ko_known_logp(&tm)?;
+        let lp0 = if v0.is_empty() { self.ko_known_logp(&t0) } else { None };
+        let lp1 = if v1.is_empty() { self.ko_known_logp(&t1) } else { None };
+        if lp0.is_none() || lp1.is_none() {
+            let sep_sc = lp0.unwrap_or(-16.0) + lp1.unwrap_or(-16.0);
+            if m_lp > sep_sc + 8.0 {
+                return Some(tm);
+            }
+        }
+        None
+    }
 }

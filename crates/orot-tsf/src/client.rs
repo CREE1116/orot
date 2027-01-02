@@ -102,6 +102,25 @@ impl Advisor for RemoteAdvisor {
         self.active()
     }
 
+    fn on_key(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
+        if !self.opts.auto()
+            || (self.opts.excluded && ctx.mode == Mode::English)
+            || ctx.manual_switch
+            || ctx.app_profile == AppProfile::Terminal
+            || ctx.keys.len() < 4
+            || ctx.keys.len() > 24
+        {
+            return None;
+        }
+        self.ask(&Request::OnKey {
+            keys: ctx.keys.to_vec(),
+            mode: ctx.mode,
+            manual_switch: ctx.manual_switch,
+            profile: ctx.app_profile,
+        })?
+        .suggestion
+    }
+
     fn on_word_end(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
         if self.opts.excluded && ctx.mode == Mode::English {
             return None;

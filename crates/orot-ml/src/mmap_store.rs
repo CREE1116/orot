@@ -334,6 +334,68 @@ impl GramTable {
         }
         Some((count, total, (rows.len() / 2) as f32))
     }
+
+    /// Modified Kneser-Ney (MKN) 조회: `(count, total, d_sum)` 반환.
+    /// 기존 `GramTable` 바이너리 포맷 그대로(0 B 추가), 루프 1회전으로 3-discount 합계
+    /// `D1*N1 + D2*N2 + D3+*N3+`를 계산해 Σ P_MKN(w|h) = 1.0을 엄격히 보존한다.
+    #[inline]
+    pub fn get_mkn(&self, (mut lo, end): (usize, usize), far: u32, sym: u32) -> Option<(f32, f32, f32)> {
+        const D1: f32 = 0.75;
+        const D2: f32 = 1.00;
+        const D3: f32 = 1.25;
+        let data = &self.buf.as_slice()[..self.at[3]];
+        let (mut hi, low) = (end.min(lo + far as usize + 1), far as usize);
+        let entry = |i: usize| u32_at(data, self.at[1] + i * 4);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if entry(mid) >> 20 < low { lo = mid + 1 } else { hi = mid }
+        }
+        if lo >= end || entry(lo) >> 20 != low {
+            return None;
+        }
+        let row = |i: usize| self.at[2] + (i & 0xF_FFFF) * 2;
+        let rows = data.get(row(entry(lo))..row(entry(lo + 1)))?;
+        let (mut count, mut total, mut d_sum) = (0.0f32, 0.0f32, 0.0f32);
+        for r in rows.chunks_exact(2) {
+            let r = u16::from_le_bytes([r[0], r[1]]) as u32;
+            let n = unpack_pos_f32(r & 0x3FF, GRAM_MANT);
+            total += n;
+            let d = if n < 1.5 { D1.min(n) } else if n < 2.5 { D2.min(n) } else { D3.min(n) };
+            d_sum += d;
+            if r >> 10 == sym {
+                count = n;
+            }
+        }
+        Some((count, total, d_sum))
+    }
+
+    /// 저장된 모든 `(packed_gram_u32, count_f32)` 항목을 복원한다 (엔트로피 프루닝용).
+    pub fn to_vec(&self) -> Vec<(u32, f32)> {
+        let data = &self.buf.as_slice()[..self.at[3]];
+        let mut out = Vec::new();
+        for near in 0..GRAM_BUCKETS {
+            let lo = u32_at(data, self.at[0] + near * 4);
+            let hi = u32_at(data, self.at[0] + (near + 1) * 4);
+            for idx in lo..hi {
+                let e = u32_at(data, self.at[1] + idx * 4);
+                let e_next = u32_at(data, self.at[1] + (idx + 1) * 4);
+                let far = (e >> 20) as u32;
+                let r_lo = self.at[2] + (e & 0xF_FFFF) * 2;
+                let r_hi = self.at[2] + (e_next & 0xF_FFFF) * 2;
+                if r_hi > data.len() || r_lo > r_hi {
+                    continue;
+                }
+                for r in data[r_lo..r_hi].chunks_exact(2) {
+                    let raw = u16::from_le_bytes([r[0], r[1]]) as u32;
+                    let sym = raw >> 10;
+                    let n = unpack_pos_f32(raw & 0x3FF, GRAM_MANT);
+                    let g = (far << 18) | ((near as u32) << 6) | sym;
+                    out.push((g, n));
+                }
+            }
+        }
+        out
+    }
 }
 
 /// 낱말과 앞말 짝의 로그 확률. 해시 앞자리로 구간을 찾고, 구간(평균 여덟 줄 아래)에서 다음 22비트를 견준다.

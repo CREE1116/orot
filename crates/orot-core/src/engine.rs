@@ -467,6 +467,11 @@ impl<A: Advisor> OrotEngine<A> {
         if event == KeyEvent::LangSwitch {
             self.mode = shown_mode; // 사용자는 지금 보이는 모드를 뒤집으려는 것이다
         }
+        let pre_space_keys = if event == KeyEvent::Space && !idle_held && !self.held.is_empty() {
+            Some(self.raw_keys.clone())
+        } else {
+            None
+        };
         let (label, mut out) = match event {
             KeyEvent::Letter(ks) => ("letter", self.handle_letter(ks)),
             KeyEvent::Space => ("space", self.handle_space()),
@@ -489,7 +494,31 @@ impl<A: Advisor> OrotEngine<A> {
             out.consume_key |= matches!(event, KeyEvent::Space | KeyEvent::Punct(_) | KeyEvent::Tab);
             out.commit = Some(text);
         } else if !self.held.is_empty() && (out.commit.is_some() || (idle_held && !self.word_active())) {
-            out.commit = self.release_held(out.commit.take());
+            // 슬라이딩 꼬리 확정(Rolling Tail): 스페이스에서 앞 어절(`held`)만 확정해 내보내고,
+            // 방금 끝난 어절(`last_word`)을 새 꼬리(`held[0]`)로 유지한다.
+            let rolled = if event == KeyEvent::Space
+                && self.app_profile == AppProfile::Normal
+                && self.advisor.prefers_rolling_tail()
+            {
+                if let Some(w_keys) = pre_space_keys.filter(|k| !k.is_empty() && k.len() <= 24) {
+                    if let Some(w_word) = self.last_word.take() {
+                        let old_held = self.held_text();
+                        self.held.clear();
+                        self.held.push((w_keys, w_word));
+                        out.commit = Some(old_held);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if !rolled {
+                out.commit = self.release_held(out.commit.take());
+            }
         }
         if !self.held.is_empty() {
             out.preedit = self.current_preedit();
@@ -547,8 +576,24 @@ impl<A: Advisor> OrotEngine<A> {
             return None;
         }
         let (ref w0_keys, ref w0_word) = self.held[0];
-        if w0_word.mode != Mode::Korean || !Self::has_dangling_ko_jamo(&w0_word.text) {
+        if w0_word.mode != Mode::Korean {
             return None;
+        }
+        // Case C: 완성 음절 뒤 잘못 들어간 스페이스 (`감 사합니다` -> `감사합니다`, `안 녕하세요` -> `안녕하세요`)
+        if !Self::has_dangling_ko_jamo(&w0_word.text) {
+            let merged_text = self.advisor.merge_stray_space(w0_keys, &self.raw_keys)?;
+            let mut merged_keys = Vec::with_capacity(w0_keys.len() + self.raw_keys.len());
+            merged_keys.extend_from_slice(w0_keys);
+            merged_keys.extend_from_slice(&self.raw_keys);
+            self.held.clear();
+            self.prev_words.pop_back();
+            self.raw_keys = merged_keys;
+            return Some(Suggestion {
+                text: merged_text,
+                mode: Mode::Korean,
+                reason: SuggestionReason::TypoCorrection,
+                score: 1.0,
+            });
         }
         let w1_text = self.word_preedit();
         let mut merged_keys = Vec::with_capacity(w0_keys.len() + self.raw_keys.len());
@@ -770,6 +815,7 @@ impl<A: Advisor> OrotEngine<A> {
         }
 
         // 중간 판단(on_key) 조회 (`after_connector` 뒤에서는 언어 전환 없이 끝에서만 조사를 살핀다)
+        let before_mode = self.mode;
         if !self.after_connector {
             if let Some(suggestion) = self.query_advisor(false) {
                 self.apply_suggestion(suggestion);
@@ -781,7 +827,7 @@ impl<A: Advisor> OrotEngine<A> {
             preedit: self.word_preedit(),
             mode: self.mode,
             consume_key: true,
-            sync_mode_icon: false,
+            sync_mode_icon: self.mode != before_mode,
         }
     }
 

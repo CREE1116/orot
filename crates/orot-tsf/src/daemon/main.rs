@@ -330,6 +330,20 @@ impl Daemon {
                 #[cfg(windows)]
                 post_to_tray(WM_MODE, self.config().opts.manual_mode as usize, 0);
             }
+            Request::OnKey {
+                keys,
+                mode,
+                manual_switch,
+                profile,
+            } => {
+                reply.suggestion = self.ready_advisor().on_key(&AdvisorContext {
+                    keys: &keys,
+                    mode,
+                    manual_switch,
+                    prev_words: &[],
+                    app_profile: profile,
+                });
+            }
             Request::WordEnd {
                 keys,
                 mode,

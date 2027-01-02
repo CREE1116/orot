@@ -1,6 +1,7 @@
 //! 오롯(Orot) v6 — 모델 파일과 언어 모델 (키 5-gram, 음절, 어휘). 해석 탐색은 [`word`]에 있다.
 
 pub mod bayes;
+pub mod ds_lab;
 pub mod pure_stream;
 pub mod stream_beam;
 mod user;
@@ -25,8 +26,9 @@ use crate::mmap_store::{
     SEC_BAYES, SEC_CTX_LM, SEC_EN_GRAMS, SEC_EN_VOCAB, SEC_KO_CLASS, SEC_KO_GRAMS, SEC_KO_VOCAB, SEC_META, SEC_SYLL,
 };
 use crate::opack::{
-    OpackFile, PackDescriptor, OPACK_BAYES, OPACK_CLASS, OPACK_CTX_LM, OPACK_GRAMS, OPACK_META,
-    OPACK_SECTIONS, OPACK_SYLL, OPACK_VOCAB,
+    decode_graph_bundle, encode_graph_bundle, OpackFile, PackDescriptor, OPACK_BAYES, OPACK_CLASS,
+    OPACK_CTX_LM, OPACK_EXTRA, OPACK_GRAMS, OPACK_META, OPACK_SECTIONS, OPACK_SYLL, OPACK_VOCAB,
+    TAG_BRIDGE, TAG_PCHAN, TAG_SWALPHA, TAG_UNITIG,
 };
 use crate::types::{
     Advisor, AdvisorContext, Feedback, KeyStroke, Mode, ScoreBreakdown, Suggestion,
@@ -201,6 +203,103 @@ fn new_memo() -> Box<[AtomicU64]> {
 
 impl Key5Lm {
     /// `(pack_key5한 n-gram, 횟수)`를 모두 받아 만든다.
+    pub fn build_public(counts: Vec<(u32, f32)>, min_vocab: f32) -> Self {
+        Self::build(counts, min_vocab)
+    }
+
+    pub fn logp_with_ctx(&self, ch: u8, ctx: [u8; 4]) -> f32 {
+        self.logp(ch, Ctx4(ctx))
+    }
+
+    pub fn word_end_with_ctx(&self, ctx: [u8; 4]) -> f32 {
+        self.word_end_logp(Ctx4(ctx))
+    }
+
+    /// 문맥 단위(Context-level) Stolcke KL-Divergence 프루닝:
+    /// - 3-gram은 100% 보존 (상위 계층 다리 보호)
+    /// - 4~5-gram은 개별 글자를 솎아내지 않고 **문맥(context) 통째로** KL-Divergence
+    ///   `KL(h) = Σ_w c(h,w) * |log P(w|h) - log P(w|h')|`가 낮은 문맥만 제거해
+    ///   남은 문맥의 `total` 정규화를 100% 무손실 유지한다.
+    pub fn prune_by_entropy(&self, keep_ratio: f32) -> (Self, usize, usize) {
+        let mut lo: Vec<(u32, f32)> = Vec::new();
+        for s in 1..SYM_CARD {
+            if self.uni[s] > 0.0 {
+                lo.push((s as u32, self.uni[s]));
+            }
+        }
+        for p in 1..SYM_CARD {
+            for s in 1..SYM_CARD {
+                let c = self.bi[p * SYM_CARD + s];
+                if c > 0.0 {
+                    lo.push((((p as u32) << 6) | s as u32, c));
+                }
+            }
+        }
+        let orig_hi = self.grams.to_vec();
+        let orig_n = orig_hi.len();
+        let target_n = ((orig_n as f32 * keep_ratio).round() as usize).clamp(1, orig_n);
+
+        let code_to_byte = |c: u32| -> u8 {
+            match c {
+                1..=26 => (c as u8 - 1) + b'a',
+                27 => b'Q', 28 => b'W', 29 => b'E', 30 => b'R',
+                31 => b'T', 32 => b'O', 33 => b'P',
+                34 => b' ', 35 => b'#', 36 => b'^', 37 => b'$',
+                _ => b'?',
+            }
+        };
+
+        // 문맥 키(g >> 6)별로 그룹화: 3-gram(c1==0 && c0==0)은 무조건 보존, 4~5-gram만 문맥 단위 KL 계산
+        let mut keep_3g: Vec<(u32, f32)> = Vec::new();
+        let mut ctx_groups: FastMap<u32, Vec<(u32, f32)>> = FastMap::default();
+        for (g, cnt) in orig_hi {
+            let ctx_key = g >> 6;
+            let far = g >> 18;
+            if far == 0 {
+                keep_3g.push((g, cnt));
+            } else {
+                ctx_groups.entry(ctx_key).or_default().push((g, cnt));
+            }
+        }
+
+        // 각 4~5-gram 문맥의 평균 정보량(KL / 엔트리 수) 계산 — 4-gram은 5-gram의 부모이므로 약간의 우선순위
+        let mut ranked_ctx: Vec<(f32, bool, Vec<(u32, f32)>)> = Vec::with_capacity(ctx_groups.len());
+        for (ctx_key, items) in ctx_groups {
+            let c3 = ctx_key & 0x3F;
+            let c2 = (ctx_key >> 6) & 0x3F;
+            let c1 = (ctx_key >> 12) & 0x3F;
+            let c0 = (ctx_key >> 18) & 0x3F;
+            let is_5g = c0 != 0;
+            let full_ctx = Ctx4([code_to_byte(c0), code_to_byte(c1), code_to_byte(c2), code_to_byte(c3)]);
+            let back_ctx = if is_5g {
+                Ctx4([0, code_to_byte(c1), code_to_byte(c2), code_to_byte(c3)])
+            } else {
+                Ctx4([0, 0, code_to_byte(c2), code_to_byte(c3)])
+            };
+            let mut kl = 0.0f32;
+            for &(g, cnt) in &items {
+                let sym = g & 0x3F;
+                kl += cnt * (self.count_logp(sym, full_ctx) - self.count_logp(sym, back_ctx)).abs();
+            }
+            let density = kl / (items.len() as f32 + 1.0);
+            ranked_ctx.push((if is_5g { density } else { density * 1.5 }, is_5g, items));
+        }
+        ranked_ctx.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+
+        lo.extend(keep_3g.iter().copied());
+        let mut cur_n = keep_3g.len();
+        for (_, _, items) in ranked_ctx {
+            if cur_n >= target_n {
+                break;
+            }
+            cur_n += items.len();
+            lo.extend(items);
+        }
+        let pruned = Self::build(lo, self.vocab_size);
+        let new_bytes = pruned.grams.bytes().len();
+        (pruned, orig_n, new_bytes)
+    }
+
     fn build(counts: Vec<(u32, f32)>, min_vocab: f32) -> Self {
         let mut lm = Self {
             ctx0: (0.0, 0.0),
@@ -240,6 +339,8 @@ impl Key5Lm {
     }
 
     fn count_logp(&self, c4: u32, ctx: Ctx4) -> f32 {
+        static USE_MKN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let use_mkn = *USE_MKN.get_or_init(|| std::env::var("OROT_MKN").map_or(true, |v| v != "0"));
         let mut p = 1.0f32 / self.vocab_size;
         // k = 0 (unigram, L1 직렬)
         if self.ctx0.0 <= 0.0 {
@@ -258,9 +359,31 @@ impl Key5Lm {
         // k = 2..4: 문맥을 한 글자씩 늘린다. 짧은 문맥이 없으면 긴 문맥도 없다
         let [c0, c1, c2] = [ctx.0[0], ctx.0[1], ctx.0[2]].map(sym_code);
         let near = self.grams.near(c2 << 6 | c3 as u32);
-        for far in [0, c1, c0 << 6 | c1] {
-            let Some((count, total, types)) = self.grams.get(near, far, c4) else { break };
-            p = (count + types * p) / (total + types);
+        if use_mkn {
+            const D1: f32 = 0.75;
+            const D2: f32 = 1.00;
+            const D3: f32 = 1.25;
+            for far in [0, c1, c0 << 6 | c1] {
+                let Some((count, total, d_sum)) = self.grams.get_mkn(near, far, c4) else { break };
+                if total <= 0.0 {
+                    break;
+                }
+                let disc = if count <= 0.0 {
+                    0.0
+                } else if count < 1.5 {
+                    (count - D1).max(0.0)
+                } else if count < 2.5 {
+                    (count - D2).max(0.0)
+                } else {
+                    (count - D3).max(0.0)
+                };
+                p = (disc + d_sum * p) / total;
+            }
+        } else {
+            for far in [0, c1, c0 << 6 | c1] {
+                let Some((count, total, types)) = self.grams.get(near, far, c4) else { break };
+                p = (count + types * p) / (total + types);
+            }
         }
         p.max(1e-12).ln()
     }
@@ -390,6 +513,13 @@ pub struct V6Decoder {
     zh_auto_convert: bool,
     /// 현재 활성화된 언어팩 목록 (`ko`, `en`, 선택적 `ja`, `zh` 등)
     packs: Vec<PackDescriptor>,
+    /// 차기 순수 3-계층 그래프 언어팩 테이블 (`OPACK_EXTRA` `GRPH1` 번들에서 자동 로드).
+    pub(crate) ko_unitig: Option<Arc<ds_lab::UnitigGraph>>,
+    pub(crate) en_unitig: Option<Arc<ds_lab::UnitigGraph>>,
+    pub(crate) ko_bridge: Option<Arc<ds_lab::BridgeGraph>>,
+    pub(crate) ko_pure_ch: Option<Arc<pure_stream::PureChannel>>,
+    pub(crate) en_pure_ch: Option<Arc<pure_stream::PureChannel>>,
+    pub(crate) ko_sw_alpha: Option<Arc<FastMap<String, f32>>>,
 }
 
 pub type Reader = fn(&str) -> String;
@@ -397,6 +527,40 @@ pub type Reader = fn(&str) -> String;
 const MAX_USER_GUARD_ENTRIES: usize = 2_048;
 
 impl V6Decoder {
+    pub fn ko_key5(&self) -> &Key5Lm {
+        &self.ko_lm
+    }
+
+    pub fn prune_key5_inplace(&mut self, keep_ratio: f32) -> (usize, usize) {
+        let (ko_p, _, ko_b) = self.ko_lm.prune_by_entropy(keep_ratio);
+        let (en_p, _, en_b) = self.en_lm.prune_by_entropy(keep_ratio);
+        self.ko_lm = ko_p;
+        self.en_lm = en_p;
+        (ko_b, en_b)
+    }
+
+    /// 차기 순수 3-계층 그래프 테이블을 랭팩 저장용으로 장착한다.
+    pub fn set_pure_graph_tables(
+        &mut self,
+        ko_unitig: Option<ds_lab::UnitigGraph>,
+        en_unitig: Option<ds_lab::UnitigGraph>,
+        ko_bridge: Option<ds_lab::BridgeGraph>,
+        ko_pure_ch: Option<pure_stream::PureChannel>,
+        en_pure_ch: Option<pure_stream::PureChannel>,
+        ko_sw_alpha: Option<FastMap<String, f32>>,
+    ) {
+        self.ko_unitig = ko_unitig.map(Arc::new);
+        self.en_unitig = en_unitig.map(Arc::new);
+        self.ko_bridge = ko_bridge.map(Arc::new);
+        self.ko_pure_ch = ko_pure_ch.map(Arc::new);
+        self.en_pure_ch = en_pure_ch.map(Arc::new);
+        self.ko_sw_alpha = ko_sw_alpha.map(Arc::new);
+    }
+
+    pub fn has_pure_graph_pack(&self) -> bool {
+        self.ko_unitig.is_some() || self.ko_bridge.is_some()
+    }
+
     pub fn load_from_path<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         let p = path.as_ref();
         if p.is_dir() {
@@ -591,6 +755,7 @@ impl V6Decoder {
             decode_mode = match read_u32(bsec, &mut bc)? {
                 1 => DecodeMode::V6Mbr,
                 2 => DecodeMode::BayesMbr,
+                3 => DecodeMode::PureGraph,
                 _ => DecodeMode::Baseline,
             };
             mbr.temp = read_f32(bsec, &mut bc)?;
@@ -689,6 +854,28 @@ impl V6Decoder {
         let syll_lm = SyllableLm::from_mapped(Arc::clone(ko_pack.buf()), sy_off, sy_len)?;
         let suf_logp = -((ko_suffixes.len().max(1)) as f32).ln();
 
+        // 8) OPACK_EXTRA (`GRPH1` 순수 3-계층 그래프 번들: ko/en 각 랭팩에서 독립 로드)
+        let (mut ko_unitig, mut ko_bridge, mut ko_pure_ch, mut ko_sw_alpha) = (None, None, None, None);
+        for (tag, payload) in decode_graph_bundle(ko_pack.section_bytes(OPACK_EXTRA))? {
+            if &tag == TAG_UNITIG {
+                ko_unitig = Some(Arc::new(ds_lab::UnitigGraph::from_bytes(payload)?));
+            } else if &tag == TAG_BRIDGE {
+                ko_bridge = Some(Arc::new(ds_lab::BridgeGraph::from_bytes(payload)?));
+            } else if &tag == TAG_PCHAN {
+                ko_pure_ch = Some(Arc::new(pure_stream::PureChannel::from_bytes(payload)?));
+            } else if &tag == TAG_SWALPHA {
+                ko_sw_alpha = Some(Arc::new(pure_stream::decode_sw_alpha(payload)?));
+            }
+        }
+        let (mut en_unitig, mut en_pure_ch) = (None, None);
+        for (tag, payload) in decode_graph_bundle(en_pack.section_bytes(OPACK_EXTRA))? {
+            if &tag == TAG_UNITIG {
+                en_unitig = Some(Arc::new(ds_lab::UnitigGraph::from_bytes(payload)?));
+            } else if &tag == TAG_PCHAN {
+                en_pure_ch = Some(Arc::new(pure_stream::PureChannel::from_bytes(payload)?));
+            }
+        }
+
         let ja_pack = match files.iter().find(|f| f.lang_id() == "ja") {
             Some(jf) => Some(JaPack::from_opack(jf)?),
             None => None,
@@ -774,6 +961,12 @@ impl V6Decoder {
             zh_enabled: true,
             zh_auto_convert: true,
             packs,
+            ko_unitig,
+            en_unitig,
+            ko_bridge,
+            ko_pure_ch,
+            en_pure_ch,
+            ko_sw_alpha,
         })
     }
 
@@ -833,6 +1026,7 @@ impl V6Decoder {
                 DecodeMode::Baseline => 0,
                 DecodeMode::V6Mbr => 1,
                 DecodeMode::BayesMbr => 2,
+                DecodeMode::PureGraph => 3,
             };
             bayes_sec.extend_from_slice(&mode_id.to_le_bytes());
             for &v in &[
@@ -883,6 +1077,16 @@ impl V6Decoder {
         }
 
         let ctx_bytes: &[u8] = self.context_lm.as_deref().map_or(&[], ContextLm::raw_bytes);
+        let ko_u_b = self.ko_unitig.as_deref().map(ds_lab::UnitigGraph::to_bytes).unwrap_or_default();
+        let ko_b_b = self.ko_bridge.as_deref().map(ds_lab::BridgeGraph::to_bytes).unwrap_or_default();
+        let ko_p_b = self.ko_pure_ch.as_deref().map(pure_stream::PureChannel::to_bytes).unwrap_or_default();
+        let ko_s_b = self.ko_sw_alpha.as_deref().map(pure_stream::encode_sw_alpha).unwrap_or_default();
+        let ko_extra = encode_graph_bundle(&[
+            (TAG_UNITIG, &ko_u_b),
+            (TAG_BRIDGE, &ko_b_b),
+            (TAG_PCHAN, &ko_p_b),
+            (TAG_SWALPHA, &ko_s_b),
+        ]);
         let ko_payloads: [&[u8]; OPACK_SECTIONS] = [
             &ko_meta,
             self.ko_lm.grams.bytes(),
@@ -891,7 +1095,7 @@ impl V6Decoder {
             &bayes_sec,
             &class_sec,
             ctx_bytes,
-            &[],
+            &ko_extra,
         ];
         let ko_path = dir.join("ko.opack");
         OpackFile::write_file(&ko_path, "ko", 0, &ko_payloads)?;
@@ -903,6 +1107,12 @@ impl V6Decoder {
         write_l1(&mut en_meta, &self.en_lm);
         let en_voc = self.en_vocab.section_bytes();
         let en_kcm = self.en_key_matrix.to_bytes();
+        let en_u_b = self.en_unitig.as_deref().map(ds_lab::UnitigGraph::to_bytes).unwrap_or_default();
+        let en_p_b = self.en_pure_ch.as_deref().map(pure_stream::PureChannel::to_bytes).unwrap_or_default();
+        let en_extra = encode_graph_bundle(&[
+            (TAG_UNITIG, &en_u_b),
+            (TAG_PCHAN, &en_p_b),
+        ]);
         let en_payloads: [&[u8]; OPACK_SECTIONS] = [
             &en_meta,
             self.en_lm.grams.bytes(),
@@ -911,7 +1121,7 @@ impl V6Decoder {
             &en_kcm,
             &[],
             &[],
-            &[],
+            &en_extra,
         ];
         let en_path = dir.join("en.opack");
         OpackFile::write_file(&en_path, "en", 0, &en_payloads)?;
@@ -1065,6 +1275,7 @@ impl V6Decoder {
             decode_mode = match ru32(&mut bc)? {
                 1 => DecodeMode::V6Mbr,
                 2 => DecodeMode::BayesMbr,
+                3 => DecodeMode::PureGraph,
                 _ => DecodeMode::Baseline,
             };
             mbr.temp = rf32(&mut bc)?;
@@ -1225,6 +1436,12 @@ impl V6Decoder {
             zh_enabled: true,
             zh_auto_convert: true,
             packs,
+            ko_unitig: None,
+            en_unitig: None,
+            ko_bridge: None,
+            ko_pure_ch: None,
+            en_pure_ch: None,
+            ko_sw_alpha: None,
         })
     }
 
@@ -1283,6 +1500,7 @@ impl V6Decoder {
                 DecodeMode::Baseline => 0,
                 DecodeMode::V6Mbr => 1,
                 DecodeMode::BayesMbr => 2,
+                DecodeMode::PureGraph => 3,
             };
             bayes_sec.extend_from_slice(&mode_id.to_le_bytes());
             for &v in &[
@@ -1635,10 +1853,16 @@ impl V6Decoder {
             zh_enabled: true,
             zh_auto_convert: true,
             packs,
+            ko_unitig: None,
+            en_unitig: None,
+            ko_bridge: None,
+            ko_pure_ch: None,
+            en_pure_ch: None,
+            ko_sw_alpha: None,
         })
     }
 
-    /// 디코더 모드 전환 (Baseline / V6Mbr / BayesMbr).
+    /// 디코더 모드 전환 (Baseline / V6Mbr / BayesMbr / PureGraph).
     pub fn set_decode_mode(&mut self, mode: DecodeMode) {
         self.decode_mode = mode;
         self.forget_recent();
@@ -1781,6 +2005,15 @@ impl V6Decoder {
             self.forget_recent();
         }
         Ok(added)
+    }
+
+    pub fn prune_key5_by_entropy(&mut self, keep_ratio: f32) -> (usize, usize, usize, usize) {
+        let (ko_p, ko_orig, ko_b) = self.ko_lm.prune_by_entropy(keep_ratio);
+        let (en_p, en_orig, en_b) = self.en_lm.prune_by_entropy(keep_ratio);
+        self.ko_lm = ko_p;
+        self.en_lm = en_p;
+        self.forget_recent();
+        (ko_orig, ko_b, en_orig, en_b)
     }
 
     /// 정제 코퍼스에서 새로 빌드한 KO/EN Key5Lm 및 VocabTable(유니그램 + 단어 짝 PMI)로 교체한다.
@@ -2080,8 +2313,36 @@ impl V6Decoder {
 }
 
 impl Advisor for V6Decoder {
-    fn on_key(&mut self, _ctx: &AdvisorContext) -> Option<Suggestion> {
-        None
+    fn on_key(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {
+        if self.decode_mode != DecodeMode::PureGraph
+            || self.reader.is_some()
+            || ctx.manual_switch
+            || ctx.app_profile == crate::AppProfile::Terminal
+            || ctx.keys.len() < 4
+            || ctx.keys.len() > 24
+        {
+            return None;
+        }
+        let cur_keys = Self::keys_string(ctx.keys);
+        if !cur_keys.bytes().all(|b| b.is_ascii_alphabetic()) || self.is_guarded(&cur_keys, ctx.mode) {
+            return None;
+        }
+        let p_opp = self.stream_prefix_opp_prob(&cur_keys, ctx.mode);
+        if p_opp < 0.995 {
+            return None;
+        }
+        let (text, mode) = if ctx.mode == Mode::Korean {
+            (cur_keys, Mode::English)
+        } else {
+            (keys_to_hangul(&cur_keys).0, Mode::Korean)
+        };
+        Some(Suggestion {
+            text,
+            mode,
+            reason: SuggestionReason::AutoLangSwitch,
+            score: p_opp,
+            breakdown: ScoreBreakdown { detail: "OrotPureGraph(live-prefix)".to_string(), ..Default::default() },
+        })
     }
 
     fn on_word_end(&mut self, ctx: &AdvisorContext) -> Option<Suggestion> {

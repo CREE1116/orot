@@ -89,6 +89,7 @@ fn to_decode_mode(s: &str) -> DecodeMode {
     match s {
         "v6-mbr" => DecodeMode::V6Mbr,
         "bayes-mbr" => DecodeMode::BayesMbr,
+        "pure-graph" => DecodeMode::PureGraph,
         _ => DecodeMode::Baseline,
     }
 }
@@ -262,7 +263,7 @@ fn dump_posteriors_in_memory(spec: &ModelSpec, rows: &[Row]) -> Vec<PostCase> {
                                 return PostCase { track: r.track.clone(), cat: r.cat.clone(), gold_words, scores: Vec::new(), paths: Vec::new() };
                             }
                             let (scores, paths) = match mode {
-                                DecodeMode::BayesMbr => {
+                                DecodeMode::BayesMbr | DecodeMode::PureGraph => {
                                     let hyps: Vec<Vec<bayes::BHyp>> = ws
                                         .iter()
                                         .map(|k| {
@@ -563,6 +564,27 @@ fn main() {
         "pure-bench" => {
             let model = PathBuf::from(find_flag(&args, "--model").unwrap_or("models/model.orot"));
             train::run_pure_bench(&root, &model).expect("pure-bench failed");
+        }
+        "build-graph-packs" => {
+            let src = PathBuf::from(find_flag(&args, "--in").unwrap_or("models/model.orot"));
+            let out_dir = PathBuf::from(find_flag(&args, "--out-dir").unwrap_or("models/packs_graph"));
+            train::run_build_graph_packs(&root, &src, &out_dir).expect("build-graph-packs failed");
+        }
+        "ds-bench" => {
+            let model = PathBuf::from(find_flag(&args, "--model").unwrap_or("models/model.orot"));
+            train::run_ds_bench(&root, &model).expect("ds-bench failed");
+        }
+        "bidir-bench" => {
+            let model = PathBuf::from(find_flag(&args, "--model").unwrap_or("models/model.orot"));
+            train::run_bidir_bench(&root, &model).expect("bidir-bench failed");
+        }
+        "prune-bench" => {
+            let model = PathBuf::from(find_flag(&args, "--model").unwrap_or("models/model.orot"));
+            train::run_prune_bench(&root, &model).expect("prune-bench failed");
+        }
+        "graph-bench" => {
+            let model = PathBuf::from(find_flag(&args, "--model").unwrap_or("models/model.orot"));
+            train::run_graph_bench(&root, &model).expect("graph-bench failed");
         }
         "rebuild-curated" => {
             let base = PathBuf::from(find_flag(&args, "--base").unwrap_or("models/model.orot"));

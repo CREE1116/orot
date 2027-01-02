@@ -93,6 +93,19 @@ bool isTerminal(std::string program) {
     return false;
 }
 
+bool isElectron(std::string program) {
+    std::transform(program.begin(), program.end(), program.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    for (const char *name : {"code", "cursor", "chrome", "chromium", "brave", "msedge",
+                             "slack", "discord", "obsidian", "notion", "electron",
+                             "antigravity", "claude", "figma"}) {
+        if (program.find(name) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 class Choice final : public CandidateWord {
 public:
     Choice(Text label, std::function<void(InputContext *)> pick)
@@ -155,8 +168,18 @@ public:
             return;
         }
         if (key.states().testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super})) {
-            // 단축키는 조합을 확정한 뒤 앱으로 보낸다
-            press(ic, OROT_KEY_NAV_BOUNDARY);
+            // 단축키는 조합 중일 때만 처리한다. 텍스트가 선택된 상태면 덮어쓰지 않고 엔진 상태만 비운다.
+            if (!preedit_.empty()) {
+                const auto &around = ic->surroundingText();
+                const bool hasSelection = ic->capabilityFlags().test(CapabilityFlag::SurroundingText)
+                                          && around.isValid() && around.anchor() != around.cursor();
+                if (hasSelection) {
+                    orot_engine_abandon(engine_.get());
+                    showPreedit(ic, "");
+                } else {
+                    press(ic, OROT_KEY_NAV_BOUNDARY);
+                }
+            }
             needsContext_ = true;
             return;
         }
@@ -167,9 +190,11 @@ public:
 
     void activate(const InputMethodEntry &, InputContextEvent &event) override {
         needsContext_ = true;
-        orot_engine_set_app_profile(engine_.get(), isTerminal(event.inputContext()->program())
-                                                       ? OROT_PROFILE_TERMINAL
-                                                       : OROT_PROFILE_NORMAL);
+        const std::string prog = event.inputContext()->program();
+        const uint8_t profile = isTerminal(prog)   ? OROT_PROFILE_TERMINAL
+                              : isElectron(prog)   ? OROT_PROFILE_ELECTRON
+                                                   : OROT_PROFILE_NORMAL;
+        orot_engine_set_app_profile(engine_.get(), profile);
     }
 
     void deactivate(const InputMethodEntry &entry, InputContextEvent &event) override {

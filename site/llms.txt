@@ -1,14 +1,14 @@
 # Orot (오롯)
 
-> 100% local, non-neural Korean/English/Japanese/Chinese input method powered by a pure-Rust Bayes-MBR statistical engine (`v0.7.0`, model `26.2-bayes6-prox`). Runs natively on macOS, Windows, Linux, and WebAssembly.
+> 100% local, non-neural Korean/English/Japanese/Chinese input method powered by a pure-Rust 3-Layer Pure Graph + Bayes-MBR engine (`v0.9.0`). Runs natively on macOS, Windows, Linux, and WebAssembly.
 
 ## Summary
-- **Latest Release**: `v0.8.0` (2026-12-29) — https://github.com/CREE1116/orot/releases/tag/v0.8.0
+- **Latest Release**: `v0.9.0` (2027-01-02) — https://github.com/CREE1116/orot/releases/tag/v0.9.0
 - **Live WebAssembly Demo**: https://cree1116.github.io/orot/
-- **Privacy**: 100% offline inference (`56.5 µs/word`); zero telemetry, zero cloud calls.
-- **Core Engine**: Pure-std Rust (`orot-core`, `orot-ml`, `orot-advisor`) with zero-copy `mmap` `.opack` language packs (`ko.opack` 19 MB, `en.opack` 889 KB, `ja.opack` 9.0 MB Mozc Viterbi, `zh.opack` 12 MB Rime-Ice Viterbi).
+- **Privacy**: 100% offline inference (`13.9 µs/word`, 4-pack); zero telemetry, zero cloud calls.
+- **Core Engine**: Pure-std Rust (`orot-core`, `orot-ml`, `orot-advisor`) with zero-copy `mmap` `.opack` language packs (`ko.opack` 5.9 MB PureGraph 3-layer: KL-50% 5-gram + UnitigGraph + 64-bit sorted BridgeGraph, `en.opack` 1.9 MB, `ja.opack` 9.0 MB Mozc Viterbi, `zh.opack` 12 MB Rime-Ice Viterbi).
 - **Supported Layouts**: Korean Dubeolsik, Sebeolsik 390, Sebeolsik Final; English QWERTY, Colemak, Dvorak.
-- **Typo Policy (Consistency-First)**: Fixes Dubeolsik Shift slips, transpositions, duplicate key bounces, broken-jamo 1-key omissions, premature spacebar merges (`안ㄴ ㅕㅇ` → `안녕`), and English transpositions (`keybaord` → `keyboard`) / bounces (`heello` → `hello`). Intentionally disables complete-Hangul adjacent-key substitutions and English substitutions/omissions to protect proper nouns, neologisms, and code identifiers.
+- **Typo & Streaming Policy**: Fixes Dubeolsik Shift slips, transpositions, duplicate key bounces, 1-key deletions (`감ㅅ합니다` → `감사합니다`, `안녀하세요` → `안녕하세요`), premature spacebar merges (`안ㄴ ㅕㅇ` → `안녕`), and English transpositions/bounces, plus 4-key live streaming language switching (`0.00%` clean flicker).
 
 ## Benchmark Highlights (`x4` held-out split, N = 30,644, measured 2026-12-27)
 | Track | Orot 0.7.0 (2-pack) | Orot 0.7.0 (4-pack) | Orot 0.6.12 (`v16.1`) | Araso (`5cee732`, fixSlips) | Araso (`5cee732`, default) |

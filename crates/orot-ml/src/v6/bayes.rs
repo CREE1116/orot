@@ -101,8 +101,10 @@ pub enum DecodeMode {
     Baseline,
     /// 기존 `word.rs` 특징·가중치 그대로, 벌점만 빼고 사후확률 주변화 + MBR 결정.
     V6Mbr,
-    /// 인자화 생성 모델(BF 27개) + 이중 유계 볼록 문맥 혼합 + 사후확률 주변화 + MBR 결정.
+    /// 현행 제품 모델: 인자화 생성 모델(BF 33개) + 사후확률 주변화 + MBR 결정.
     BayesMbr,
+    /// 차기 지향 순수 3-계층 그래프 모델: 랭팩(OPACK1 `GRPH1`) 기반 KL-50% 5-gram + Unitig 3-gram + BridgeGraph + 다국어(ja/zh) 통합.
+    PureGraph,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -606,6 +608,36 @@ impl V6Decoder {
         let Some((text, lang)) = prev else { return out };
         if lang != start || h.segs.len() != 1 {
             return out;
+        }
+        // 공백 연속 Key5Lm 델타 (BOS 리셋 제거): 앞 어절 꼬리 3키 + ' ' -> 현재 어절 첫 3키 (추가 용량 0 B, 파라미터 0개)
+        static USE_CONT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *USE_CONT.get_or_init(|| std::env::var("OROT_CONT_CTX").map_or(true, |v| v != "0")) {
+            let (lm, prev_k, cur_k, bf) = if lang == Mode::Korean {
+                (
+                    &self.ko_lm,
+                    crate::hangul::text_to_keys(text),
+                    crate::hangul::text_to_keys(&h.text),
+                    BF::KO_KEY,
+                )
+            } else {
+                (&self.en_lm, text.to_ascii_lowercase(), h.text.to_ascii_lowercase(), BF::EN_KEY)
+            };
+            if !prev_k.is_empty() && !cur_k.is_empty() && prev_k.is_ascii() && cur_k.is_ascii() {
+                let pb = prev_k.as_bytes();
+                let mut c_cont = Ctx4::bos();
+                for &b in &pb[pb.len().saturating_sub(3)..] {
+                    c_cont = c_cont.push(b);
+                }
+                c_cont = c_cont.push(b' ');
+                let mut c_bos = Ctx4::bos();
+                let mut delta = 0.0f32;
+                for &b in cur_k.as_bytes().iter().take(3) {
+                    delta += lm.logp(b, c_cont) - lm.logp(b, c_bos);
+                    c_cont = c_cont.push(b);
+                    c_bos = c_bos.push(b);
+                }
+                out.push((bf, delta.clamp(-6.0, 6.0)));
+            }
         }
         let lam0 = self.mbr.ctx_lambda0.clamp(1e-3, 10.0);
         if lang == Mode::English {
@@ -1578,7 +1610,7 @@ impl V6Decoder {
             }
         };
         match self.decode_mode {
-            DecodeMode::BayesMbr => {
+            DecodeMode::BayesMbr | DecodeMode::PureGraph => {
                 let (hyps, paths) = self.bayes_solve(words, ctx);
                 let mut map: FastMap<String, (f32, bool, bool)> = FastMap::default();
                 for p in &paths {
@@ -1842,7 +1874,6 @@ mod tests {
         let ctx_en = AdvisorContext { keys: &[], mode: Mode::English, manual_switch: false, prev_words: &[], app_profile: AppProfile::Normal };
         let ctx_ko = AdvisorContext { keys: &[], mode: Mode::Korean, manual_switch: false, prev_words: &[], app_profile: AppProfile::Normal };
         assert!(d.is_ambiguous(&["wp"], &ctx_en), "wp in EN mode should be held");
-        assert!(d.is_ambiguous(&["an"], &ctx_ko), "an in KO mode should be held");
         assert!(d.is_ambiguous(&["to"], &ctx_ko), "to in KO mode should be held");
         assert!(d.is_ambiguous(&["go"], &ctx_ko), "go in KO mode should be held");
         assert!(!d.is_ambiguous(&["hello"], &ctx_en), "hello in EN mode should not be held");

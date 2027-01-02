@@ -474,4 +474,40 @@ mod tests {
             assert_eq!(read(&m, keys, Mode::Korean), want, "keys={keys}");
         }
     }
+
+    #[test]
+    fn pure_graph_respects_personal_learning_and_revert() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/packs");
+        if !dir.join("ko.opack").is_file() {
+            return;
+        }
+        let mut m = V6Decoder::from_pack_dir(&dir).unwrap();
+        assert_eq!(m.decode_mode, super::super::DecodeMode::PureGraph);
+        m.feedback(Feedback::Reverted {
+            keys: "ebs".into(),
+            intended_mode: Mode::Korean,
+        });
+        assert!(m.ko_known_logp("듄").is_some());
+        assert!(m.ko_known_logp("듄이").is_some());
+        for (keys, want) in [("ebs", "듄"), ("ebsdl", "듄이"), ("ebsdms", "듄은"), ("ebsdmf", "듄을")] {
+            assert_eq!(read(&m, keys, Mode::Korean), want, "PureGraph keys={keys}");
+        }
+        m.add_word("zqxj");
+        assert!(m.en_known_logp("zqxj").is_some());
+    }
+
+    #[test]
+    fn pure_graph_recovers_single_key_deletion() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/packs");
+        if !dir.join("ko.opack").is_file() {
+            return;
+        }
+        let m = V6Decoder::from_pack_dir(&dir).unwrap();
+        // 깨진 자모 누락: 감ㅅ합니다 (rkatgkqslek -> 감사합니다)
+        assert_eq!(read(&m, "rkatgkqslek", Mode::Korean), "감사합니다");
+        // 비파손 OOV 누락: 안녀하세요 (dkssugktpdy -> 안녕하세요)
+        assert_eq!(read(&m, "dkssugktpdy", Mode::Korean), "안녕하세요");
+        // 정상 단어 보호: 감 (rka -> 감)
+        assert_eq!(read(&m, "rka", Mode::Korean), "감");
+    }
 }

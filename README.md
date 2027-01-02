@@ -9,7 +9,7 @@
 <br />
 
 [![Try Live](https://img.shields.io/badge/Try_Live-cree1116.github.io/orot-141413?style=for-the-badge)](https://cree1116.github.io/orot/)
-[![Release](https://img.shields.io/badge/Release-v0.8.0-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.9.0-D64026?style=for-the-badge)](https://github.com/CREE1116/orot/releases/latest)
 [![Platforms](https://img.shields.io/badge/macOS_·_Windows-Linux_(시험판)-242422?style=for-the-badge)](#지원-플랫폼)
 [![Typeface](https://img.shields.io/badge/Orot_Typeface-SIL_OFL_1.1-575652?style=for-the-badge)](https://cree1116.github.io/orot-fonts/)
 
@@ -47,9 +47,9 @@
 
 | 입력 | 결과 | 동작 |
 | :--- | :--- | :--- |
-| 영문 상태에서 `todrkr`, `dkssud` | `생각`, `안녕` | 자동 한/영 전환 |
-| 한영 키 없이 `prdmf`, `githubdptj` | `pr을`, `github에서` | 영어 + 한국어 조사 혼합어 |
-| `dltdjtdj` (Shift 누락), `todrkrogqhk` (도치), `안ㄴ ㅕㅇ` (조기 스페이스), `keybaord` (영문 도치) | `있었어`, `생각해봐`, `안녕`, `keyboard` | 두벌식·영문 타이밍 오타 및 깨진 자모 교정 |
+| 영문 상태에서 `todrkr`, `dkssudgktpdy` | `생각`, `안녕하세요` | 4~5타 실시간 스트리밍 한/영 전환 (깜빡임 `0.00%`) |
+| 한영 키 없이 `prdmf`, `Rustdptj` | `pr을`, `Rust에서` | 영어 + 한국어 조사 혼합어 |
+| `dltdjtdj` (Shift 누락), `todrkrogqhk` (도치), `감ㅅ합니다`·`안녀하세요` (키 누락), `안ㄴ ㅕㅇ` (조기 스페이스), `keybaord` (영문 도치) | `있었어`, `생각해봐`, `감사합니다`·`안녕하세요`, `안녕`, `keyboard` | 두벌식·영문 5종 물리 오타 및 깨진 자모 교정 |
 | `n-gram`, `don't`, `foo_bar`, URL | 그대로 유지 | 식별자·연결 문장부호·URL 보존 |
 | `ㅋㅋ`, `ㅇㅇ`, `ㄹㅇ` | 그대로 유지 | 초성 채팅체 보존 |
 | 세벌식 390·최종 / 영문 Colemak·Dvorak / 일본어·중국어 `.opack` | 자판별 변환·다국어 지원 | 설정에서 언어팩과 자판을 고르면 제로카피 `mmap`으로 로드 |
@@ -68,7 +68,7 @@
 | 정상 입력 보존 (`guard`) | 99.7 | **99.8** | 99.3 | 99.4 |
 | **8개 부문 평균 (`TrackMean`)** | **96.3** | 95.9 | 84.7 | 79.7 |
 
-학습에 쓰지 않은 봉인 셋 `x4`(30,644건) 동일 조건 실측 기준입니다. 단순 한/영 전환은 Araso가 소폭 앞서고, 한영 혼합·오타·코드·고난도 입력과 추론 속도(`56.5 µs/w` vs `822.2 µs/w`)·정상어 오탐(`CleanFP 0.15%` vs `0.42%`)에서는 오롯이 앞섭니다. 언어별·오타 기전별 분리 표는 [0.7.0 통합 벤치마크](docs/BENCHMARK_BAYES_MBR.md)와 [이전 벤치마크](docs/BENCHMARK.md)에 있습니다.
+학습에 쓰지 않은 봉인 셋 `x4`(30,644건) 동일 조건 실측 기준입니다. **v0.9.0**부터는 33개 피처 가중치를 걷어낸 **순수 3-계층 그래프 엔진(`PureGraph`: KL-50% 5-gram + 압축 De Bruijn `UnitigGraph` + 64비트 정렬 해시 `BridgeGraph`, 해시맵 0개)**으로 전환되어, 4개 언어팩(`ko/en/ja/zh`) 활성 기준 `x4 TrackMean 95.89%` (`IntvRec 93.11%`, `CleanFP 0.26%`), 추론 속도 **`13.9 µs/w`**(기존 대비 3.3배 빠름, `ko.opack 5.9 MB`, 리로드 `34 ms`)로 동작합니다. 상세 표는 [통합 벤치마크](docs/BENCHMARK_BAYES_MBR.md)와 [이전 벤치마크](docs/BENCHMARK.md)에 있습니다.
 
 ---
 
@@ -101,7 +101,7 @@ brew install --cask orot
 ```
 
 #### DMG / 소스 빌드
-- **DMG**: [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 `OrotIM-0.8.0-macos.dmg`를 받아 열고 `OrotIM`을 두 번 클릭하면 설치됩니다. 이후로는 메뉴바 → 업데이트 확인…에서 바로 업데이트됩니다.
+- **DMG**: [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 `OrotIM-0.9.0-macos.dmg`를 받아 열고 `OrotIM`을 두 번 클릭하면 설치됩니다. 이후로는 메뉴바 → 업데이트 확인…에서 바로 업데이트됩니다.
 - **소스 빌드**:
   ```sh
   git clone https://github.com/CREE1116/orot.git && cd orot
@@ -131,7 +131,7 @@ brew install --cask orot
 ### Windows
 
 #### 설치 파일 (권장)
-1. [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 **`OrotIM-0.8.0-windows-x64-setup.exe`**를 내려받아 실행합니다.  
+1. [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 **`OrotIM-0.9.0-windows-x64-setup.exe`**를 내려받아 실행합니다.  
    *(TSF 입력기 등록과 `orot-daemon` 백그라운드 자동 시작이 함께 설정됩니다.)*
 2. 작업 표시줄 언어 표시기 또는 **`Win + Space`**로 **`오롯 (Orot)`**을 선택합니다.
 3. 설정은 시작 메뉴의 **오롯 설정**이나 트레이의 오롯 아이콘을 클릭하면 열립니다. 배운 단어와 예외 앱도 여기서 관리합니다. 트레이 아이콘이 안 보이면 `^`(숨겨진 아이콘)를 눌러 보세요.
@@ -142,10 +142,10 @@ brew install --cask orot
 
 ### Linux (시험판)
 
-Ubuntu 24.04, Debian 13용 Fcitx5 패키지입니다. [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 `fcitx5-orot_0.8.0_amd64.deb`(ARM은 `arm64`)를 받아 설치합니다.
+Ubuntu 24.04, Debian 13용 Fcitx5 패키지입니다. [최신 릴리즈](https://github.com/CREE1116/orot/releases/latest)에서 `fcitx5-orot_0.9.0_amd64.deb`(ARM은 `arm64`)를 받아 설치합니다.
 
 ```sh
-sudo apt install ./fcitx5-orot_0.8.0_amd64.deb
+sudo apt install ./fcitx5-orot_0.9.0_amd64.deb
 fcitx5 -r -d
 ```
 

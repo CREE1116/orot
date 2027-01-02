@@ -33,6 +33,58 @@ pub const OPACK_CLASS: usize = 5;
 pub const OPACK_CTX_LM: usize = 6;
 pub const OPACK_EXTRA: usize = 7;
 
+/// `OPACK_EXTRA` 내부 태그 기반 순수 그래프 번들(`GRPH1`) 매직 및 청크 태그.
+pub const GRAPH_BUNDLE_MAGIC: &[u8; 8] = b"GRPH1\0\0\0";
+pub const TAG_UNITIG: &[u8; 4] = b"UNTG";
+pub const TAG_BRIDGE: &[u8; 4] = b"BRDG";
+pub const TAG_PCHAN: &[u8; 4] = b"PCHN";
+pub const TAG_SWALPHA: &[u8; 4] = b"SWAL";
+
+/// `(tag, payload)` 목록을 `OPACK_EXTRA`용 `GRPH1` 바이너리 번들로 직렬화한다.
+pub fn encode_graph_bundle(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+    let active: Vec<(&[u8; 4], &[u8])> = chunks.iter().copied().filter(|(_, p)| !p.is_empty()).collect();
+    if active.is_empty() {
+        return Vec::new();
+    }
+    let total: usize = 12 + active.iter().map(|(_, p)| 8 + p.len()).sum::<usize>();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(GRAPH_BUNDLE_MAGIC);
+    out.extend_from_slice(&(active.len() as u32).to_le_bytes());
+    for (tag, payload) in active {
+        out.extend_from_slice(tag);
+        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        out.extend_from_slice(payload);
+    }
+    out
+}
+
+/// `OPACK_EXTRA` 슬라이스에서 `GRPH1` 번들의 `(tag, payload)` 목록을 파싱한다.
+pub fn decode_graph_bundle(data: &[u8]) -> io::Result<Vec<([u8; 4], &[u8])>> {
+    if data.is_empty() {
+        return Ok(Vec::new());
+    }
+    if data.len() < 12 || &data[0..8] != GRAPH_BUNDLE_MAGIC {
+        return Ok(Vec::new()); // 알 수 없는 확장 포맷은 하위 호환을 위해 무시
+    }
+    let n = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
+    let mut cur = 12usize;
+    let mut out = Vec::with_capacity(n.min(16));
+    for _ in 0..n {
+        if cur + 8 > data.len() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "truncated GRPH1 chunk header"));
+        }
+        let tag: [u8; 4] = data[cur..cur + 4].try_into().unwrap();
+        let len = u32::from_le_bytes(data[cur + 4..cur + 8].try_into().unwrap()) as usize;
+        cur += 8;
+        if cur + len > data.len() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "truncated GRPH1 chunk payload"));
+        }
+        out.push((tag, &data[cur..cur + len]));
+        cur += len;
+    }
+    Ok(out)
+}
+
 /// 언어별 독립 `mmap` 팩의 공통 메타 인터페이스.
 /// `ko`, `en`뿐 아니라 향후 `ja`, `ru` 등 새 언어팩도 동일한 포맷과 트레이트로 확장한다.
 pub trait MmapLangPack: Send + Sync {

@@ -103,6 +103,16 @@ pub trait Advisor: Send {
         false
     }
 
+    /// 일반 앱에서 직전 어절 1개를 항상 꼬리(`markedText`)에 남기는 슬라이딩 확정(Rolling Tail) 사용 여부.
+    fn prefers_rolling_tail(&self) -> bool {
+        false
+    }
+
+    /// 두 한글 어절 사이 잘못 들어간 스페이스(`감 사합니다` → `감사합니다`)를 병합할지 판정.
+    fn merge_stray_space(&self, _w0: &[KeyStroke], _w1: &[KeyStroke]) -> Option<String> {
+        None
+    }
+
     /// `main.o에`, `src/lib를`처럼 점·빗금 뒤 영문 조각에 조사가 붙었으면 고친 글자를 반환.
     fn identifier_tail(&mut self, _keys: &str) -> Option<String> {
         None

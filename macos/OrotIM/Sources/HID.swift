@@ -143,7 +143,13 @@ final class HIDMapper {
                 // 다른 창 클릭 또는 트랙패드 스페이스/미션컨트롤 전환 제스처가 시작되는 첫 프레임에
                 // WindowServer가 브라우저를 blur하기 직전 headInsertEventTap에서 동기 확정한다.
                 let rawType = type.rawValue
-                if type == .leftMouseDown || type == .rightMouseDown || rawType == 19 || rawType == 29 || rawType == 31 {
+                if type == .leftMouseDown || type == .rightMouseDown {
+                    if mapper.isOrotCurrentInputSource() {
+                        EngineBridge.shared.handleGlobalMouseDown(at: event.location)
+                    }
+                    return Unmanaged.passUnretained(event)
+                }
+                if rawType == 19 || rawType == 29 || rawType == 31 {
                     if mapper.isOrotCurrentInputSource() {
                         EngineBridge.shared.commitBeforeWindowSwitch()
                     }
@@ -166,10 +172,8 @@ final class HIDMapper {
                 if kc == KeyCode.jisKana && mapper.isOrotCurrentInputSource() {
                     if type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                         let flags = event.flags
-                        DispatchQueue.main.async {
-                            mapper.f19TapHandler?(true, false, flags)
-                            mapper.f19TapHandler?(false, false, flags)
-                        }
+                        mapper.f19TapHandler?(true, false, flags)
+                        mapper.f19TapHandler?(false, false, flags)
                     }
                     return nil
                 }
@@ -179,9 +183,7 @@ final class HIDMapper {
                 let isDown = (type == .keyDown)
                 let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
                 let flags = event.flags
-                DispatchQueue.main.async {
-                    mapper.f19TapHandler?(isDown, isRepeat, flags)
-                }
+                mapper.f19TapHandler?(isDown, isRepeat, flags)
                 return nil
             },
             userInfo: refcon

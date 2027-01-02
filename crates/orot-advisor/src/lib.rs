@@ -434,6 +434,20 @@ impl CoreAdvisor for ModelAdvisor {
         self.v6().is_some_and(|m| contained(|| with_ml_ctx(ctx, |c| m.is_ambiguous(&words, c))) == Some(true))
     }
 
+    fn prefers_rolling_tail(&self) -> bool {
+        false
+    }
+
+    fn merge_stray_space(&self, w0: &[KeyStroke], w1: &[KeyStroke]) -> Option<String> {
+        if !self.typo_fix {
+            return None;
+        }
+        let Some(Model::V6(m)) = self.model.as_ref() else { return None };
+        let s0 = keys_to_string(w0);
+        let s1 = keys_to_string(w1);
+        contained(|| m.pure_graph_merge_stray_space(&s0, &s1)).flatten()
+    }
+
     fn on_words_end(&mut self, words: &[Vec<KeyStroke>], ctx: &CoreContext) -> Vec<Option<CoreSuggestion>> {
         let keys: Vec<String> = words.iter().map(|w| keys_to_string(w)).collect();
         let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
@@ -691,5 +705,48 @@ mod tests {
                 assert!(out.consume_key);
             }
         }
+    }
+
+    #[test]
+    fn pure_graph_engine_real_ime_checks() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/packs");
+        if !dir.join("ko.opack").is_file() {
+            return;
+        }
+        // 1) 기본 한영전환 + 오타 교정 + 누락 복원 + 1글자 보호 (Rolling Tail은 Enter/경계에서 확정)
+        let model = Model::load_from_path(&dir).unwrap();
+        let mut e = OrotEngine::with_advisor(ModelAdvisor::new(Some(model)));
+        assert_eq!(type_keys(&mut e, "hello\n"), "hello\n");
+        e.set_mode(Mode::Korean);
+        assert_eq!(type_keys(&mut e, "d\n"), "ㅇ\n");
+        assert_eq!(type_keys(&mut e, "rkatgkqslek\n"), "감사합니다\n");
+        assert_eq!(type_keys(&mut e, "Rustdptj\n"), "Rust에서\n");
+        // 정상 2어절 보호
+        assert_eq!(type_keys(&mut e, "dhsmf skfTl\n"), "오늘 날씨\n");
+
+        // 2) 오타 교정 끄기(typo_fix=false)가 실제로 작동해야 한다
+        let model2 = Model::load_from_path(&dir).unwrap();
+        let mut adv2 = ModelAdvisor::new(Some(model2));
+        adv2.typo_fix = false;
+        let mut e2 = OrotEngine::with_advisor(adv2);
+        assert_eq!(type_keys(&mut e2, "rkatgkqslek\n"), "감ㅅ합니다\n");
+
+        // 3) 세벌식 레이아웃에서 두벌식 오타 레인이 개입하지 않고 한글/영문 전환이 정상 동작
+        let model3 = Model::load_from_path(&dir).unwrap();
+        let mut e3 = OrotEngine::with_advisor(ModelAdvisor::new(Some(model3)));
+        e3.set_layout(Layout::Sebeolsik);
+        assert_eq!(type_keys(&mut e3, "hello\n"), "hello\n");
+
+        // 4) 핫스왑(packs -> packs_graph) 시 배운 단어 유지
+        let mut m = Model::load_from_path(shipped()).unwrap();
+        let sig = MlFeedback::Reverted {
+            keys: "ebs".into(),
+            intended_mode: MlMode::Korean,
+        };
+        each!(&mut m, d => d.feedback(sig));
+        let before = m.personal_count();
+        assert!(before >= 1);
+        m.reload(&dir).unwrap();
+        assert_eq!(m.personal_count(), before, "PureGraph 핫스왑이 배운 단어를 지웠다");
     }
 }
