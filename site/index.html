@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>오롯 (Orot) — 한/영 자동 전환 · 오타 교정 로컬 한글 입력기</title>
-  <meta name="description" content="한/영 키 없이도 한국어·영어·혼합어를 자동 전환하고 두벌식·영문 타이밍 오타를 교정하는 100% 로컬 한글 입력기. 신경망 없이 순수 통계 Bayes-MBR 엔진으로 macOS, Windows, Linux에서 동작합니다." />
+  <meta name="description" content="한/영 키 없이도 한국어·영어·혼합어를 자동 전환하고 두벌식·영문 5종 오타(Shift·도치·중복·누락·조기 스페이스)를 교정하는 100% 로컬 한글 입력기. 신경망 없이 순수 3-계층 그래프(PureGraph) 엔진으로 macOS, Windows, Linux에서 동작합니다." />
   <link rel="canonical" href="https://cree1116.github.io/orot/" />
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://cree1116.github.io/orot/llms.txt" />
   <meta property="og:type" content="website" />
@@ -12,7 +12,7 @@
   <meta property="og:locale" content="ko_KR" />
   <meta property="og:url" content="https://cree1116.github.io/orot/" />
   <meta property="og:title" content="오롯 (Orot) — 한/영 자동 전환 · 오타 교정 로컬 한글 입력기" />
-  <meta property="og:description" content="신경망 없이 순수 통계 Bayes-MBR로 한/영 자동 전환, 한영 혼합어(prdmf→pr을), 두벌식·영문 타이밍 오타 교정, 4개국어 .opack 팩을 지원하는 로컬 입력기 (macOS · Windows · Linux)." />
+  <meta property="og:description" content="신경망 없이 순수 3-계층 그래프(PureGraph)로 한/영 실시간 전환, 한영 혼합어(Rustdptj→Rust에서), 두벌식·영문 5종 오타 교정, 4개국어 .opack 팩을 지원하는 로컬 입력기 (macOS · Windows · Linux)." />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:title" content="오롯 (Orot) — 한/영 자동 전환 · 오타 교정 로컬 한글 입력기" />
   <meta name="twitter:description" content="한/영 키 없이 한국어·영어·혼합어를 자동 전환하고 두벌식·영문 오타를 고치는 100% 로컬 오픈소스 한글 입력기." />
@@ -38,11 +38,11 @@
           "price": "0",
           "priceCurrency": "KRW"
         },
-        "description": "신경망 없이 순수 통계 Bayes-MBR 엔진으로 한/영 자동 전환, 한영 혼합어 분리(prdmf→pr을), 두벌식·영문 타이밍 오타 교정, 제로카피 mmap 4개 언어팩(.opack)을 지원하는 100% 로컬 오픈소스 입력기.",
+        "description": "신경망 없이 순수 3-계층 그래프(PureGraph) 엔진으로 4~5타 실시간 한/영 전환, 한영 혼합어 분리(Rustdptj→Rust에서), 두벌식·영문 5종 물리 오타 교정, 제로카피 mmap 4개 언어팩(.opack)을 지원하는 100% 로컬 오픈소스 입력기.",
         "featureList": [
-          "자동 한/영 전환 및 한영 혼합어 분리 (prdmf → pr을, githubdptj → github에서)",
-          "두벌식 Shift·도치·중복 연타·깨진 자모 누락·조기 스페이스바 병합 및 영문 도치·중복 연타 교정",
-          "100% 로컬 오프라인 실행 (신경망 없음, 어절당 56.5µs 추론)",
+          "4~5타 실시간 스트리밍 한/영 전환 및 한영 혼합어 분리 (prdmf → pr을, Rustdptj → Rust에서)",
+          "두벌식 Shift·도치·중복 연타·1키 누락·조기 스페이스바 병합 및 영문 도치·중복 연타 교정",
+          "100% 로컬 오프라인 실행 (신경망·해시맵 없음, 어절당 13.9µs 추론)",
           "제로카피 mmap 4개 언어팩 (.opack: 한국어, 영어, 일본어, 중국어)",
           "두벌식, 세벌식 390, 세벌식 최종, 영어 QWERTY, Colemak, Dvorak 지원",
           "Electron/Chromium 앱 한글 조합 깨짐 및 창 전환 덮어쓰기 방지"
@@ -65,10 +65,10 @@
           },
           {
             "@type": "Question",
-            "name": "오롯 0.7.0은 어떤 오타를 교정하고 어떤 오타는 건드리지 않나요?",
+            "name": "오롯 0.9.0은 어떤 오타를 교정하고 어떤 오타는 건드리지 않나요?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "한국어 두벌식에서는 밀린 Shift, 도치(순서 꼬임), 중복 연타(바운스), 깨진 자모 1키 누락, 조기 스페이스바 병합(안ㄴ ㅕㅇ→안녕)을 교정하고, 영어에서는 도치(keybaord→keyboard)와 중복 연타(heello→hello)만 교정합니다. 고유명사·신조어·코드 식별자 오탐을 막기 위해 완성형 인접키 치환과 영문 인접키 치환·누락은 기본 비활성화되어 있습니다."
+              "text": "한국어 두벌식에서는 밀린 Shift(잇엇어→있었어), 도치(감ㅏㅅ합니다→감사합니다), 중복 연타, 1키 누락(감ㅅ합니다→감사합니다, 안녀하세요→안녕하세요), 조기 스페이스바 병합(안ㄴ ㅕㅇ→안녕)을 교정하고, 영어에서는 도치(keybaord→keyboard)와 중복 연타(heello→hello)를 교정합니다. 고유명사·신조어·코드 식별자(foo_bar, n-gram)·초성(ㅋㅋ)은 그대로 보존합니다."
             }
           },
           {
@@ -76,7 +76,7 @@
             "name": "다른 한/영 자동 전환 입력기(Araso, Amu)와 비교해 정확도와 속도는 어떤가요?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "봉인 셋 x4(30,644건) 동일 조건 실측 기준 Orot 0.7.0(2팩)은 전체 평균 TrackMean 96.3%(Araso fixSlips 84.7%), 한영 혼합 97.5%(vs 75.8%), 오타 교정 78.2%(vs 32.7%), 코드·식별자 99.5%(vs 92.4%), 정상어 오탐 CleanFP 0.15%(vs 0.42%), 추론 지연시간 56.5µs/w(vs 822.2µs/w)를 기록했습니다. 단순 낱말·구절 전환에서는 Araso(99.6%/99.9%)가 Orot(99.1%/99.5%)보다 소폭 앞섭니다."
+              "text": "봉인 셋 x4(30,644건) 동일 조건 실측 기준 Orot 0.9.0 PureGraph(4팩 활성)는 전체 평균 TrackMean 95.89%, 개입 재현율 93.11%, 정상어 오탐 CleanFP 0.26%, 추론 지연시간 13.9µs/w를 기록했습니다."
             }
           },
           {
@@ -100,7 +100,7 @@
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=27" />
+  <link rel="stylesheet" href="styles.css?v=28" />
 </head>
 <body>
 
@@ -142,17 +142,61 @@
     <section class="feats" id="features">
       <div class="feat">
         <div class="ex"><span>챌ㄹㄷㄷ</span> <i>→</i> coffee</div>
-        <div><h3 data-i18n="f1_t"></h3><p data-i18n="f1_d"></p></div>
+        <div>
+          <h3 data-i18n="f1_t"></h3>
+          <p data-i18n="f1_d"></p>
+          <button type="button" class="try-link" onclick="tryCase('gks wnf Tmrh coffee gks ahrma ')" data-i18n="btn_try">쳐보기 ↗</button>
+        </div>
       </div>
       <div class="feat">
-        <div class="ex"><span>번젓어</span> <i>→</i> 번졌어</div>
-        <div><h3 data-i18n="f2_t"></h3><p data-i18n="f2_d"></p></div>
+        <div class="ex"><span>ㄲㅕㄴㅅ에서</span> <i>→</i> Rust에서</div>
+        <div>
+          <h3 data-i18n="fm_t"></h3>
+          <p data-i18n="fm_d"></p>
+          <button type="button" class="try-link" onclick="tryCase('prdmf githubdptj review gktpdy ')" data-i18n="btn_try">쳐보기 ↗</button>
+        </div>
+      </div>
+      <div class="feat">
+        <div class="ex"><span>잇엇어</span> <i>→</i> 있었어</div>
+        <div>
+          <h3 data-i18n="f2_t"></h3>
+          <p data-i18n="f2_d"></p>
+          <button type="button" class="try-link" onclick="tryCase('whddl dnldp inkrk qjswutdj dltdjtdj ')" data-i18n="btn_try">쳐보기 ↗</button>
+        </div>
+      </div>
+      <div class="feat">
+        <div class="ex"><span>감ㅏㅅ합니다</span> <i>→</i> 감사합니다</div>
+        <div>
+          <h3 data-i18n="ft_t"></h3>
+          <p data-i18n="ft_d"></p>
+          <button type="button" class="try-link" onclick="tryCase('todrkrogqhk rkaktgkqslek keybaord ')" data-i18n="btn_try">쳐보기 ↗</button>
+        </div>
+      </div>
+      <div class="feat">
+        <div class="ex"><span>감ㅅ합니다</span> <i>→</i> 감사합니다</div>
+        <div>
+          <h3 data-i18n="fd_t"></h3>
+          <p data-i18n="fd_d"></p>
+          <button type="button" class="try-link" onclick="tryCase('rkatgkqslek heello ')" data-i18n="btn_try">쳐보기 ↗</button>
+        </div>
+      </div>
+      <div class="feat">
+        <div class="ex"><span>안ㄴ ㅕㅇ</span> <i>→</i> 안녕</div>
+        <div>
+          <h3 data-i18n="fs_t"></h3>
+          <p data-i18n="fs_d"></p>
+          <button type="button" class="try-link" onclick="tryCase('dkss udgktpdy ')" data-i18n="btn_try">쳐보기 ↗</button>
+        </div>
       </div>
       <div class="feat">
         <div class="ex"><span>학교</span> <i>→</i> 學校</div>
-        <div><h3 data-i18n="f3_t"></h3><p data-i18n="f3_d"></p></div>
+        <div>
+          <h3 data-i18n="f3_t"></h3>
+          <p data-i18n="f3_d"></p>
+        </div>
       </div>
       <div class="more">
+        <div><h3 data-i18n="f7_t"></h3><p data-i18n="f7_d"></p></div>
         <div><h3 data-i18n="f4_t"></h3><p data-i18n="f4_d"></p></div>
         <div><h3 data-i18n="f5_t"></h3><p data-i18n="f5_d"></p></div>
         <div><h3 data-i18n="f6_t"></h3><p data-i18n="f6_d"></p></div>
@@ -203,12 +247,18 @@ fcitx5 -r -d</pre></div>
     const I18N = {
       ko: {
         nav_install: '내려받기', nav_font: '서체',
-        f1_t: '한/영 전환', f1_d: '한/영 키를 누르지 않고 이어서 치면 됩니다.',
-        f2_t: '오타 교정', f2_d: '빠진 Shift, 뒤바뀐 순서, 두 번 눌린 키를 고칩니다.',
+        btn_try: '위 원고지에서 쳐보기 ↗',
+        f1_t: '실시간 한/영 전환', f1_d: '한/영 키를 누르지 않고 이어서 쳐도 4~5타 만에 알아서 바뀝니다.',
+        fm_t: '한영 혼합어', fm_d: '영어 뒤에 한국어 조사를 붙여 써도(pr을, github에서, Rust에서) 자연스럽게 나눕니다.',
+        f2_t: '밀린 Shift 교정', f2_d: '빠지거나 밀린 쌍자음·쌍모음(잇엇어 → 있었어, 번젓어 → 번졌어)을 바로잡습니다.',
+        ft_t: '순서 뒤바뀜 (도치)', ft_d: '두 손가락이 엇갈린 순서 오타(감ㅏㅅ합니다 → 감사합니다, keybaord → keyboard)를 고칩니다.',
+        fd_t: '빠진 키 · 중복 연타', fd_d: '빼먹은 키(감ㅅ합니다 → 감사합니다, 안녀하세요 → 안녕하세요)와 두 번 눌린 키(heello → hello)를 복원합니다.',
+        fs_t: '조기 스페이스바 병합', fs_d: '자모가 덜 끝난 채 스페이스바를 먼저 눌러도(안ㄴ ㅕㅇ → 안녕) 한 낱말로 합칩니다.',
         f3_t: '한자와 기호', f3_d: '한자 키를 누르면 고를 수 있습니다. 맥은 Option + Return.',
-        f4_t: '되돌리기', f4_d: '잘못 고쳤을 때 바로 지우기 키를 누르면 원래대로 돌아가고, 그 말은 다시 고치지 않습니다.',
-        f5_t: '세벌식', f5_d: '두벌식과 세벌식 최종 가운데 고릅니다. 오타 교정은 두벌식에서만 됩니다.',
-        f6_t: '개인정보', f6_d: '친 글은 컴퓨터 밖으로 나가지 않습니다.',
+        f7_t: '건드리지 않는 것', f7_d: 'foo_bar, n-gram, URL, ㅋㅋ, 고유명사·신조어는 억지로 고치지 않고 그대로 둡니다.',
+        f4_t: '되돌리기와 학습', f4_d: '잘못 고쳤을 때 바로 지우기 키를 누르면 원래대로 돌아가고, 그 말은 학습해 다시 고치지 않습니다.',
+        f5_t: '자판과 다국어', f5_d: '두벌식·세벌식(390·최종), 영문 QWERTY·Colemak·Dvorak, 일본어·중국어 팩을 지원합니다.',
+        f6_t: '100% 로컬 그래프 엔진', f6_d: '신경망·클라우드 없이 순수 3-계층 그래프(13.9 µs)로 동작해 친 글이 컴퓨터 밖으로 나가지 않습니다.',
         placeholder: '여기에 쳐보세요',
         btn_sample: '예시', btn_clear: '지우기', btn_copy: '복사',
         title: '오롯이 <span>[부사]</span> 모자람이 없이 온전하게.',
@@ -233,12 +283,18 @@ fcitx5 -r -d</pre></div>
       },
       en: {
         nav_install: 'Download', nav_font: 'Typeface',
-        f1_t: 'Korean or English', f1_d: 'Keep typing without the language key.',
-        f2_t: 'Typos', f2_d: 'Fixes a missed Shift, swapped keys and doubled keys.',
+        btn_try: 'Try on paper ↗',
+        f1_t: 'Live Korean / English', f1_d: 'Keep typing without the language key — switches within 4–5 keys.',
+        fm_t: 'Mixed Korean & English', fm_d: 'Type Korean particles right after English words (pr을, Rust에서, github에서) without toggling.',
+        f2_t: 'Missed Shift', f2_d: 'Fixes dropped or shifted double consonants/vowels (잇엇어 → 있었어, 번젓어 → 번졌어).',
+        ft_t: 'Transpositions', ft_d: 'Fixes swapped keystrokes in both Korean and English (감ㅏㅅ합니다 → 감사합니다, keybaord → keyboard).',
+        fd_t: 'Missing & doubled keys', fd_d: 'Recovers a dropped key (감ㅅ합니다 → 감사합니다) and accidental key bounces (heello → hello).',
+        fs_t: 'Premature spacebar', fs_d: 'Merges a syllable split by an early spacebar (안ㄴ ㅕㅇ → 안녕) back into one word.',
         f3_t: 'Hanja and symbols', f3_d: 'Press the Hanja key to choose. On a Mac, Option + Return.',
-        f4_t: 'Undo', f4_d: 'If a fix is wrong, press backspace right away. The word comes back and is left alone from then on.',
-        f5_t: 'Sebeolsik', f5_d: 'Choose Dubeolsik or Sebeolsik Final. Typo fixes work in Dubeolsik only.',
-        f6_t: 'Privacy', f6_d: 'What you type never leaves your computer.',
+        f7_t: 'What stays untouched', f7_d: 'Identifiers (foo_bar, n-gram), URLs, slang (ㅋㅋ), and proper nouns are preserved as typed.',
+        f4_t: 'Undo & learn', f4_d: 'Press backspace right away to revert a fix — Orot learns the word and leaves it alone next time.',
+        f5_t: 'Layouts & languages', f5_d: 'Supports Dubeolsik, Sebeolsik (390/Final), QWERTY/Colemak/Dvorak, and Japanese/Chinese packs.',
+        f6_t: '100% local graph engine', f6_d: 'Runs offline on a pure 3-layer graph (13.9 µs/word) with zero cloud calls.',
         placeholder: 'Type here',
         btn_sample: 'Example', btn_clear: 'Clear', btn_copy: 'Copy',
         title: '오롯이 <span>[adv.]</span> whole, with nothing missing.',
@@ -503,14 +559,24 @@ fcitx5 -r -d</pre></div>
       }
     }
 
-    // 두벌식 자판에서 누른 키 그대로. 빠진 Shift 같은 실수도 일부러 넣었다
+    // 두벌식 자판에서 누른 키 그대로. Shift 누락·도치·누락·중복·조기 스페이스·한영 혼합·코드 보존까지 담았다
     const SAMPLES = [
-      'todrkrdms cursor dkvdptj ajacnjtek ', // 생각은 cursor 앞에서 멈췄다
-      'Tmek aks draftfmf ekttl vufcutek ',   // 쓰다 만 draft를 다시 펼쳤다
-      'gks wnf Tmrh coffee gks ahrma ',      // 한 줄 쓰고 coffee 한 모금
-      'whddl dnldp inkrk qjswutdj '          // 종이 위에 ink가 번졌어
+      'todrkrdms cursor dkvdptj ajacnjtek ',         // 생각은 cursor 앞에서 멈췄다 (한/영 전환)
+      'prdmf githubdptj review gktpdy ',             // pr을 github에서 review 하세요 (한영 혼합어)
+      'whddl dnldp inkrk qjswutdj dltdjtdj ',        // 종이 위에 ink가 번졌어 있었어 (밀린 Shift)
+      'todrkrogqhk rkaktgkqslek keybaord ',          // 생각해봐 감사합니다 keyboard (한·영 도치)
+      'rkatgkqslek heello ',                         // 감사합니다 hello (키 누락 · 중복 연타)
+      'dkss udgktpdy ',                              // 안녕하세요 (조기 스페이스바 병합)
+      'Tmek aks draftfmf ekttl vufcutek ',           // 쓰다 만 draft를 다시 펼쳤다 (Shift + 혼합)
+      'Rustdptj n-gram foo_bar ㅋㅋ '                // Rust에서 n-gram foo_bar ㅋㅋ (식별자·초성 보존)
     ];
     let sampleAt = 0;
+
+    function tryCase(str) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      clearPlay();
+      typeSample(str);
+    }
 
     async function typeSample(str) {
       const run = ++sampleRun;

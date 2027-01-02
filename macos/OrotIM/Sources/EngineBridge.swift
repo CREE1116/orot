@@ -33,8 +33,6 @@ final class EngineBridge {
 
     // Caps Lock 길게 누르기 판정용 (입력기엔 F19 keyUp이 안 올 수 있으므로 실제 키 상태 확인)
     private var capsHoldWork: DispatchWorkItem?
-    // 보류(held) 중인 공백 포함 markedText가 타이핑 멈춤 후 단축키(Cmd+Shift+방향키/복사붙여넣기)를 방해하지 않도록 자동 확정
-    private var heldIdleCommitWork: DispatchWorkItem?
     // 한/영 키 빠른 2연타(자동↔수동 전환) 판정용
     private var lastLangSwitchTime: TimeInterval?
 
@@ -976,23 +974,7 @@ final class EngineBridge {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
         }
 
-        if !lastMarkedText.isEmpty && lastMarkedText.contains(" ") {
-            scheduleHeldIdleCommit()
-        } else {
-            heldIdleCommitWork?.cancel()
-            heldIdleCommitWork = nil
-        }
         return consumed
-    }
-
-    private func scheduleHeldIdleCommit() {
-        heldIdleCommitWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.lastMarkedText.isEmpty, self.lastMarkedText.contains(" ") else { return }
-            self.commit(client: self.lastClient)
-        }
-        heldIdleCommitWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
     }
 
     private func apply(_ result: OrotResult, to client: IMKTextInput?, src: String = "apply", key: String = "") -> Bool {
