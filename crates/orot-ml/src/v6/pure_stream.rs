@@ -495,7 +495,7 @@ fn score_ko_seg(
     if non_canon_caps > 0 || has_digit {
         return (
             text,
-            key_lp - 11.0 * broken as f32 - 12.0 * non_canon_caps as f32 - if has_digit { 15.0 } else { 0.0 },
+            key_lp - 11.0 * broken as f32 - 16.0 * non_canon_caps as f32 - if has_digit { 15.0 } else { 0.0 },
             broken.max(1),
         );
     }
@@ -1585,8 +1585,11 @@ fn step_single_lane(
         if lane == LaneKind::Shift {
             if is_ko {
                 let flipped_opt = crate::hangul::shift_pair(obs).or_else(|| {
-                    // 비가시 대문자(예: 밀린 Shift로 눌린 'K')는 소문자('k')로 내리는 전이를 허용
-                    obs.is_ascii_uppercase().then(|| obs.to_ascii_lowercase())
+                    // 비가시 대문자(예: 밀린 Shift로 눌린 'K')는 직전 키가 쌍자음 키(qwertop)일 때만 소문자 전이 허용
+                    // (끝자리 영문 대문자 "갤럭시S", "아이폰X" 오교정 방지)
+                    (obs.is_ascii_uppercase()
+                        && matches!(st.prev_obs_raw.to_ascii_lowercase(), b'q' | b'w' | b'e' | b'r' | b't' | b'o' | b'p'))
+                        .then(|| obs.to_ascii_lowercase())
                 });
                 if let Some(flipped) = flipped_opt {
                     let mut m = st.clone();
@@ -2004,12 +2007,17 @@ impl<'a> KeyStreamDecoder<'a> {
                             }
                         }
                     }
-                    // 2) KO -> EN (사전 하드 필터 제거 — 순수 그래프 확률 + 전환 비용 -9.0만으로 경쟁!)
-                    if left.len() >= 2 && right.len() >= 3 && !left.bytes().any(|b| b.is_ascii_digit()) {
+                    // 2) KO -> EN (일반 영문 3글자↑는 -10.5, 두벌식 불가 대문자 접미사 "갤럭시S"/"아이폰X"는 1글자↑ -3.5)
+                    let upper_non_ko_suffix = right.bytes().next().is_some_and(|b| b.is_ascii_uppercase() && !b"QWERTOP".contains(&b));
+                    if left.len() >= 2
+                        && (right.len() >= 3 || upper_non_ko_suffix)
+                        && !left.bytes().any(|b| b.is_ascii_digit())
+                    {
                         let (lt, ls, lb) = score_ko_seg(self.dec, self.sw_alpha, left, self.ko_ctx, false, true);
                         if lb == 0 {
                             let rs = score_en_seg(self.dec, right, Ctx4::bos(), true, false);
-                            let sc = lam * (ls + rs) - 10.5;
+                            let pen = if upper_non_ko_suffix { 0.0 } else { -10.5 };
+                            let sc = lam * (ls + rs) + pen;
                             if best_ko_en.as_ref().map_or(true, |b| sc > b.1) {
                                 best_ko_en = Some((format!("{lt}{right}"), sc));
                             }
@@ -2398,8 +2406,8 @@ impl<'a> KeyStreamDecoder<'a> {
             }
         }
 
-        // 다국어 팩 (ja.opack / zh.opack): 영문(로마자/병음) 입력 모드에서만 활성화해 한국어 타자 지연 0us 유지
-        if self.cur_mode == Mode::English
+        // 다국어 팩 (ja.opack / zh.opack): 영문 모드 또는 사전에 없는 한글(OOV/깨진 자모)일 때만 활성화해 정상 한국어 지연 0us 유지
+        if (self.cur_mode == Mode::English || lit_ko_broken > 0 || self.dec.ko_known_logp(&lit_ko_txt).is_none())
             && pure_alpha_word
             && raw.len() >= 3
             && raw.len() <= 32
@@ -2423,7 +2431,7 @@ impl<'a> KeyStreamDecoder<'a> {
                 }
                 if self.dec.ja_en_particle {
                     if let Some(mixed) = ja.suggest_en_particle(raw, |w| self.dec.en_known_logp(&w.to_ascii_lowercase()).is_some()) {
-                        let sc = -16.0 - (n as f32) * 0.35;
+                        let sc = -12.0 - (n as f32) * 0.35;
                         hyps.push(PureHyp {
                             text: wrap(mixed),
                             score: sc,
@@ -2443,7 +2451,7 @@ impl<'a> KeyStreamDecoder<'a> {
                         .suggest_pinyin_scored(raw)
                         .or_else(|| zh.suggest_pinyin_proximity(raw));
                     if let Some((zh_text, is_exact, zsc)) = cand {
-                        let sc = -16.0 + (zsc - 4.5) * 1.80 - (n as f32) * 0.30 - if is_exact { 0.0 } else { 3.0 };
+                        let sc = -14.5 + (zsc - 4.5) * 1.80 - (n as f32) * 0.30 - if is_exact { 0.0 } else { 3.0 };
                         hyps.push(PureHyp {
                             text: wrap(zh_text),
                             score: sc,

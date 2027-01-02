@@ -721,6 +721,7 @@ mod tests {
         assert_eq!(type_keys(&mut e, "d\n"), "ㅇ\n");
         assert_eq!(type_keys(&mut e, "rkatgkqslek\n"), "감사합니다\n");
         assert_eq!(type_keys(&mut e, "Rustdptj\n"), "Rust에서\n");
+        assert_eq!(type_keys(&mut e, "roffjrtlS\n"), "갤럭시S\n");
         // 정상 2어절 보호
         assert_eq!(type_keys(&mut e, "dhsmf skfTl\n"), "오늘 날씨\n");
 
