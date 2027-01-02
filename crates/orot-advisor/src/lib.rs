@@ -71,6 +71,24 @@ impl Model {
     pub fn load_from_bytes(bytes: &[u8]) -> io::Result<Self> {
         let head = &bytes[..bytes.len().min(512)];
         guard_load(|| {
+            if head.starts_with(b"OPACK2\0\0") && bytes.len() >= 12 {
+                let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+                let mut cur = 12usize;
+                let mut files = Vec::with_capacity(count);
+                for _ in 0..count {
+                    if cur + 4 > bytes.len() {
+                        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "opack2 len eof"));
+                    }
+                    let len = u32::from_le_bytes(bytes[cur..cur + 4].try_into().unwrap()) as usize;
+                    cur += 4;
+                    if cur + len > bytes.len() {
+                        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "opack2 body eof"));
+                    }
+                    files.push(orot_ml::opack::OpackFile::from_bytes(bytes[cur..cur + len].to_vec())?);
+                    cur += len;
+                }
+                return Ok(Self::V6(V6Decoder::from_opack_files(&files)?));
+            }
             Ok(if head.starts_with(OROT3_MAGIC) {
                 Self::V6(V6Decoder::from_orot3_bytes(bytes.to_vec())?)
             } else if is_v6(head) {
