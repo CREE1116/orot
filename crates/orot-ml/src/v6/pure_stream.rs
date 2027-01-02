@@ -19,6 +19,14 @@ pub fn shift_changes_char_ko(b: u8) -> bool {
     matches!(b.to_ascii_lowercase(), b'q' | b'w' | b'e' | b'r' | b't' | b'o' | b'p')
 }
 
+/// 공백 경계 마르코프 언어 전이 로그확률비 `(KO->EN, EN->KO)`.
+/// 한국어 위키백과(`wiki_ko`, 440만 전이) + 영문 코퍼스(`en_clean`, 320만 전이) 실측값:
+///   ln P(EN|KO)/P(KO|KO) = -4.40 (1.22%), ln P(KO|EN)/P(EN|EN) = -3.54 (2.82%).
+#[inline]
+const fn space_transition_penalties() -> (f32, f32) {
+    (-4.40, -3.54)
+}
+
 /// 엄격 정규화(Σ=1) 물리 키 채널 + 32칸(128B) Shift 상태 전이 HMM.
 #[derive(Clone, Debug)]
 pub struct PureChannel {
@@ -1309,8 +1317,7 @@ pub fn pure_decide_sentence(
         return (String::new(), PureAction::Keep);
     }
     let inv_t = 1.0 / temp.max(0.1);
-    let sw_space_ko = -4.2f32; // 공백 경계 KO -> EN 전이 비용
-    let sw_space_en = -3.2f32; // 공백 경계 EN -> KO 전이 비용
+    let (sw_space_ko, sw_space_en) = space_transition_penalties();
     let beta_err = 0.5f32;
     let beta_typo = 1.2f32;
 
@@ -2473,8 +2480,29 @@ impl<'a> KeyStreamDecoder<'a> {
         }
 
         // 3) 현재 어절 결정 (무차별 경계 주변이면 다음 어절 BridgeGraph/Ctx4까지 1칸 보류!)
-        let (margin, _, _, _, _) = self.eval_word_decision(&hyps, &lit_cur, None);
-        if trailing_space && margin > -2.4 && margin <= 0.7 {
+        //    반대 언어 사전에 등재된 순수 전환 후보(예: KO모드 did/do/them)는 공백 전환 비용(sw_space/T)만큼
+        //    단독 마진이 눌려 있으므로, 다음 어절 전이로 뒤집힐 수 있는 폭만큼 보류 창을 연다.
+        let (margin, best_idx, _, _, _) = self.eval_word_decision(&hyps, &lit_cur, None);
+        let chosen = &hyps[best_idx];
+        let is_dual_iv_switch = !chosen.is_typo
+            && chosen.start_lang == chosen.end_lang
+            && chosen.start_lang != self.cur_mode
+            && {
+                let (_, c_txt, _) = strip_edge_punct(&chosen.text);
+                if chosen.start_lang == Mode::English {
+                    self.dec.en_known_logp(&c_txt.to_ascii_lowercase()).is_some()
+                } else {
+                    self.dec.ko_known_logp(c_txt).is_some()
+                }
+            };
+        let (sw_ko, sw_en) = space_transition_penalties();
+        let sw_pen = if self.cur_mode == Mode::Korean { sw_ko } else { sw_en };
+        let hold_lo = if is_dual_iv_switch {
+            (-2.4 + (sw_pen / self.cfg.temp.max(0.1)).min(0.0)).max(-4.5)
+        } else {
+            -2.4
+        };
+        if trailing_space && margin > hold_lo && margin <= 0.7 {
             self.pending = Some(PendingWord { hyps, lit_cur, trailing_space });
             self.raw_buf.clear();
             for lane in &mut self.ko_lanes {
@@ -2504,8 +2532,7 @@ impl<'a> KeyStreamDecoder<'a> {
     ) -> (f32, usize, f32, f32, f32) {
         let lam = 1.0f32;
         let inv_t = 1.0 / self.cfg.temp.max(0.1);
-        let sw_space_ko = -3.8f32;
-        let sw_space_en = -3.0f32;
+        let (sw_space_ko, sw_space_en) = space_transition_penalties();
         let mode_pen = |start_l: Mode, end_l: Mode, m: Mode| -> f32 {
             if start_l == m {
                 0.0
@@ -2834,9 +2861,11 @@ impl V6Decoder {
         if last.len() == 1 && last.as_bytes()[0].is_ascii_alphabetic() {
             return true;
         }
-        // 빠른 조기 탈출: 4키 이상이고 현재 모드 사전에 이미 등재된 명확한 정상 어절은 보류 불필요 (2중 디코딩 방지!)
+        // 빠른 조기 탈출: 4키 이상이고 현재 모드 사전에만 등재된 명확한 정상 어절은 보류 불필요
+        // (반대 언어 사전에도 등재된 중의어 예: them/소드 는 보류 판정으로 넘김)
         if last.len() >= 4 && last.bytes().all(|b| b.is_ascii_alphabetic()) {
-            if ctx.mode == Mode::Korean {
+            let en_iv = self.en_known_logp(&last.to_ascii_lowercase()).is_some();
+            let ko_iv = {
                 let (ko, ok) = if let Some(read) = self.reader {
                     let t = read(last);
                     let broken = t.chars().any(|c| ('ㄱ'..='ㅣ').contains(&c));
@@ -2845,10 +2874,13 @@ impl V6Decoder {
                     let (t, viols) = keys_to_hangul(last);
                     (t, viols.is_empty())
                 };
-                if ok && self.ko_known_logp(&ko).is_some() {
+                ok && self.ko_known_logp(&ko).is_some()
+            };
+            if ctx.mode == Mode::Korean {
+                if ko_iv && !en_iv {
                     return false;
                 }
-            } else if self.en_known_logp(&last.to_ascii_lowercase()).is_some() {
+            } else if en_iv && !ko_iv {
                 return false;
             }
         }

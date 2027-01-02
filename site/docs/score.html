@@ -46,54 +46,37 @@
     <p>두 번째는 <b>잘못 누른 키를 고쳐서 읽는 것</b>입니다. 예를 들어 <code>pr</code>의 순서가 바뀌었다고 보고 <code>rp</code>로 고치면 "게을"이라는 후보가 생깁니다. 고칠 수 있는 오타의 종류는 <a href="typo.html">오타를 고치는 방법</a>에서 설명합니다.</p>
     <p>두 방법을 조합하면 <code>prdmf</code>에서는 모두 105개의 후보가 나옵니다.</p>
 
-    <h2>점수 계산하기</h2>
-    <p>점수는 후보의 특징마다 정해진 값을 모두 더한 것입니다. 특징은 "영어 뒤에 조사가 붙었다", "누른 순서를 고쳤다"처럼 후보를 설명하는 항목이며 모두 32개입니다. 각 특징을 얼마나 중요하게 볼지는 학습 데이터로 정합니다.</p>
-    <p>점수는 대부분 음수이고, 0에 가까울수록 자연스러운 후보입니다. 다음은 점수가 가장 높은 두 후보를 비교한 것입니다.</p>
-    <div class="pair">
-      <table>
-        <caption>1등: pr을</caption>
-        <tr><td>영어 "pr"의 빈도</td><td>−5.8</td></tr>
-        <tr><td>한글 "을"의 빈도</td><td>−3.0</td></tr>
-        <tr><td>영어 뒤에 조사가 붙음</td><td>−3.4</td></tr>
-        <tr><td>"을"이 외래어 뒤에 자주 붙음</td><td>+1.2</td></tr>
-        <tr><td>입력한 글자를 바꿈</td><td>−1.0</td></tr>
-        <tr class="sum"><td>합계</td><td>−12.0</td></tr>
-      </table>
-      <table>
-        <caption>2등: 게을</caption>
-        <tr><td>한글 "게을"의 빈도</td><td>−7.0</td></tr>
-        <tr><td>모델에 없는 낱말</td><td>−2.1</td></tr>
-        <tr><td>누른 순서를 고침</td><td>−5.0</td></tr>
-        <tr><td>입력한 글자를 바꿈</td><td>−1.0</td></tr>
-        <tr><td>누른 키를 고침</td><td>−1.0</td></tr>
-        <tr class="sum"><td>합계</td><td>−16.1</td></tr>
-      </table>
-    </div>
-    <p>"게을"은 빈도가 낮은 데다 오타를 고쳐야만 나오는 후보라서 점수를 많이 잃었습니다. 그 결과 "pr을"이 4.1점 차이로 선택됩니다.</p>
+    <h2>점수 계산하기 (노이즈 채널 생성 모델)</h2>
+    <p>오롯 v0.9.0의 <code>PureGraph</code> 엔진은 수동 피처 가중치 대신 <b>노이즈 채널(Noisy Channel) 생성 모델</b>을 사용합니다. 어떤 후보 낱말 <i>w</i>가 실제 의도였을 때 입력 키열 <i>x</i>가 나올 로그 확률을 다음 한 줄로 계산합니다.</p>
+    <pre>score(w) = log P_LM(w) + log P_channel(x | w)</pre>
+    <ul>
+      <li><b>언어모델 확률 <code>log P_LM(w)</code></b>: 그 낱말(또는 혼합 조각)이 실제 한국어·영어 글에서 얼마나 자연스럽게 등장하는지 3-계층 그래프에서 계산합니다.</li>
+      <li><b>물리 키 채널 확률 <code>log P_channel(x | w)</code></b>: 사용자가 <i>w</i>를 치려다가 실제로 키열 <i>x</i>를 누를 확률입니다. 제자리 타건, 인접 키 치환, 두 키 순서 바뀜(도치), 중복 연타, 1키 누락, 32-상태 Shift HMM이 모두 합이 1이 되도록 정규화되어 있습니다.</li>
+    </ul>
+    <p>예를 들어 한글 모드에서 <code>prdmf</code>를 치면 <b>"pr을"</b>은 키를 하나도 고치지 않은(<code>P_channel ≈ 1</code>) 영어+조사 분할 후보이고, <b>"게을"</b>은 <code>pr → rp</code> 도치 교정 비용을 크게 지불해야 하는 희귀 후보입니다. 그래서 "pr을"이 압도적인 확률로 선택됩니다.</p>
 
-    <h2>빈도 구하기</h2>
-    <p>빈도 점수는 한국어 글과 영어 글에서 각각 센 통계로 계산합니다. 낱말의 빈도뿐 아니라 글자가 이어지는 빈도도 함께 사용합니다.</p>
+    <h2>3-계층 그래프 언어모델 (해시맵 0개)</h2>
+    <p>언어모델 확률은 모두 정렬 배열 기반의 제로카피 <code>mmap</code> 구조(<code>.opack</code>)로 계산하며, 런타임 해시맵 조회 없이 단어당 약 <b>16 µs</b>에 끝납니다.</p>
     <div class="scroll"><table>
-      <thead><tr><th>통계</th><th>설명</th></tr></thead>
+      <thead><tr><th>계층</th><th>역할</th></tr></thead>
       <tbody>
-        <tr><td>낱말</td><td>낱말이 글에 나온 비율</td></tr>
-        <tr><td>음절 3-gram</td><td>한글 음절이 앞의 두 음절 다음에 나올 확률</td></tr>
-        <tr><td>키 5-gram</td><td>어떤 키가 앞의 네 키 다음에 눌릴 확률</td></tr>
+        <tr><td><b>1. KL-50% 5-gram (<code>Key5Lm</code>) + 어휘 사전</b></td><td>키 5-gram 연속 확률과 정제된 한/영 어휘 사전(유니그램 빈도)으로 등록어와 미등록어 모두의 자연스러움을 계산합니다.</td></tr>
+        <tr><td><b>2. 압축 De Bruijn <code>UnitigGraph</code></b></td><td>코퍼스에서 반복되는 키열 경로를 단일 단위(unitig)로 압축해, 긴 어절과 공백 너머 연속성까지 5-gram보다 넓게 봅니다.</td></tr>
+        <tr><td><b>3. 64비트 정렬 해시 <code>BridgeGraph</code></b></td><td>어절·조사·문맥 경계에서 자주 이어지는 다리(bridge) 패턴을 64비트 해시 이진 탐색으로 즉시 조회합니다.</td></tr>
       </tbody>
     </table></div>
-    <p>n-gram은 연속된 n개의 글자를 묶어 센 통계입니다. 이 통계가 있으면 모델에 없는 낱말도 점수를 계산할 수 있습니다. 처음 보는 이름이나 신조어라도 글자가 한국어처럼 이어지면 한글 후보의 점수가 높아집니다.</p>
-    <p>사용자가 두 번 이상 쓴 낱말은 이 빈도에 합칩니다. 그래서 자주 쓰는 이름이나 용어일수록 정확하게 변환됩니다.</p>
+    <p>사용자가 두 번 이상 입력한 고유명사나 신조어는 로컬 개인 사전(<code>personal.tsv</code>)에 자동 누적되어 언어모델 빈도에 합쳐집니다.</p>
 
-    <h2>불필요한 변환 줄이기</h2>
-    <p>고치지 못한 오타는 다시 입력하면 되지만, 맞게 입력한 글자가 바뀌면 사용자가 알아채고 되돌려야 합니다. 오롯은 두 번째 실수를 더 나쁘게 봅니다.</p>
-    <p>이 기준을 반영하기 위해, 입력한 글자를 바꾸는 후보에서 1점을 빼고 키까지 고친 후보에서는 1점을 더 뺍니다. 위 표의 마지막 항목들이 여기에 해당합니다.</p>
+    <h2>불필요한 변환 줄이기 (비대칭 손실비 MBR)</h2>
+    <p>고치지 못한 오타는 다시 입력하면 되지만, 맞게 입력한 글자가 바뀌면 사용자가 알아채고 되돌려야 합니다. 오롯은 두 번째 실수를 훨씬 나쁘게 봅니다.</p>
+    <p>모든 후보 점수를 전역 온도 <code>T</code>로 정규화해 사후확률 <code>P(w | x)</code>를 구한 뒤, <b>비대칭 손실비(Minimum Bayes Risk)</b>를 적용합니다. 원문 유지 확률 <code>P_lit</code>에 전환·오타별 손실 계수(<code>α</code>)를 곱한 값보다 1등 후보 확률이 확실히 높을 때만 개입합니다.</p>
 
     <h2>관련 코드</h2>
     <ul>
-      <li><a href="https://github.com/CREE1116/orot/blob/master/crates/orot-ml/src/v6/word.rs">word.rs</a>: 후보 생성과 점수 계산</li>
-      <li><a href="https://github.com/CREE1116/orot/blob/master/crates/orot-ml/examples/why.rs">why.rs</a>: 후보별 점수를 출력하는 도구</li>
+      <li><a href="https://github.com/CREE1116/orot/blob/master/crates/orot-ml/src/v6/pure_stream.rs">pure_stream.rs</a>: <code>PureChannel</code>, <code>KeyStreamDecoder</code>, 3-계층 그래프 결합과 MBR 결정</li>
+      <li><a href="https://github.com/CREE1116/orot/blob/master/crates/orot-ml/src/v6/ds_lab.rs">ds_lab.rs</a>: <code>UnitigGraph</code>, <code>BridgeGraph</code> 정렬 배열 자료구조</li>
     </ul>
-    <p class="note">예시의 점수는 모델 v16.1에서 계산하고 소수 첫째 자리까지 표시했습니다. 사용자가 배운 낱말이 있으면 값이 달라질 수 있습니다.</p>
+    <p class="note">상세 수식과 8개 부문 실측 결과는 <a href="algorithm.html">알고리즘 한눈에 보기</a>와 <a href="benchmark.html">벤치마크</a>에서 확인할 수 있습니다.</p>
     <nav id="pager" aria-label="앞뒤 문서"></nav>
   </main>
 </body>

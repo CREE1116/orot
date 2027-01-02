@@ -567,8 +567,9 @@ fn main() {
         }
         "build-graph-packs" => {
             let src = PathBuf::from(find_flag(&args, "--in").unwrap_or("models/model.orot"));
+            let curated = PathBuf::from(find_flag(&args, "--curated").unwrap_or("ml/data/curated"));
             let out_dir = PathBuf::from(find_flag(&args, "--out-dir").unwrap_or("models/packs_graph"));
-            train::run_build_graph_packs(&root, &src, &out_dir).expect("build-graph-packs failed");
+            train::run_build_graph_packs(&root, &src, &curated, &out_dir).expect("build-graph-packs failed");
         }
         "ds-bench" => {
             let model = PathBuf::from(find_flag(&args, "--model").unwrap_or("models/model.orot"));

@@ -129,6 +129,26 @@ impl CompactVocab {
         }
     }
 
+    fn remove_entries(&mut self, remove: &[u64]) -> io::Result<()> {
+        if remove.is_empty() {
+            return Ok(());
+        }
+        match self {
+            Self::Owned(map) => {
+                for h in remove {
+                    map.remove(h);
+                }
+            }
+            Self::Mapped(tbl) => {
+                let bytes = tbl.filter_out_bytes(remove);
+                let len = bytes.len();
+                let buf = Arc::new(MappedBuf::from_vec(bytes));
+                *tbl = VocabTable::from_mapped(buf, 0, len)?;
+            }
+        }
+        Ok(())
+    }
+
     fn merge_entries(&mut self, extra: &[(u64, f32)]) -> io::Result<()> {
         match self {
             Self::Owned(map) => {
@@ -2017,6 +2037,53 @@ impl V6Decoder {
     }
 
     /// 정제 코퍼스에서 새로 빌드한 KO/EN Key5Lm 및 VocabTable(유니그램 + 단어 짝 PMI)로 교체한다.
+    /// `en_vocab`에 정제된 추가 영문 어휘를 병합한다 (기존 코퍼스 어휘·바이그램 100% 보존).
+    pub fn merge_en_vocab_entries(&mut self, extra: &[(String, f32)]) -> io::Result<usize> {
+        let mut to_add: Vec<(u64, f32)> = Vec::new();
+        for (w, lp) in extra {
+            if self.en_vocab.get(w).is_none() {
+                to_add.push((fnv1a_64(w.as_bytes()), *lp));
+            }
+        }
+        let n = to_add.len();
+        if n > 0 {
+            self.en_vocab.merge_entries(&to_add)?;
+            self.forget_recent();
+        }
+        Ok(n)
+    }
+
+    /// `ko_vocab`에 정제된 추가 한국어 어휘를 병합한다 (기존 코퍼스 어휘·바이그램 100% 보존).
+    pub fn merge_ko_vocab_entries(&mut self, extra: &[(String, f32)]) -> io::Result<usize> {
+        let mut to_add: Vec<(u64, f32)> = Vec::new();
+        for (w, lp) in extra {
+            if self.ko_vocab.get(w).is_none() {
+                to_add.push((fnv1a_64(w.as_bytes()), *lp));
+            }
+        }
+        let n = to_add.len();
+        if n > 0 {
+            self.ko_vocab.merge_entries(&to_add)?;
+            self.forget_recent();
+        }
+        Ok(n)
+    }
+
+    /// `ko_vocab`에서 오염된 오타 단어를 외과적으로 제거한다 (기존 어절 쌍·5-gram 100% 보존).
+    pub fn remove_ko_vocab_words(&mut self, words: &[&str]) -> io::Result<usize> {
+        let hashes: Vec<u64> = words
+            .iter()
+            .filter(|w| self.ko_vocab.get(w).is_some())
+            .map(|w| fnv1a_64(w.as_bytes()))
+            .collect();
+        let n = hashes.len();
+        if n > 0 {
+            self.ko_vocab.remove_entries(&hashes)?;
+            self.forget_recent();
+        }
+        Ok(n)
+    }
+
     pub fn replace_curated_ko_en(
         &mut self,
         ko_grams: Vec<(u32, f32)>,

@@ -13,16 +13,16 @@
 ## Benchmark Highlights (`x4` held-out split, N = 30,644)
 | Track | Orot 0.9.0 (`PureGraph`, 4-pack) | Orot 0.7.0 (`Bayes-MBR`, 2-pack) | Araso (`5cee732`, fixSlips) | Araso (`5cee732`, default) |
 | --- | ---: | ---: | ---: | ---: |
-| Word switch (`switch`) | 98.4% | 99.1% | **99.6%** | **99.6%** |
-| Phrase switch (`phrase`) | 99.1% | 99.5% | **99.9%** | **99.9%** |
-| Mixed KO/EN (`mixed`) | 95.8% | **97.5%** | 75.8% | 76.4% |
+| Word switch (`switch`) | 98.7% | 99.1% | **99.6%** | **99.6%** |
+| Phrase switch (`phrase`) | 99.4% | 99.5% | **99.9%** | **99.9%** |
+| Mixed KO/EN (`mixed`) | 96.1% | **97.5%** | 75.8% | 76.4% |
 | Typo repair (`typo`) | **79.5%** | 78.2% | 32.7% | 0.0% |
-| Code & identifiers (`code`) | 99.2% | **99.5%** | 92.4% | 92.4% |
-| Hard inputs (`hard`) | 95.7% | **96.7%** | 78.2% | 70.3% |
+| Code & identifiers (`code`) | 99.4% | **99.5%** | 92.4% | 92.4% |
+| Hard inputs (`hard`) | 95.6% | **96.7%** | 78.2% | 70.3% |
 | Clean guard (`guard`) | 99.5% | **99.7%** | 99.3% | 99.4% |
 | Common keep (`keep`) | **100.0%** | **100.0%** | 99.9% | 99.9% |
-| **8-Track Mean (`TrackMean`)** | 95.9% | **96.3%** | 84.7% | 79.7% |
-| **CleanFP (False Positives)** | 0.26% | **0.15%** | 0.42% | 0.40% |
+| **8-Track Mean (`TrackMean`)** | 96.0% | **96.3%** | 84.7% | 79.7% |
+| **CleanFP (False Positives)** | 0.25% | **0.15%** | 0.42% | 0.40% |
 | **Inference Latency** | **16.0 µs/w** | 56.5 µs/w | 822.2 µs/w | 517.7 µs/w |
 
 ## Documentation

@@ -1881,7 +1881,7 @@ pub fn run_graph_bench(root: &Path, model_path: &Path) -> std::io::Result<()> {
 /// - `ko.opack`: KL-50% 5-gram + `OPACK_EXTRA(GRPH1: UNTG + BRDG + PCHN + SWAL)` + `DecodeMode::PureGraph`
 /// - `en.opack`: KL-50% 5-gram + `OPACK_EXTRA(GRPH1: UNTG + PCHN)`
 /// - `ja.opack`, `zh.opack`: 기존 다국어 팩을 함께 배치해 4개 언어 즉시 스왑 가능!
-pub fn run_build_graph_packs(root: &Path, src_model: &Path, out_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run_build_graph_packs(root: &Path, src_model: &Path, curated_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     use orot_ml::hangul::text_to_keys;
     use orot_ml::key_channel::{key_idx, Hand, NUM_KEYS};
     use orot_ml::v6::ds_lab::{BridgeGraph, UnitigGraph};
@@ -1965,10 +1965,10 @@ pub fn run_build_graph_packs(root: &Path, src_model: &Path, out_dir: &Path) -> R
     let en_ch = PureChannel::english_prior();
 
     // 2) ko/en Unitig + ko Bridge + sw_alpha 구축
-    println!("  Building KO/EN UnitigGraph + KO BridgeGraph ...");
-    let ko_unitig = UnitigGraph::build_from_corpus(&root.join("ml/data/curated/ko_clean.txt"), 250_000, 512, 120_000)?;
-    let en_unitig = UnitigGraph::build_from_en_corpus(&root.join("ml/data/curated/en_clean.txt"), 1_000_000, 512, 100_000)?;
-    let ko_bridge = BridgeGraph::build_from_corpus(&root.join("ml/data/curated/ko_clean.txt"), 350_000)?;
+    println!("  Building KO/EN UnitigGraph + KO BridgeGraph from {} ...", curated_dir.display());
+    let ko_unitig = UnitigGraph::build_from_corpus(&curated_dir.join("ko_clean.txt"), 250_000, 512, 120_000)?;
+    let en_unitig = UnitigGraph::build_from_en_corpus(&curated_dir.join("en_clean.txt"), 1_000_000, 512, 100_000)?;
+    let ko_bridge = BridgeGraph::build_from_corpus(&curated_dir.join("ko_clean.txt"), 350_000)?;
     let mut sw_alpha: orot_ml::lang_pack::FastMap<String, f32> = Default::default();
     if let Ok(raw_sw) = std::fs::read_to_string(root.join("ml/ko_sw_alpha.tsv")) {
         for line in raw_sw.lines() {
@@ -1979,8 +1979,34 @@ pub fn run_build_graph_packs(root: &Path, src_model: &Path, out_dir: &Path) -> R
         }
     }
 
-    // 3) KL-50% 프루닝 + PureGraph 모드 설정 + 랭팩 저장
+    // 3) KL-50% 프루닝 + 정제 어휘 보강(en_vocab/ko_vocab 확장 + ko_vocab Shift 오타 제거) + PureGraph 모드 설정
     let mut dec = V6Decoder::load_from_path(src_model)?;
+    if let Ok(en_raw) = std::fs::read_to_string(curated_dir.join("en_vocab.tsv")) {
+        let mut extra_en: Vec<(String, f32)> = Vec::new();
+        for line in en_raw.lines() {
+            let mut it = line.split('\t');
+            let Some(w) = it.next() else { continue };
+            let _cnt = it.next();
+            let Some(lp) = it.next().and_then(|s| s.parse::<f32>().ok()) else { continue };
+            if w.len() >= 3 && w.bytes().all(|b| b.is_ascii_lowercase()) {
+                extra_en.push((w.to_string(), lp.min(-11.5)));
+            }
+        }
+        let added = dec.merge_en_vocab_entries(&extra_en)?;
+        println!("  Merged +{added} clean EN vocab entries from {}", curated_dir.display());
+    }
+    let mut ko_shift_typos_owned: Vec<String> = Vec::new();
+    if let Ok(raw_typos) = std::fs::read_to_string(curated_dir.join("removed_ko_typos.txt")) {
+        for line in raw_typos.lines() {
+            let w = line.trim();
+            if !w.is_empty() {
+                ko_shift_typos_owned.push(w.to_string());
+            }
+        }
+    }
+    let ko_shift_refs: Vec<&str> = ko_shift_typos_owned.iter().map(|s| s.as_str()).collect();
+    let rm_ko = dec.remove_ko_vocab_words(&ko_shift_refs)?;
+    println!("  Removed {rm_ko} contaminated KO shift-drop typos from ko_vocab (checked {})", ko_shift_refs.len());
     let (ko5_b, en5_b) = dec.prune_key5_inplace(0.50);
     dec.set_pure_graph_tables(Some(ko_unitig), Some(en_unitig), Some(ko_bridge), Some(ko_ch), Some(en_ch), Some(sw_alpha));
     dec.set_decode_mode(DecodeMode::PureGraph);

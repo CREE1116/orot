@@ -463,6 +463,36 @@ impl VocabTable {
     }
 
     /// 기존 압축 테이블에 새 `(fnv1a_64, logp)` 항목들을 무손실 병합한 새 `VocabTable` 바이트를 만든다.
+    pub fn filter_out_bytes(&self, remove_hashes: &[u64]) -> Vec<u8> {
+        let mut rm_keys: Vec<u64> = remove_hashes
+            .iter()
+            .map(|&h| spread(h) >> (42 - self.bits))
+            .collect();
+        rm_keys.sort_unstable();
+        rm_keys.dedup();
+        let data = &self.buf.as_slice()[..self.end];
+        let n_buckets = 1usize << self.bits;
+        let mut rows: Vec<(u64, u32)> = Vec::with_capacity((self.end - self.rows) / 4);
+        for b in 0..n_buckets {
+            let s = u32_at(data, self.starts + b * 4);
+            let e = u32_at(data, self.starts + (b + 1) * 4);
+            for chunk in data[self.rows + s * 4..self.rows + e * 4].chunks_exact(4) {
+                let r = u32::from_le_bytes(chunk.try_into().unwrap());
+                let key = ((b as u64) << 22) | ((r >> 10) as u64);
+                if rm_keys.binary_search(&key).is_err() {
+                    rows.push((key, r & 0x3FF));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        push_u32(&mut out, self.bits as usize);
+        push_starts(&mut out, n_buckets, rows.iter().map(|r| (r.0 >> 22) as usize));
+        for &(key, q) in &rows {
+            push_u32(&mut out, (((key & 0x3F_FFFF) as usize) << 10) | (q as usize));
+        }
+        out
+    }
+
     pub fn merge_bytes(&self, extra: &[(u64, f32)]) -> Vec<u8> {
         let data = &self.buf.as_slice()[..self.end];
         let n_buckets = 1usize << self.bits;
