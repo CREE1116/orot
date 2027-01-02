@@ -10,20 +10,20 @@
 - **Supported Layouts**: Korean Dubeolsik, Sebeolsik 390, Sebeolsik Final; English QWERTY, Colemak, Dvorak.
 - **Typo & Streaming Policy**: Fixes Dubeolsik Shift slips, transpositions, duplicate key bounces, 1-key deletions (`감ㅅ합니다` → `감사합니다`, `안녀하세요` → `안녕하세요`), premature spacebar merges (`안ㄴ ㅕㅇ` → `안녕`), and English transpositions/bounces, plus 4-key live streaming language switching (`0.00%` clean flicker).
 
-## Benchmark Highlights (`x4` held-out split, N = 30,644, measured 2026-12-27)
-| Track | Orot 0.7.0 (2-pack) | Orot 0.7.0 (4-pack) | Orot 0.6.12 (`v16.1`) | Araso (`5cee732`, fixSlips) | Araso (`5cee732`, default) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Word switch (`switch`) | 99.1% | 98.5% | 99.2% | **99.6%** | **99.6%** |
-| Phrase switch (`phrase`) | 99.5% | 99.5% | 99.6% | **99.9%** | **99.9%** |
-| Mixed KO/EN (`mixed`) | **97.5%** | **97.5%** | **97.5%** | 75.8% | 76.4% |
-| Typo repair (`typo`) | **78.2%** | **78.2%** | 75.7% | 32.7% | 0.0% |
-| Code & identifiers (`code`) | **99.5%** | 99.4% | **99.5%** | 92.4% | 92.4% |
-| Hard inputs (`hard`) | **96.7%** | 96.6% | 95.8% | 78.2% | 70.3% |
-| Clean guard (`guard`) | 99.7% | 99.7% | **99.8%** | 99.3% | 99.4% |
-| Common keep (`keep`) | **100.0%** | **100.0%** | **100.0%** | 99.9% | 99.9% |
-| **8-Track Mean (`TrackMean`)** | **96.3%** | 96.2% | 95.9% | 84.7% | 79.7% |
-| **CleanFP (False Positives)** | 0.15% | 0.16% | **0.09%** | 0.42% | 0.40% |
-| **Inference Latency** | 56.5 µs/w | 71.4 µs/w | **36.6 µs/w** | 822.2 µs/w | 517.7 µs/w |
+## Benchmark Highlights (`x4` held-out split, N = 30,644)
+| Track | Orot 0.9.0 (`PureGraph`, 4-pack) | Orot 0.7.0 (`Bayes-MBR`, 2-pack) | Araso (`5cee732`, fixSlips) | Araso (`5cee732`, default) |
+| --- | ---: | ---: | ---: | ---: |
+| Word switch (`switch`) | 98.4% | 99.1% | **99.6%** | **99.6%** |
+| Phrase switch (`phrase`) | 99.1% | 99.5% | **99.9%** | **99.9%** |
+| Mixed KO/EN (`mixed`) | 95.8% | **97.5%** | 75.8% | 76.4% |
+| Typo repair (`typo`) | **79.5%** | 78.2% | 32.7% | 0.0% |
+| Code & identifiers (`code`) | 99.2% | **99.5%** | 92.4% | 92.4% |
+| Hard inputs (`hard`) | 95.7% | **96.7%** | 78.2% | 70.3% |
+| Clean guard (`guard`) | 99.5% | **99.7%** | 99.3% | 99.4% |
+| Common keep (`keep`) | **100.0%** | **100.0%** | 99.9% | 99.9% |
+| **8-Track Mean (`TrackMean`)** | 95.9% | **96.3%** | 84.7% | 79.7% |
+| **CleanFP (False Positives)** | 0.26% | **0.15%** | 0.42% | 0.40% |
+| **Inference Latency** | **16.0 µs/w** | 56.5 µs/w | 822.2 µs/w | 517.7 µs/w |
 
 ## Documentation
 - [Docs Home](https://cree1116.github.io/orot/docs/)

@@ -29,7 +29,7 @@
   <nav id="side" aria-label="문서 차례"></nav>
   <main>
     <h1>오롯 알고리즘 한눈에 보기</h1>
-    <p>오롯은 신경망을 쓰지 않고 <strong>순수 통계(Bayes-MBR)</strong>만으로 한/영 자동 전환, 한영 혼합어 분리, 오타 교정, 다국어 변환을 한 번에 처리합니다. 어절 하나를 판단하는 데 걸리는 시간은 평균 <strong>56.5µs (0.056ms)</strong>입니다.</p>
+    <p>오롯 <strong>0.9.0</strong>은 신경망과 33개 수동 피처 가중치를 모두 걷어내고, <strong>순수 3-계층 그래프(PureGraph: KL-50% 5-gram + 압축 De Bruijn UnitigGraph + 64비트 정렬 해시 BridgeGraph)</strong>와 <strong>Bayes-MBR</strong>만으로 4~5타 실시간 한/영 전환, 한영 혼합어 분리, 5종 오타 교정, 다국어 변환을 처리합니다. 4개 언어팩(<code>ko/en/ja/zh</code>) 활성 기준 어절 하나당 추론 시간은 평균 <strong>16.0µs (0.016ms)</strong>입니다.</p>
 
     <h2>전체 흐름</h2>
     <p>사용자가 키를 누르고 스페이스·문장부호·Enter를 치는 순간, 엔진 안에서는 아래 네 단계가 순서대로 실행됩니다.</p>
